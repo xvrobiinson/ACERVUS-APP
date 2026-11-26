@@ -75,7 +75,7 @@ impl MoveBooksForm {
         let Outcome::Accepted(done) = &outcome else {
             self.error = Some(match &outcome {
                 Outcome::Refused(e) if e["code"] == "import_mismatch" => {
-                    log::error!("cloud import refused, figures differ: {}", e["differences"]);
+                    log::error!("cloud import refused, {} figures differ", crate::sync::refusal::differences_count(e));
                     t(
                         "The cloud worked out some figures differently from this PC, so nothing was moved. Your books here are unchanged.",
                         "La nube calculó algunas cifras distinto que esta PC, así que no se movió nada. Tus registros aquí siguen igual.",

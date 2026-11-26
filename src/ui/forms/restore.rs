@@ -192,7 +192,7 @@ impl RestoreForm {
         }
         self.error = Some(match &outcome {
             Outcome::Refused(e) if e["code"] == "import_mismatch" => {
-                log::error!("restore refused, figures differ: {}", e["differences"]);
+                log::error!("restore refused, {} figures differ", crate::sync::refusal::differences_count(e));
                 t(
                     "The cloud worked out some of this backup's figures differently, so nothing was restored. The business is unchanged.",
                     "La nube calculó algunas cifras de esta copia de otra forma, así que no se restauró nada. El negocio sigue igual.",

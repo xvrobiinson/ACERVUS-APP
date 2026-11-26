@@ -345,7 +345,7 @@ impl VzApp {
             for answer in sent {
                 let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
                 if !matches!(outcome, Outcome::Accepted(_)) {
-                    log::warn!("a moved photo or logo wasn't sent: {outcome:?}");
+                    log::warn!("a moved photo or logo wasn't sent: {}", crate::sync::refusal::code_only(&outcome));
                 }
             }
         })

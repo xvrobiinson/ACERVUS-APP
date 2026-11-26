@@ -267,15 +267,7 @@ async fn upload(
     };
     let content_type = file["contentType"].as_str().unwrap_or("application/octet-stream").to_string();
     let bytes = base64::engine::general_purpose::STANDARD.decode(file["data"].as_str().unwrap_or_default()).unwrap_or_default();
-    let stored = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let mut res = auth::agent().post(&url).header("Content-Type", &content_type).send(&bytes[..]).map_err(|e| e.to_string())?;
-        if res.status() != 200 {
-            return Err(format!("upload: HTTP {}", res.status()));
-        }
-        let body: serde_json::Value = res.body_mut().read_json().map_err(|e| e.to_string())?;
-        body["storageId"].as_str().map(str::to_string).ok_or_else(|| "upload: no storageId".into())
-    })
-    .await;
+    let stored = tokio::task::spawn_blocking(move || upload_file(&url, &content_type, &bytes)).await;
     match stored {
         Ok(Ok(id)) => Ok(id),
         Ok(Err(e)) => {
@@ -284,6 +276,18 @@ async fn upload(
         }
         Err(_) => Err(Outcome::NotSent),
     }
+}
+
+/// Sends the file's bytes to a signed upload address; the storage id.
+fn upload_file(url: &str, content_type: &str, bytes: &[u8]) -> Result<String, String> {
+    // The address is a signed storage address, so errors say the kind only.
+    let failed = |e: ureq::Error| auth::request_failure(&e);
+    let mut res = auth::agent().post(url).header("Content-Type", content_type).send(bytes).map_err(failed)?;
+    if res.status() != 200 {
+        return Err(format!("upload: HTTP {}", res.status()));
+    }
+    let body: serde_json::Value = res.body_mut().read_json().map_err(failed)?;
+    body["storageId"].as_str().map(str::to_string).ok_or_else(|| "upload: no storageId".into())
 }
 
 /// Fetches a photo (with the user's token, admins only) or the logo.
@@ -297,11 +301,12 @@ fn fetch(endpoints: &Endpoints, business: &str, token: Option<&str>, file: &Down
             .header("Authorization", format!("Bearer {}", token.unwrap_or_default())),
         Download::Logo { url } => agent.get(url),
     };
-    let mut res = req.call().map_err(|e| e.to_string())?;
+    let failed = |e: ureq::Error| auth::request_failure(&e);
+    let mut res = req.call().map_err(failed)?;
     if res.status() != 200 {
         return Err(format!("HTTP {}", res.status()));
     }
-    res.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())
+    res.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().map_err(failed)
 }
 
 async fn call(client: &mut ConvexClient, mutation: &str, args: serde_json::Value) -> Outcome {
@@ -529,5 +534,26 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
                 Some(Command::Stop) | None => return,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // An address with no scheme: ureq refuses it before any network call and its own text repeats it.
+    const SECRET_URL: &str = "/storage/SECRETKEY?token=SECRETTOKEN";
+
+    #[test]
+    fn a_failed_download_never_repeats_the_address() {
+        let endpoints = Endpoints::new("https://x.convex.cloud", "https://app.example.com");
+        let e = fetch(&endpoints, "b1", None, &Download::Logo { url: SECRET_URL.into() }).unwrap_err();
+        assert!(!e.contains("SECRET"), "{e}");
+    }
+
+    #[test]
+    fn a_failed_upload_never_repeats_the_address() {
+        let e = upload_file(SECRET_URL, "image/png", &[1, 2, 3]).unwrap_err();
+        assert!(!e.contains("SECRET"), "{e}");
     }
 }

@@ -101,7 +101,7 @@ fn send(token: &GoogleToken, method: &str, url: &str, body: Option<Body>) -> Res
         (_, None) => agent.post(url).header("Authorization", &auth).send_empty(),
     };
     let mut res = result.map_err(|e| {
-        log::info!("Drive request failed: {e}");
+        log::info!("Drive request failed: {}", crate::sync::auth::request_failure(&e));
         DriveError::Offline
     })?;
     let status = res.status().as_u16();

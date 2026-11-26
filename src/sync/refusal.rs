@@ -6,7 +6,30 @@ use serde_json::Value;
 
 use crate::i18n::t;
 use crate::services::settings::Settings;
+use crate::sync::outbox::Outcome;
 use crate::tr;
+
+/// A log line's worth of a refusal: the code only. The reply can carry
+/// amounts and names, which never go in the log.
+pub fn code_only(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Refused(e) => format!("refused: {}", e["code"].as_str().unwrap_or("no code")),
+        Outcome::Accepted(_) => "accepted".into(),
+        Outcome::NoAnswer => "no answer".into(),
+        Outcome::NotSent => "not sent".into(),
+    }
+}
+
+/// How many figures an `import_mismatch` refusal says differ. The figures
+/// themselves are money, so they never go in the log.
+pub fn differences_count(e: &Value) -> usize {
+    match &e["differences"] {
+        Value::Array(a) => a.len(),
+        Value::Object(o) => o.len(),
+        Value::Null => 0,
+        _ => 1,
+    }
+}
 
 pub fn describe(e: &Value, s: &Settings) -> String {
     let money = |k: &str| s.money().format(e[k].as_i64().unwrap_or(0));
@@ -119,6 +142,21 @@ fn invalid(e: &Value) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_log_line_for_a_refusal_has_the_code_and_no_figures() {
+        let e = json!({ "code": "insufficient_cash", "available": 123456, "name": "Maria Lopez" });
+        assert_eq!(code_only(&Outcome::Refused(e)), "refused: insufficient_cash");
+        assert_eq!(code_only(&Outcome::NoAnswer), "no answer");
+    }
+
+    #[test]
+    fn differences_are_counted_never_shown() {
+        let two = json!({ "code": "import_mismatch", "differences": [{ "field": "cash", "ours": 100 }, { "field": "x" }] });
+        assert_eq!(differences_count(&two), 2);
+        assert_eq!(differences_count(&json!({ "differences": { "cash": 1 } })), 1);
+        assert_eq!(differences_count(&json!({ "code": "import_mismatch" })), 0);
+    }
 
     #[test]
     fn codes_become_sentences() {
