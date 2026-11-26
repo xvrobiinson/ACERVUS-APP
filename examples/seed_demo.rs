@@ -64,7 +64,7 @@ fn main() -> Result<()> {
     let ago = |d: i64| t - Duration::days(d);
 
     let mut settings = s.snapshot()?.settings;
-    settings.receipt_name = "Préstamos Valdez".into();
+    settings.receipt_name = "Préstamos Aurora".into();
     settings.currency_code = if flag("usd") { "USD" } else { "DOP" }.into();
     if flag("dark") {
         settings.theme = acervus::services::settings::ThemePref::Dark;

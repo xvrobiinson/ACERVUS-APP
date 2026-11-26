@@ -496,14 +496,14 @@ impl VzApp {
                             let (list, invites) = if start == "welcome" {
                                 let invite = cloud::PendingInvite {
                                     invite_id: "i1".into(),
-                                    business_name: "Préstamos Valdez".into(),
+                                    business_name: "Préstamos Aurora".into(),
                                     role: Role::Collector,
                                 };
                                 (vec![], vec![invite])
                             } else {
                                 (
                                     vec![
-                                        business("b1", "Préstamos Valdez", Role::Admin),
+                                        business("b1", "Préstamos Aurora", Role::Admin),
                                         business("b2", "Cobros del Este", Role::Collector),
                                     ],
                                     vec![],

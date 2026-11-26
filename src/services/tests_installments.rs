@@ -239,13 +239,13 @@ fn reset_deletes_records_keeps_settings_and_saves_a_copy() {
     s.add_capital(CapitalKind::Contribution, 1_000_000, d(2026, 1, 1), "", d(2026, 6, 1)).unwrap();
     s.create_loan(cid, &terms(500_000, 2, Method::Flat), "", d(2026, 6, 1)).unwrap();
     let mut st = s.snapshot().unwrap().settings;
-    st.receipt_name = "Préstamos Valdez".into();
+    st.receipt_name = "Préstamos Aurora".into();
     s.save_settings(&st).unwrap();
 
     let copy = s.reset_all_data().unwrap();
     let snap = s.snapshot().unwrap();
     assert!(snap.clients.is_empty() && snap.loans.is_empty() && snap.capital.is_empty() && snap.payments.is_empty());
-    assert_eq!(snap.settings.receipt_name, "Préstamos Valdez");
+    assert_eq!(snap.settings.receipt_name, "Préstamos Aurora");
     let info = Store::inspect_backup(&copy).unwrap();
     assert_eq!((info.clients, info.loans), (1, 1));
 }
@@ -259,14 +259,14 @@ fn receipt_name_and_logo_survive_a_restart_and_a_restore() {
     {
         let mut s = Store::open(path.clone()).unwrap();
         let mut st = s.snapshot().unwrap().settings;
-        st.receipt_name = "Préstamos Valdez".into();
+        st.receipt_name = "Préstamos Aurora".into();
         s.save_settings(&st).unwrap();
         s.set_logo(png.get_ref()).unwrap();
     }
     // Reopened, as after closing the app.
     let mut s = Store::open(path).unwrap();
     let snap = s.snapshot().unwrap();
-    assert_eq!(snap.settings.receipt_title(), "Préstamos Valdez");
+    assert_eq!(snap.settings.receipt_title(), "Préstamos Aurora");
     assert!(snap.logo.is_some());
 
     let backup = dir.path().join("copy.db");
@@ -279,7 +279,7 @@ fn receipt_name_and_logo_survive_a_restart_and_a_restore() {
 
     s.restore_from(&backup).unwrap();
     let snap = s.snapshot().unwrap();
-    assert_eq!(snap.settings.receipt_name, "Préstamos Valdez");
+    assert_eq!(snap.settings.receipt_name, "Préstamos Aurora");
     assert!(snap.logo.is_some());
 }
 

@@ -312,8 +312,8 @@ mod tests {
         assert_eq!(late.on, d(2026, 2, 1));
         // A reminder of a later stage is a new one; the same one keeps its key.
         assert_ne!(r[0].key(d(2026, 1, 31)), late.key(d(2026, 1, 31)));
-        let text = reminder_text(late, &snap, "Préstamos Valdez");
-        assert!(text.contains("Marta") && text.ends_with("— Préstamos Valdez"), "{text}");
+        let text = reminder_text(late, &snap, "Préstamos Aurora");
+        assert!(text.contains("Marta") && text.ends_with("— Préstamos Aurora"), "{text}");
     }
 
     #[test]

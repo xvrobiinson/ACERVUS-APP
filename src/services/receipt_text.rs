@@ -523,12 +523,12 @@ ya pasó el {date}.
         assert_eq!(pairs["receipt_wa_today"], "", "unchanged ones stay built-in");
         let back = ReceiptText::from_map(|k| pairs.get(k).cloned());
         assert_eq!(back, w);
-        let tags = [("client", "Marta".to_string()), ("date", "Nov 10".to_string()), ("business", "Préstamos Valdez".to_string())];
+        let tags = [("client", "Marta".to_string()), ("date", "Nov 10".to_string()), ("business", "Préstamos Aurora".to_string())];
         assert_eq!(
             fill_wa(&back.wa(WaMsg::Late), &tags),
             "Hola Marta,
 ya pasó el Nov 10.
-Préstamos Valdez"
+Préstamos Aurora"
         );
         w.wa[WaMsg::Today.index()] = Some("x".repeat(WA_MAX + 1));
         assert!(w.problem().is_some());

@@ -194,7 +194,7 @@ fn custom_wording_is_printed_and_survives_a_restart() {
         let terms = LoanTerms::interest_only(100_000, Rate(100_000), Frequency::Monthly, d(2026, 1, 1));
         let lid = s.create_loan(cid, &terms, "", today()).unwrap();
         let mut st = s.snapshot().unwrap().settings;
-        st.receipt_name = "Préstamos Valdez".into();
+        st.receipt_name = "Préstamos Aurora".into();
         st.receipt_text = ReceiptText {
             heading: Some("Our terms".into()),
             client_sign: Some("Borrower".into()),
@@ -222,8 +222,8 @@ fn custom_wording_is_printed_and_survives_a_restart() {
     assert!(text.contains("Pay at the office."));
     assert!(!text.contains("Rate note"), "the rate isn't converted, so that line is skipped");
     assert!(!text.contains("How payments work") && !text.contains("No fixed term"));
-    assert!(text.contains("Borrower: Ana Ruiz") && text.contains("Signed for Préstamos Valdez"));
-    assert!(text.contains("Questions? Call Préstamos Valdez."));
+    assert!(text.contains("Borrower: Ana Ruiz") && text.contains("Signed for Préstamos Aurora"));
+    assert!(text.contains("Questions? Call Préstamos Aurora."));
     // The order is the one saved.
     assert!(text.find("Interest each month").unwrap() < text.find("Pay at the office").unwrap());
     assert!(shown(&payment_html(&mut s, lid)).contains("See you next month."));
@@ -266,14 +266,14 @@ fn company_details_print_only_when_ticked_and_filled() {
     // Defaults: the name only, exactly as before.
     assert_eq!(header(&s), "Acervus Finance Loan receipt · No. 01");
     let mut st = s.snapshot().unwrap().settings;
-    st.receipt_name = "Préstamos Valdez".into();
+    st.receipt_name = "Préstamos Aurora".into();
     st.company_address = "Calle Duarte 45, Santiago".into();
     st.company_phone = "809-555-0100".into();
     s.save_settings(&st).unwrap();
-    assert_eq!(header(&s), "Préstamos Valdez Calle Duarte 45, Santiago · 809-555-0100 Loan receipt · No. 01");
+    assert_eq!(header(&s), "Préstamos Aurora Calle Duarte 45, Santiago · 809-555-0100 Loan receipt · No. 01");
     st.receipt_company.address = false;
     s.save_settings(&st).unwrap();
-    assert_eq!(header(&s), "Préstamos Valdez 809-555-0100 Loan receipt · No. 01");
+    assert_eq!(header(&s), "Préstamos Aurora 809-555-0100 Loan receipt · No. 01");
     st.receipt_company.name = false;
     st.receipt_company.address = true;
     st.company_phone = String::new();
