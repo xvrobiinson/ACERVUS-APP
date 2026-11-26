@@ -60,7 +60,7 @@ impl VzApp {
 
     /// Asks the cloud whether the Google connection has the Drive permission.
     fn check_drive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = &mut self.cloud else { return };
+        let Some(c) = self.cloud.as_mut().filter(|_| !super::demo::active()) else { return };
         if c.drive.checking {
             return;
         }
@@ -188,7 +188,7 @@ impl VzApp {
 
     /// The daily backup, when it's due (called every minute).
     pub(crate) fn maybe_drive_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = &self.cloud else { return };
+        let Some(c) = self.cloud.as_ref().filter(|_| !super::demo::active()) else { return };
         if c.online && c.drive.connected.is_none() {
             return self.check_drive(window, cx);
         }
@@ -210,7 +210,7 @@ impl VzApp {
     /// (the daily one) shows no message unless it fails.
     pub(crate) fn drive_backup(&mut self, quiet: bool, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.default_backup_name();
-        let Some(c) = &mut self.cloud else { return };
+        let Some(c) = self.cloud.as_mut().filter(|_| !super::demo::active()) else { return };
         if c.drive.uploading {
             return;
         }

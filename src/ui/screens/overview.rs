@@ -583,7 +583,7 @@ impl VzApp {
                 (p.positive, p.positive_tint),
                 t("Available interest", "Interés disponible"),
                 s.available_interest,
-                h.ink,
+                h.soft,
                 vec![(interest_line, mute)],
                 None,
             ),

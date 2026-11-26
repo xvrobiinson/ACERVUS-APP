@@ -4,7 +4,10 @@
 mod account;
 mod brand;
 mod cloud;
+mod demo;
 mod derived;
+pub(crate) use demo::active as demo_active;
+pub use demo::guard_before_open as demo_guard_before_open;
 mod dialogs;
 mod drive;
 mod hero;
@@ -402,8 +405,13 @@ impl VzApp {
             _subscriptions: subs,
         };
         app.apply_language(window, cx);
+        // Debug demo start (ACERVUS_START=demo): decided here, before any stored
+        // sign-in is read; it never reaches resume_cloud.
         // Tests never use the sign-in saved on this PC: it is a real account.
-        if !cfg!(test) {
+        if demo::active() {
+            demo::start(&mut app, window, cx);
+        } else if !cfg!(test) {
+            demo::guard_old_recipe();
             app.resume_cloud(window, cx);
         }
         // The app needs an account. Tests go without, and so do debug builds
@@ -1204,7 +1212,8 @@ impl VzApp {
         /// When the last daily copy of these books was made (RFC 3339).
         const LAST: &str = "auto_backup_at";
         const KEEP: usize = 7;
-        if self.sign_in.open
+        if demo::active()
+            || self.sign_in.open
             || self.business_gate().is_some()
             || self.local_backup_tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60 * 60))
         {

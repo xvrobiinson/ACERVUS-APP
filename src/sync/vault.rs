@@ -33,17 +33,26 @@ fn target(cloud: &str) -> String {
 }
 
 pub fn save(cloud: &str, stored: &Stored) -> Result<(), String> {
+    if crate::app::demo_active() {
+        return Err("demo mode".into());
+    }
     let json = serde_json::to_vec(stored).map_err(|e| e.to_string())?;
     imp::write(&target(cloud), &stored.email, &json)
 }
 
 /// The remembered session, or `None` when there is none (or it can't be read).
 pub fn load(cloud: &str) -> Option<Stored> {
+    if crate::app::demo_active() {
+        return None;
+    }
     let bytes = imp::read(&target(cloud))?;
     serde_json::from_slice(&bytes).ok()
 }
 
 pub fn forget(cloud: &str) {
+    if crate::app::demo_active() {
+        return;
+    }
     imp::delete(&target(cloud));
 }
 

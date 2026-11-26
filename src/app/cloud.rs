@@ -39,7 +39,10 @@ const MOVED: &str = "moved_to_cloud";
 
 /// Where the cloud is. Debug builds can point at a local copy of the
 /// backend for testing (`ACERVUS_SYNC_CLOUD`, `ACERVUS_SYNC_ORIGIN`).
-fn endpoints() -> Endpoints {
+pub(super) fn endpoints() -> Endpoints {
+    if let Some(ep) = super::demo::loopback_endpoints() {
+        return ep;
+    }
     if cfg!(debug_assertions)
         && let (Ok(cloud), Ok(origin)) = (std::env::var("ACERVUS_SYNC_CLOUD"), std::env::var("ACERVUS_SYNC_ORIGIN"))
     {

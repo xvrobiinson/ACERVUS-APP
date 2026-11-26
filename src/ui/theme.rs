@@ -8,6 +8,8 @@ use gpui_kit::*;
 
 use crate::services::settings::ThemePref;
 
+mod preview;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub ground: Hsla,
@@ -70,6 +72,9 @@ pub struct Palette {
     /// A soft two-color wash under the signed-out screens (from, to); none
     /// draws the plain ground.
     pub wash: Option<(Hsla, Hsla)>,
+    /// The W3a preview's card look (24px, the web's shadow); `false` is
+    /// today's.
+    pub preview: bool,
     pub dark: bool,
 }
 
@@ -144,6 +149,9 @@ pub struct HeroColors {
     /// The business's initials square when it has no logo.
     pub mark: Hsla,
     pub mark_ink: Hsla,
+    /// The open section pill: its fill and the words on it.
+    pub pill: Hsla,
+    pub pill_ink: Hsla,
 }
 
 /// Notification badges (`kit::Badge`): solid fills with white numbers, the
@@ -177,6 +185,9 @@ pub struct FigureColors {
     /// The big figure's cents.
     pub cents: Hsla,
     pub good: Hsla,
+    /// Available interest's amount: a quiet green in the preview, plain ink
+    /// otherwise.
+    pub soft: Hsla,
     pub bad: Hsla,
 }
 
@@ -184,11 +195,12 @@ impl Palette {
     pub fn figure(&self) -> FigureColors {
         FigureColors {
             fill: self.surface,
-            edge: self.border,
+            edge: self.card_edge(),
             ink: self.text,
             mute: self.muted,
             cents: self.muted,
             good: self.positive,
+            soft: self.soft_positive(),
             bad: self.negative,
         }
     }
@@ -202,13 +214,25 @@ impl Palette {
             ink: self.text,
             mute: self.muted,
             glass: self.surface,
-            glass_edge: if self.dark { hex(0x2C3035) } else { hex(0xE6E6E3) },
+            glass_edge: match (self.preview, self.dark) {
+                (true, _) => self.border,
+                (false, true) => hex(0x2C3035),
+                (false, false) => hex(0xE6E6E3),
+            },
             glass_hover: self.hover,
             rule: self.border,
             bad: self.negative,
             good: self.positive,
-            mark: self.text,
-            mark_ink: if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) },
+            mark: if self.preview { self.mark_tile() } else { self.text },
+            mark_ink: match (self.preview, self.dark) {
+                (true, _) => hex(0xF5F5F0),
+                (false, true) => hex(0x15181B),
+                (false, false) => hex(0xFFFFFF),
+            },
+            // Today: ink fill with the mark's ink. Preview: the accent and its
+            // own ink (the ink fill and F5F5F0 words were the same color in dark).
+            pill: if self.preview { self.accent } else { self.text },
+            pill_ink: if self.preview { self.on_accent } else { if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) } },
         }
     }
 
@@ -263,6 +287,7 @@ impl Palette {
             overlay: hexa(0x0B1020, 0.32),
             splash: SplashColors::light(),
             wash: None,
+            preview: false,
             dark: false,
         }
     }
@@ -316,6 +341,7 @@ impl Palette {
             overlay: hexa(0x000000, 0.5),
             splash: SplashColors::dark(),
             wash: None,
+            preview: false,
             dark: true,
         }
     }
@@ -381,9 +407,15 @@ impl Palette {
     }
 
     pub fn for_pref(pref: ThemePref) -> Self {
-        match pref {
-            ThemePref::Light => Self::light(),
-            ThemePref::Dark => Self::dark(),
+        Self::for_pref_with(pref, preview::is_on())
+    }
+
+    fn for_pref_with(pref: ThemePref, preview: bool) -> Self {
+        match (pref, preview) {
+            (ThemePref::Light, false) => Self::light(),
+            (ThemePref::Dark, false) => Self::dark(),
+            (ThemePref::Light, true) => Self::preview_light(),
+            (ThemePref::Dark, true) => Self::preview_dark(),
         }
     }
 }
@@ -539,7 +571,19 @@ pub enum Elevation {
 
 impl Elevation {
     /// (y, blur, spread, alpha) for the contact, key and ambient layers.
-    fn layers(self) -> [(f32, f32, f32, f32); 3] {
+    fn layers_for(self, dark: bool, preview: bool) -> [(f32, f32, f32, f32); 3] {
+        // The web's card and lift shadows (clean.css:27-28, :47-48) with their
+        // exact alphas (see `elevation_between`); menus and popovers keep
+        // their own.
+        if preview {
+            match (self, dark) {
+                (Self::Raised, false) => return [(14., 32., -22., 0.32), (1., 2., 0., 0.04), (0., 0., 0., 0.)],
+                (Self::Raised, true) => return [(14., 32., -22., 0.9), (0., 0., 0., 0.), (0., 0., 0., 0.)],
+                (Self::Lifted, false) => return [(26., 40., -24., 0.45), (1., 2., 0., 0.04), (0., 0., 0., 0.)],
+                (Self::Lifted, true) => return [(26., 40., -24., 0.95), (0., 0., 0., 0.), (0., 0., 0., 0.)],
+                _ => {}
+            }
+        }
         match self {
             Self::Flat => [(0., 0., 0., 0.), (0., 0., 0., 0.), (0., 0., 0., 0.)],
             Self::Raised => [(1., 2., 0., 0.05), (2., 6., -1., 0.04), (8., 24., -6., 0.07)],
@@ -558,13 +602,16 @@ pub fn elevation(p: &Palette, level: Elevation) -> Vec<BoxShadow> {
 /// by springs, so it accepts slight overshoot.
 pub fn elevation_between(p: &Palette, from: Elevation, to: Elevation, t: f32) -> Vec<BoxShadow> {
     let lerp = |a: f32, b: f32| a + (b - a) * t;
+    let exact = p.preview && from != Elevation::Floating && to != Elevation::Floating;
     let mut out: Vec<BoxShadow> = from
-        .layers()
+        .layers_for(p.dark, p.preview)
         .iter()
-        .zip(to.layers().iter())
+        .zip(to.layers_for(p.dark, p.preview).iter())
         .map(|(a, b)| {
             let mut c = p.shadow_ink;
-            c.a = (lerp(a.3, b.3) * p.shadow_gain).clamp(0.0, 0.6);
+            // The preview's card shadows carry their exact alpha; everything
+            // else is scaled by the gain, as before.
+            c.a = if exact { lerp(a.3, b.3) } else { (lerp(a.3, b.3) * p.shadow_gain).clamp(0.0, 0.6) };
             BoxShadow::new(px(0.), px(lerp(a.0, b.0)), c).blur_radius(px(lerp(a.1, b.1).max(0.))).spread_radius(px(lerp(a.2, b.2)))
         })
         .collect();

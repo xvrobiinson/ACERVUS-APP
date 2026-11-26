@@ -77,7 +77,7 @@ impl VzApp {
     /// Asks for a newer version when it's time (called every minute and
     /// when the cloud comes online).
     pub(crate) fn maybe_check_update(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = &self.cloud else { return };
+        let Some(c) = self.cloud.as_ref().filter(|_| !super::demo::active()) else { return };
         let due = match self.updates.asked {
             None => true,
             Some((at, ok)) => at.elapsed() >= if ok { EVERY } else { RETRY },

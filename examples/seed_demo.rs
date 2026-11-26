@@ -60,6 +60,8 @@ fn main() -> Result<()> {
         bail!("{} already exists; refusing to modify it", path.display());
     }
     let mut s = Store::open(path.clone())?;
+    // Marks this as made-up data: the debug-only `ACERVUS_START=demo` start refuses any other database.
+    s.set_pref("demo_database", Some("synthetic"))?;
     let t = today();
     let ago = |d: i64| t - Duration::days(d);
 

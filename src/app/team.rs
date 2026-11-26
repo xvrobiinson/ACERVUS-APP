@@ -148,7 +148,7 @@ impl VzApp {
 
     /// "I'm here", while the window is in front, on a business with a team.
     pub(crate) fn team_beat(&self, window: &Window) {
-        if !window.is_window_active() || self.crew.demo.is_some() {
+        if super::demo::active() || !window.is_window_active() || self.crew.demo.is_some() {
             return;
         }
         let Some(snap) = self.cloud_copy().filter(|s| team::has_team(s)) else { return };
@@ -157,6 +157,9 @@ impl VzApp {
 
     /// Gone: the window went to the back.
     pub(crate) fn team_leave(&self) {
+        if super::demo::active() {
+            return;
+        }
         let Some(snap) = self.cloud_copy().filter(|s| team::has_team(s)) else { return };
         drop(self.cloud_call("team:leave", json!({ "businessId": snap.business.id, "device": "pc" })));
     }

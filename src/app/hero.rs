@@ -147,7 +147,7 @@ impl VzApp {
                 .rounded_full()
                 .cursor_pointer()
                 .typeset(text::LABEL)
-                .map(|d| if on { d.bg(h.ink).text_color(h.mark_ink).font_weight(FontWeight::SEMIBOLD) } else { d.text_color(h.mute) })
+                .map(|d| if on { d.bg(h.pill).text_color(h.pill_ink).font_weight(FontWeight::SEMIBOLD) } else { d.text_color(h.mute) })
                 .when(!on, |d| d.hover(|d| d.bg(h.glass_hover).text_color(h.ink)))
                 .child(label)
                 .map(|d| match badge {

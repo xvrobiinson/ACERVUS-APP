@@ -252,7 +252,10 @@ fn main() {
         _ => {}
     }
     let path = database::default_db_path();
+    // Debug demo mode only: the synthetic marker is checked before the store opens or migrates anything
+    // (a missing or unmarked ACERVUS_DB exits here, untouched). Does nothing in release builds.
     if let Ok(p) = &path {
+        acervus::app::demo_guard_before_open(p);
         log_environment(p);
     }
     let store = path.as_ref().map_err(|e| format!("{e:#}")).and_then(|p| Store::open(p.clone()).map_err(|e| format!("{e:#}")));
