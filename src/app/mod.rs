@@ -1074,7 +1074,7 @@ impl VzApp {
     // ----- backup ---------------------------------------------------------
 
     pub fn default_backup_name(&self) -> String {
-        format!("acervus-finance-backup-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M"))
+        format!("{}{}.db", crate::sync::drive::BACKUP_PREFIX, chrono::Local::now().format("%Y-%m-%d-%H%M"))
     }
 
     // ----- Windows file windows -----------------------------------------
