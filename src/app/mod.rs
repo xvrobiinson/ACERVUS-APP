@@ -576,6 +576,18 @@ impl VzApp {
                                 let _ = this.update_in(cx, |app, window, cx| app.open_messages(window, cx));
                             })
                             .detach(),
+                        // The Calendar on its week, or with a day picked ("calendar-day-2026-11-20").
+                        "calendar-week" => {
+                            app.navigate(Route::Calendar, window, cx);
+                            app.calendar_view = crate::ui::screens::calendar::CalendarView::Week;
+                        }
+                        s if s.starts_with("calendar-day-") => {
+                            if let Ok(d) = chrono::NaiveDate::parse_from_str(&s[13..], "%Y-%m-%d") {
+                                app.navigate(Route::Calendar, window, cx);
+                                app.calendar_anchor = Some(d);
+                                app.calendar_picked = Some(d);
+                            }
+                        }
                         s if s.starts_with("loan-") => {
                             if let Ok(id) = s[5..].parse() {
                                 app.navigate(Route::Loan(id), window, cx);
@@ -1312,6 +1324,7 @@ impl Render for VzApp {
             Route::Loan(id) => self.render_loan(id, window, cx),
             Route::Payments if p.preview => self.render_payments_next(window, cx),
             Route::Payments => self.render_payments(window, cx),
+            Route::Calendar if p.preview => self.render_calendar_next(window, cx),
             Route::Calendar => self.render_calendar(window, cx),
             Route::Analytics if self.can(Need::Books) && p.preview => self.render_portfolio_next(window, cx),
             Route::Analytics if self.can(Need::Books) => self.render_analytics(window, cx),

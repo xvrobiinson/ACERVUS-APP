@@ -1867,4 +1867,7 @@
 "fees {f}":["multa {f}", "boetes {f}"],
 "interest {i}":["interes {i}", "rente {i}"],
 "capital {c}":["kapital {c}", "kapitaal {c}"],
-"{when} · {rate} of {base} unpaid":["{when} · {rate} di {base} pendiente","{when} · {rate} van {base} openstaand"]}
+"{when} · {rate} of {base} unpaid":["{when} · {rate} di {base} pendiente","{when} · {rate} van {base} openstaand"],
+"Previous":["Anterior","Vorige"],
+"+{n} more":["+{n} mas","+{n} meer"]
+}

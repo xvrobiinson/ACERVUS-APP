@@ -353,7 +353,7 @@ impl VzApp {
     }
 }
 
-fn month_name(m: u32) -> &'static str {
+pub(crate) fn month_name(m: u32) -> &'static str {
     match m {
         1 => t("January", "Enero"),
         2 => t("February", "Febrero"),
