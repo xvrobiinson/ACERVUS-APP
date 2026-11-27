@@ -135,13 +135,16 @@ impl VzApp {
                     .child(div().text_color(p.muted).child("·"))
                     .child(div().min_w_0().truncate().text_color(p.muted).child(email)),
             )
-            .child(
-                Button::new("sync-sign-out")
-                    .ghost()
-                    .small()
-                    .label(t("Sign out", "Cerrar sesión"))
-                    .on_click(cx.listener(|this, _, w, cx| this.sign_out(w, cx))),
-            );
+            // The native page has Sign out by its title (S-2).
+            .when(!p.preview, |d| {
+                d.child(
+                    Button::new("sync-sign-out")
+                        .ghost()
+                        .small()
+                        .label(t("Sign out", "Cerrar sesión"))
+                        .on_click(cx.listener(|this, _, w, cx| this.sign_out(w, cx))),
+                )
+            });
         // What the band's words don't say: what to do about it.
         let detail = match status {
             Some(SyncStatus::Offline(0)) => Some(t("You can keep working; new clients, payments, expenses and income are sent when the connection is back.", "Puedes seguir trabajando; los clientes nuevos, pagos, gastos e ingresos se envían cuando vuelva la conexión.").to_string()),
@@ -169,7 +172,7 @@ impl VzApp {
                     "This version of the app can't sync anymore. Install version {min} or newer; nothing is sent until then.",
                     "Esta versión de la app ya no puede sincronizar. Instala la versión {min} o una más nueva; no se envía nada hasta entonces."
                 )))
-                .child(delete_account)
+                .when(!p.preview, |d| d.child(delete_account))
                 .into_any_element();
         }
 
@@ -207,7 +210,8 @@ impl VzApp {
             (!review.is_empty()).then(|| v_flex().mx(px(-space::XL)).children(crate::ui::kit::motion::rise_rows("refused-in", review))),
         )
         .child(cards)
-        .child(delete_account)
+        // The native page keeps it under Settings › Account (S-2).
+        .when(!p.preview, |d| d.child(delete_account))
         .into_any_element()
     }
 

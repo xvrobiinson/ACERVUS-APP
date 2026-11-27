@@ -419,10 +419,11 @@ impl Palette {
     }
 
     fn for_pref_with(pref: ThemePref, preview: bool) -> Self {
+        // Auto is resolved before it gets here (`apply`); unresolved, it is light.
         match (pref, preview) {
-            (ThemePref::Light, false) => Self::light(),
+            (ThemePref::Light | ThemePref::System, false) => Self::light(),
             (ThemePref::Dark, false) => Self::dark(),
-            (ThemePref::Light, true) => Self::preview_light(),
+            (ThemePref::Light | ThemePref::System, true) => Self::preview_light(),
             (ThemePref::Dark, true) => Self::preview_dark(),
         }
     }
@@ -718,9 +719,14 @@ pub fn install(pref: ThemePref, cx: &mut App) {
     apply(pref, cx);
 }
 
+/// Whether Windows itself is showing dark apps.
+pub fn system_dark(cx: &App) -> bool {
+    matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
 pub fn apply(pref: ThemePref, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
-    let p = Palette::for_pref(pref);
+    let p = Palette::for_pref(pref.resolved(system_dark(cx)));
     cx.set_global(p);
     Theme::change(if p.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     // `Theme::update` reconciles the semantic tokens components read with

@@ -319,6 +319,9 @@ mod tests {
         same(&Palette::for_pref_with(ThemePref::Dark, false), &TODAY_DARK);
         same(&Palette::for_pref_with(ThemePref::Light, true), &PWA_LIGHT);
         same(&Palette::for_pref_with(ThemePref::Dark, true), &PWA_DARK);
+        // Auto arrives resolved; unresolved it falls back to light.
+        same(&Palette::for_pref_with(ThemePref::System, false), &TODAY_LIGHT);
+        same(&Palette::for_pref_with(ThemePref::System, true), &PWA_LIGHT);
     }
 
     #[test]

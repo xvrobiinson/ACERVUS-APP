@@ -335,6 +335,13 @@ impl VzApp {
         let logo = logo_image(&snap, None);
         let local_path = store.path().to_path_buf();
         let sign_in = cloud::SignIn::new(window, cx);
+        // Auto follows Windows' light or dark as it changes.
+        subs.push(cx.observe_window_appearance(window, |this, _, cx| {
+            if this.settings().theme == crate::services::settings::ThemePref::System {
+                theme::apply(crate::services::settings::ThemePref::System, cx);
+                cx.notify();
+            }
+        }));
         subs.push(cx.subscribe_in(&sign_in.email, window, |this, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.send_sign_in_code(window, cx);
@@ -477,13 +484,19 @@ impl VzApp {
                             }
                         }
                         "wa-text" => app.open_wa_text_form(window, cx),
-                        "settings-business" | "settings-formats" | "settings-data" | "settings-receipt-look" | "settings-receipt-parts" => {
+                        "settings-business"
+                        | "settings-formats"
+                        | "settings-data"
+                        | "settings-account"
+                        | "settings-receipt-look"
+                        | "settings-receipt-parts" => {
                             use crate::ui::screens::settings::{SettingsPage, SettingsPanel};
                             app.navigate(Route::Settings, window, cx);
                             let (panel, page) = match start {
                                 "settings-business" => (SettingsPanel::Business, None),
                                 "settings-formats" => (SettingsPanel::Formats, None),
                                 "settings-data" => (SettingsPanel::Data, None),
+                                "settings-account" => (SettingsPanel::Account, None),
                                 "settings-receipt-look" => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptLook)),
                                 _ => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptParts)),
                             };

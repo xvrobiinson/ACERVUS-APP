@@ -472,30 +472,33 @@ impl VzApp {
                     cx,
                 )),
         )
-        .child(
-            section(None).child(
-                h_flex()
-                    .gap(px(11.))
-                    .p(px(space::S))
-                    .child(h_flex().flex_none().size(px(30.)).rounded(px(8.)).justify_center().bg(p.hover).child(icon(
-                        IconName::Palette,
-                        p.muted,
-                        15.,
-                    )))
-                    .child(div().flex_1().typeset(text::BODY_STRONG).text_color(p.text).child(t("Appearance", "Apariencia")))
-                    .child({
-                        let dark = self.settings().theme == ThemePref::Dark;
-                        ThemePill::new(
-                            "theme-pill",
-                            dark,
-                            if dark { t("Switch to light", "Cambiar a claro") } else { t("Switch to dark", "Cambiar a oscuro") },
-                            cx.listener(move |this, _, w, cx| {
-                                this.update_settings(|s| s.theme = if dark { ThemePref::Light } else { ThemePref::Dark }, w, cx)
-                            }),
-                        )
-                    }),
-            ),
-        )
+        // The native redesign moves the switch to Settings › Appearance (V-4).
+        .when(!p.preview, |d| {
+            d.child(
+                section(None).child(
+                    h_flex()
+                        .gap(px(11.))
+                        .p(px(space::S))
+                        .child(h_flex().flex_none().size(px(30.)).rounded(px(8.)).justify_center().bg(p.hover).child(icon(
+                            IconName::Palette,
+                            p.muted,
+                            15.,
+                        )))
+                        .child(div().flex_1().typeset(text::BODY_STRONG).text_color(p.text).child(t("Appearance", "Apariencia")))
+                        .child({
+                            let dark = p.dark;
+                            ThemePill::new(
+                                "theme-pill",
+                                dark,
+                                if dark { t("Switch to light", "Cambiar a claro") } else { t("Switch to dark", "Cambiar a oscuro") },
+                                cx.listener(move |this, _, w, cx| {
+                                    this.update_settings(|s| s.theme = if dark { ThemePref::Light } else { ThemePref::Dark }, w, cx)
+                                }),
+                            )
+                        }),
+                ),
+            )
+        })
         .child(
             section(None)
                 .when(self.can(Need::Books), |d| {

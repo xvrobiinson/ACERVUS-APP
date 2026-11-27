@@ -1869,5 +1869,12 @@
 "capital {c}":["kapital {c}", "kapitaal {c}"],
 "{when} · {rate} of {base} unpaid":["{when} · {rate} di {base} pendiente","{when} · {rate} van {base} openstaand"],
 "Previous":["Anterior","Vorige"],
-"+{n} more":["+{n} mas","+{n} meer"]
+"+{n} more":["+{n} mas","+{n} meer"],
+"Your name, photo and sign-out":["Bo nòmber, potrèt i sali", "Je naam, foto en afmelden"],
+"Auto":["Outomátiko", "Auto"],
+"Dark mode":["Modo skur", "Donkere modus"],
+"Changes the look on this PC only":["Ta kambia e aspekto riba e PC aki so", "Verandert het uiterlijk alleen op deze pc"],
+"Auto follows Windows":["Outomátiko ta sigui Windows", "Auto volgt Windows"],
+"Loan types, the cards, late fees, receipts":["Tipo di fiansa, e kartanan, multa pa atraso, resibo", "Soorten leningen, de kaarten, boetes, bonnen"],
+"Deleted after 30 days, with an email before. You can cancel until then.":["Ta wòrdu kitá despues di 30 dia, ku un e-mail promé. Bo por kanselá te ora ei.", "Wordt na 30 dagen verwijderd, met eerst een e-mail. Tot dan kun je annuleren."]
 }

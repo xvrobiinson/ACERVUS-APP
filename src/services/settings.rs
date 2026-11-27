@@ -48,6 +48,9 @@ pub enum ThemePref {
     #[default]
     Light,
     Dark,
+    /// Follows Windows' own light or dark (the web's Auto; native
+    /// Settings, 2026-11-27).
+    System,
 }
 
 impl ThemePref {
@@ -55,6 +58,16 @@ impl ThemePref {
         match self {
             ThemePref::Light => "light",
             ThemePref::Dark => "dark",
+            ThemePref::System => "system",
+        }
+    }
+
+    /// Light or Dark: Auto becomes what Windows shows.
+    pub fn resolved(self, system_dark: bool) -> ThemePref {
+        match self {
+            ThemePref::System if system_dark => ThemePref::Dark,
+            ThemePref::System => ThemePref::Light,
+            other => other,
         }
     }
 }
@@ -457,6 +470,7 @@ impl Settings {
             receipt_paper: get("receipt_paper").map(Paper::from_key).unwrap_or_default(),
             theme: match get("theme") {
                 Some("dark") => ThemePref::Dark,
+                Some("system") => ThemePref::System,
                 _ => ThemePref::Light,
             },
             chart_range: get("chart_range").map(ChartRange::from_key).unwrap_or(d.chart_range),
@@ -539,5 +553,34 @@ impl Settings {
 
     pub fn money(&self) -> MoneyFormat {
         MoneyFormat { symbol: currency(&self.currency_code).symbol.to_string(), style: self.number_style }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn stored(theme: &str) -> ThemePref {
+        Settings::from_map(&HashMap::from([("theme".to_string(), theme.to_string())])).theme
+    }
+
+    #[test]
+    fn auto_is_stored_and_read_back_and_anything_else_reads_as_light() {
+        for pref in [ThemePref::Light, ThemePref::Dark, ThemePref::System] {
+            let saved = Settings { theme: pref, ..Settings::default() }.to_pairs();
+            let value = saved.iter().find(|(k, _)| *k == "theme").map(|(_, v)| v.clone()).unwrap_or_default();
+            assert_eq!(stored(&value), pref);
+        }
+        assert_eq!(stored("sepia"), ThemePref::Light);
+        assert_eq!(Settings::from_map(&HashMap::new()).theme, ThemePref::Light);
+    }
+
+    #[test]
+    fn auto_becomes_what_windows_shows() {
+        assert_eq!(ThemePref::System.resolved(true), ThemePref::Dark);
+        assert_eq!(ThemePref::System.resolved(false), ThemePref::Light);
+        assert_eq!(ThemePref::Light.resolved(true), ThemePref::Light);
+        assert_eq!(ThemePref::Dark.resolved(false), ThemePref::Dark);
     }
 }
