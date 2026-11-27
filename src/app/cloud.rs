@@ -655,6 +655,9 @@ impl VzApp {
     /// not yet sent stay in the linked copy for next time.
     pub(crate) fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.take() else { return };
+        // Nothing of the team stays open for the next person.
+        self.crew.drawer = None;
+        self.crew.open = None;
         if let Some(stored) = vault::load(&cloud.endpoints.cloud) {
             let ep = cloud.endpoints.clone();
             cx.background_spawn(async move { auth::sign_out(&ep, &stored.session) }).detach();
@@ -682,6 +685,9 @@ impl VzApp {
 
     /// Switches this PC to a business's copy of the books.
     pub(crate) fn link_business(&mut self, business_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Another business has another team.
+        self.crew.drawer = None;
+        self.crew.open = None;
         let opened = replica::path_for(business_id).and_then(Store::open);
         let store = match opened {
             Ok(s) => s,

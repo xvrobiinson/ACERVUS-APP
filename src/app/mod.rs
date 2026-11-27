@@ -483,6 +483,14 @@ impl VzApp {
                                 app.open_team(window, cx);
                             }
                         }
+                        // The native Team drawer (V-2), closed rows or Ana's open.
+                        "team-drawer" | "team-drawer-open" => {
+                            app.crew.demo = Some(team::demo_team());
+                            if start == "team-drawer-open" {
+                                app.crew.open = Some("demo-ana".into());
+                            }
+                            app.open_team_drawer(window, cx);
+                        }
                         "wa-text" => app.open_wa_text_form(window, cx),
                         "settings-business"
                         | "settings-formats"
@@ -776,9 +784,10 @@ impl VzApp {
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         // Analytics shows the business's totals: admins only.
         let route = if route == Route::Analytics && !self.can(Need::Books) { Route::Overview } else { route };
-        // A settings popup belongs to the Settings page.
+        // A settings popup belongs to the Settings page; the Team drawer to the page it opened over.
         self.settings_panel = None;
         self.settings_page = None;
+        self.crew.drawer = None;
         if route != self.route {
             self.history.push(self.route);
             if self.history.len() > 50 {
@@ -799,6 +808,7 @@ impl VzApp {
     fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(prev) = self.history.pop() {
             self.route = prev;
+            self.crew.drawer = None;
             self.focus.focus(window, cx);
             cx.notify();
         }

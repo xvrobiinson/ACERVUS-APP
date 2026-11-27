@@ -123,6 +123,8 @@ impl VzApp {
             }))
             // Drawn last so its tooltips and the account menu sit over the page.
             .child(rail)
+            // The Team drawer over everything (V-2).
+            .children(self.render_team_drawer(window, cx))
             .into_any_element()
     }
 

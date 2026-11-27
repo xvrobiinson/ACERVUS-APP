@@ -36,6 +36,8 @@ const EACH: usize = 5;
 impl VzApp {
     /// Opens the box and puts the cursor in it (the button, Ctrl+F).
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The search box sits under the Team drawer: close it first.
+        self.crew.drawer = None;
         self.search_open = true;
         self.global_search.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();

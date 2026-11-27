@@ -42,6 +42,9 @@ pub(crate) struct Crew {
     pub wanted: Option<String>,
     /// Debug builds' ACERVUS_START=team: made-up people, for screenshots.
     pub demo: Option<Vec<TeamMember>>,
+    /// The native redesign's drawer is open (V-2), with the focus that
+    /// takes Escape.
+    pub drawer: Option<FocusHandle>,
 }
 
 /// Made-up people for screenshots (the web demo's src/demo/team.ts).
@@ -306,7 +309,7 @@ impl VzApp {
                     )
                 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(|this, _, w, cx| this.open_team(w, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| if p.preview { this.open_team_drawer(w, cx) } else { this.open_team(w, cx) }))
                 .into_any_element(),
         )
     }
@@ -325,6 +328,156 @@ impl VzApp {
                 .w(px(480.))
                 .child(view.clone())
         });
+    }
+
+    /// The native redesign's Team drawer (V-2; the web's ui/team-drawer.tsx).
+    pub(crate) fn open_team_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        self.crew.drawer = Some(focus);
+        cx.notify();
+    }
+
+    /// The drawer from the right, over a scrim, at every width: the title
+    /// with who's online and Close, then the list's rows. Escape, the scrim
+    /// and Close shut it.
+    pub(crate) fn render_team_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use crate::ui::kit::interact::scoped;
+        use crate::ui::theme::{Elevation, elevation, motion};
+        let focus = self.crew.drawer.clone()?;
+        let list = self.team_list().unwrap_or_default();
+        self.team_photos(&list, window, cx);
+        let p = palette(cx);
+        // It floats: 16 from the window's top, right and bottom (owner, 2026-11-27).
+        const INSET: f32 = 16.;
+        let width = (f32::from(window.viewport_size().width) - 2. * INSET).min(400.);
+        // Closing gives the focus back to the app, so its shortcuts work again.
+        let shut = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.crew.drawer = None;
+            window.focus(&this.focus, cx);
+            cx.notify();
+        };
+        let rows = team_rows(self, &p, cx.entity().downgrade(), "drawer");
+        let hover = p.hover;
+        let id: ElementId = "team-drawer".into();
+        // Reduced motion: it is simply there.
+        let start = if cx.reduce_motion() { 1.0f32 } else { 0.0 };
+        let panel = v_flex()
+            .id(id.clone())
+            .occlude()
+            .absolute()
+            .top(px(INSET))
+            .bottom(px(INSET))
+            .right(px(INSET))
+            .rounded(px(24.))
+            .overflow_hidden()
+            .w(px(width))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .shadow(elevation(&p, Elevation::Floating))
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                if e.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    shut(this, w, cx);
+                }
+            }))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(8.))
+                    .pt(px(18.))
+                    .pb(px(8.))
+                    .pl(px(20.))
+                    .pr(px(14.))
+                    .child({
+                        // The business's logo (its seal, as on the Overview) and
+                        // "<business> team" (owner, 2026-11-27), over who's online.
+                        let n = online_count(&list);
+                        let live = self.crew.demo.is_some() || self.cloud.as_ref().is_some_and(|c| c.online);
+                        let name = self.business_name();
+                        let hc = p.head();
+                        let letters: String =
+                            name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
+                        let seal = match &self.logo {
+                            Some(logo) => div()
+                                .flex_none()
+                                .size(px(40.))
+                                .rounded(px(12.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(linear_gradient(160., linear_color_stop(hc.logo_from, 0.), linear_color_stop(hc.logo_to, 1.)))
+                                .child(img(logo.clone()).size(px(26.)).object_fit(ObjectFit::Contain)),
+                            None => div()
+                                .flex_none()
+                                .size(px(40.))
+                                .rounded(px(12.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .bg(linear_gradient(160., linear_color_stop(hc.seal_from, 0.), linear_color_stop(hc.seal_to, 1.)))
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(hc.seal_ink)
+                                .child(letters),
+                        };
+                        let title = tr!("{name} team", "Equipo de {name}");
+                        h_flex().min_w_0().gap(px(12.)).child(seal).child(
+                            v_flex()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(18.))
+                                        .line_height(px(24.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child(title),
+                                )
+                                .when(live, |d| {
+                                    d.child(div().text_size(px(12.5)).font_features(crate::ui::theme::tabular()).text_color(p.muted).child(
+                                        if n == 0 {
+                                            t("Nobody else online", "Nadie más en línea").to_string()
+                                        } else {
+                                            tr!("{n} online", "{n} en línea")
+                                        },
+                                    ))
+                                }),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .id("team-drawer-close")
+                            .flex_none()
+                            .size(px(32.))
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .child(crate::ui::web_icon::web_icon("close", p.text, 16.))
+                            .tooltip(|w, cx| Tooltip::new(t("Close", "Cerrar")).build(w, cx))
+                            .on_click(cx.listener(move |this, _, w, cx| shut(this, w, cx))),
+                    ),
+            )
+            .child(v_flex().id("team-drawer-list").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pt(px(4.)).pb(px(16.)).children(rows))
+            .with_spring(scoped(&id, "slide"), SpringAnimation::new(motion::GLIDE).to(1.0f32).from(start), move |d, t| {
+                d.right(px(INSET - (width + 2. * INSET) * (1.0 - t.clamp(0.0, 1.0))))
+            });
+        let scrim = div()
+            .id("team-scrim")
+            .absolute()
+            .inset_0()
+            .bg(p.overlay)
+            // Clicks on the dimmed page close the drawer and reach nothing under it.
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, w, cx| shut(this, w, cx)))
+            .with_spring(scoped(&id, "fade"), SpringAnimation::new(motion::GLIDE).to(1.0f32).from(start), |d, t| {
+                d.opacity(t.clamp(0.0, 1.0))
+            });
+        Some(deferred(div().absolute().inset_0().child(scrim).child(panel)).with_priority(2).into_any_element())
     }
 
     /// Opens Settings › Team on someone's page.
@@ -466,7 +619,10 @@ fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>
         return bar.child(Button::new(key("profile")).small().icon(IconName::Pencil).label(t("Edit profile", "Editar perfil")).on_click(
             move |_, w, cx| {
                 close(w, cx);
-                let _ = to.update(cx, |app, cx| app.open_profile(w, cx));
+                let _ = to.update(cx, |app, cx| {
+                    app.crew.drawer = None;
+                    app.open_profile(w, cx)
+                });
             },
         ));
     }
@@ -505,7 +661,10 @@ fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>
         out = out.child(Button::new(key("clients")).small().icon(IconName::Users).label(t("Their clients", "Sus clientes")).on_click(
             move |_, w, cx| {
                 close(w, cx);
-                let _ = to.update(cx, |app, cx| app.open_their_clients(id.clone(), w, cx));
+                let _ = to.update(cx, |app, cx| {
+                    app.crew.drawer = None;
+                    app.open_their_clients(id.clone(), w, cx)
+                });
             },
         ));
     }
@@ -515,7 +674,10 @@ fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>
             Button::new(key("settings")).small().ghost().icon(IconName::Settings).label(t("Team settings", "Ajustes del equipo")).on_click(
                 move |_, w, cx| {
                     close(w, cx);
-                    let _ = to.update(cx, |app, cx| app.open_team_settings(id.clone(), w, cx));
+                    let _ = to.update(cx, |app, cx| {
+                        app.crew.drawer = None;
+                        app.open_team_settings(id.clone(), w, cx)
+                    });
                 },
             ),
         );
