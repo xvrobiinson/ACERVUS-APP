@@ -8,6 +8,7 @@ pub mod clients_next;
 pub mod collect;
 mod customize;
 mod installments;
+pub mod loan_next;
 pub mod loans;
 pub mod loans_next;
 pub mod money_next;

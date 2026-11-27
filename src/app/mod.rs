@@ -1308,6 +1308,7 @@ impl Render for VzApp {
             Route::Client(id) => self.render_client(id, window, cx),
             Route::Loans if p.preview => self.render_loans_next(window, cx),
             Route::Loans => self.render_loans(window, cx),
+            Route::Loan(id) if p.preview => self.render_loan_next(id, window, cx),
             Route::Loan(id) => self.render_loan(id, window, cx),
             Route::Payments if p.preview => self.render_payments_next(window, cx),
             Route::Payments => self.render_payments(window, cx),

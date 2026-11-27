@@ -1097,7 +1097,7 @@ impl VzApp {
 }
 
 /// Where a loan's collected interest goes (0.15; the web's `reinvestLabel`).
-fn reinvest_label(percent: u8) -> String {
+pub(crate) fn reinvest_label(percent: u8) -> String {
     match percent {
         0 => t("Kept as profit", "Se queda como ganancia").to_string(),
         100 => t("Reinvested into capital", "Se reinvierte en capital").to_string(),

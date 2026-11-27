@@ -172,7 +172,7 @@ impl VzApp {
         )
     }
 
-    fn restore_late_fee(&mut self, loan_id: i64, seq: u32, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_late_fee(&mut self, loan_id: i64, seq: u32, window: &mut Window, cx: &mut Context<Self>) {
         match self.save(Change::WaiveLateFee { loan_id, seq, waived: false, reason: String::new() }, window, cx) {
             Ok(_) => {
                 self.reload(cx);
