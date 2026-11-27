@@ -233,6 +233,8 @@ pub struct VzApp {
     local_backup_tried: Option<std::time::Instant>,
     /// A newer version, once the Acervus site says so.
     pub(crate) updates: update::Updates,
+    /// The title bar's color and dark mode last asked of Windows (V-1).
+    pub(crate) title_tint: Option<(u32, bool)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -415,6 +417,7 @@ impl VzApp {
             toasts: Default::default(),
             local_backup_tried: None,
             updates: Default::default(),
+            title_tint: None,
             _subscriptions: subs,
         };
         app.apply_language(window, cx);

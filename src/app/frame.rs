@@ -72,6 +72,12 @@ impl VzApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = palette(cx);
+        // The title bar takes the page's ground (V-1), asked again only when it changes.
+        let tint = (crate::window_frame::rgb_of(p.ground), p.dark);
+        if self.title_tint != Some(tint) {
+            crate::window_frame::tint_title_bar(window, tint.0, tint.1);
+            self.title_tint = Some(tint);
+        }
         if let Some(status) = self.sync_status() {
             use crate::app::SyncStatus;
             self.note_sync(matches!(status, SyncStatus::Sending(_)), status == SyncStatus::Synced, cx);

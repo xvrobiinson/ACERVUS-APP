@@ -44,6 +44,8 @@ ureq = { version = "3.5.0", default-features = false, features = ["native-tls", 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
+    # The title bar tinted like the page (src/window_frame.rs, V-1).
+    "Win32_Graphics_Dwm",
     # Sync: the session in Credential Manager, ID photos encrypted with DPAPI.
     "Win32_Security",
     "Win32_Security_Credentials",
