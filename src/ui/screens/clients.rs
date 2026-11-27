@@ -38,10 +38,14 @@ pub enum ClientColumn {
     Owes,
     InterestPaid,
     Status,
+    /// The redesign's list: the next day a payment falls due.
+    NextDue,
+    /// The redesign's list: the last day they paid.
+    LastPaid,
 }
 
 /// Status order for sorting: what needs attention first, archived last.
-fn status_rank(c: &Client, st: &ClientStats) -> i64 {
+pub(crate) fn status_rank(c: &Client, st: &ClientStats) -> i64 {
     if c.is_archived() {
         return 6;
     }
@@ -96,7 +100,7 @@ impl VzApp {
         s
     }
 
-    fn client_status_pill(&self, p: &Palette, c: &Client, stats: &ClientStats) -> Div {
+    pub(crate) fn client_status_pill(&self, p: &Palette, c: &Client, stats: &ClientStats) -> Div {
         if c.is_archived() {
             return pill(p, t("Archived", "Archivado"), Tone::Neutral);
         }
@@ -150,6 +154,8 @@ impl VzApp {
             ClientColumn::Owes => Key::Number(st.outstanding),
             ClientColumn::InterestPaid => Key::Number(st.interest_paid),
             ClientColumn::Status => Key::Number(status_rank(c, st)),
+            // Only the redesign's list offers these two.
+            ClientColumn::NextDue | ClientColumn::LastPaid => Key::text(&c.full_name),
         });
         let sort = self.client_sort;
         let header_cell = |id: &'static str, label: &'static str, col: ClientColumn, cx: &mut Context<Self>| {
@@ -616,7 +622,7 @@ impl VzApp {
     /// ID number, address and photo, each only when the client has it; no
     /// card at all when they have none. The photo may show an identity
     /// document, so it stays hidden until asked for.
-    fn client_details(&self, p: &Palette, client: &Client, cx: &mut Context<Self>) -> Option<Card> {
+    pub(crate) fn client_details(&self, p: &Palette, client: &Client, cx: &mut Context<Self>) -> Option<Card> {
         let lines: Vec<(&str, String)> =
             [(t("ID number", "Identificación"), &client.id_number), (t("Address", "Dirección"), &client.address)]
                 .into_iter()

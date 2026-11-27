@@ -291,7 +291,7 @@ impl VzApp {
     }
 
     /// The filters that are on, each with how to take it off.
-    fn filter_chips_of(&self, page: FilterPage) -> Vec<(String, TakeOff)> {
+    pub(crate) fn filter_chips_of(&self, page: FilterPage) -> Vec<(String, TakeOff)> {
         let spec = self.filter_spec(page);
         let ds = self.settings().date_style;
         let mut out: Vec<(String, TakeOff)> = Vec::new();

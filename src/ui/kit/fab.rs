@@ -151,8 +151,13 @@ impl RenderOnce for Fab {
                 .size(px(56.))
                 .rounded_full()
                 .justify_center()
-                .bg(if hovered { p.accent_hover } else { p.accent })
-                .shadow(elevation(&p, Elevation::Floating))
+                .map(|d| {
+                    if p.preview {
+                        emerald(d, &p, hovered)
+                    } else {
+                        d.bg(if hovered { p.accent_hover } else { p.accent }).shadow(elevation(&p, Elevation::Floating))
+                    }
+                })
                 .cursor_pointer()
                 .on_hover(move |h, w, cx| {
                     on_hover(h, w, cx);
@@ -160,11 +165,51 @@ impl RenderOnce for Fab {
                 })
                 .when(!open, |d| d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)))
                 .on_click(move |_, _, cx| toggle(!open, cx))
-                .child(icon(IconName::Plus, p.on_accent, 24.).with_spring(
-                    scoped(&self.id, "turn"),
-                    SpringAnimation::new(motion::CONTROL).to(open),
-                    |i, t| i.rotate(radians(std::f32::consts::FRAC_PI_4 * 3. * t.0)),
-                )),
+                .map(|d| {
+                    if p.preview {
+                        // The web's + turns half a turn under the pointer or while open.
+                        d.child(crate::ui::web_icon::web_icon_bold("plus", p.fab().ink, 24.).with_spring(
+                            scoped(&self.id, "turn"),
+                            SpringAnimation::new(motion::CONTROL).to(open || hovered),
+                            |i, t| i.with_transformation(Transformation::rotate(radians(std::f32::consts::PI * t.0))),
+                        ))
+                    } else {
+                        d.child(icon(IconName::Plus, p.on_accent, 24.).with_spring(
+                            scoped(&self.id, "turn"),
+                            SpringAnimation::new(motion::CONTROL).to(open),
+                            |i, t| i.rotate(radians(std::f32::consts::FRAC_PI_4 * 3. * t.0)),
+                        ))
+                    }
+                }),
         )
     }
+}
+
+/// The web's Emerald + (side-nav.css, Option B): a deep green body with a
+/// highlight on top and a soft shadow; under the pointer a mint glow. In dark
+/// it also keeps a faint mint halo at rest.
+fn emerald(d: Stateful<Div>, p: &crate::ui::theme::Palette, hovered: bool) -> Stateful<Div> {
+    let f = p.fab();
+    let s = |color: Hsla, y: f32, blur: f32, spread: f32, inset: bool| BoxShadow {
+        color,
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(spread),
+        inset,
+    };
+    let top = s(hsla(0., 0., 1., if hovered { 0.22 } else { 0.18 }), 1., 1., 0., true);
+    let shadows = if hovered {
+        vec![s(f.ring, 0., 0., 4., false), s(f.glow, 0., 26., 8., false), top]
+    } else if p.dark {
+        vec![
+            s(f.ring.opacity(0.47), 0., 0., 4., false),
+            s(f.glow.opacity(0.36), 0., 14., 0., false),
+            s(f.shadow, 6., 12., 0., false),
+            top,
+            s(hsla(0., 0., 0., 0.18), -2., 4., 0., true),
+        ]
+    } else {
+        vec![s(f.shadow, 6., 12., 0., false), top, s(hsla(0., 0., 0., 0.18), -2., 4., 0., true)]
+    };
+    d.bg(linear_gradient(155., linear_color_stop(f.from, 0.), linear_color_stop(f.to, 0.82))).shadow(shadows)
 }

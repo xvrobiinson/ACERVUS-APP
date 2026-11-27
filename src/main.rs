@@ -106,6 +106,11 @@ impl AssetSource for AppAssets {
         if let Some(found) = AppIcons.load(path)? {
             return Ok(Some(found));
         }
+        // The native Overview prototype's icons (debug preview only).
+        #[cfg(debug_assertions)]
+        if let Some(svg) = ui::web_icon::load(path).or_else(|| ui::web_icon::load_heavy(path)) {
+            return Ok(Some(Cow::Owned(svg)));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 

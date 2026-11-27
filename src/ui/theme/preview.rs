@@ -6,7 +6,9 @@ use super::*;
 
 /// Whether the preview is on: a debug build started with the preview
 /// variable set to `preview`. Read once at start-up, never stored anywhere.
-/// A release build has no code and no text for it.
+/// A release build has no code or text for the switch itself; the native
+/// Overview prototype's drawing code is compiled in but never reached there
+/// (this returns false).
 pub fn is_on() -> bool {
     #[cfg(debug_assertions)]
     {

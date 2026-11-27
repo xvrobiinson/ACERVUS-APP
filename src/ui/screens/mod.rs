@@ -2,13 +2,21 @@
 
 pub mod analytics;
 pub mod calendar;
+pub mod client_next;
 pub mod clients;
+pub mod clients_next;
 pub mod collect;
 mod customize;
 mod installments;
 pub mod loans;
+pub mod loans_next;
+pub mod money_next;
+pub mod next_parts;
 pub mod overview;
+pub mod overview_next;
 pub mod payments;
+pub mod payments_next;
+pub mod portfolio_next;
 pub mod settings;
 mod sign_in;
 pub mod team;

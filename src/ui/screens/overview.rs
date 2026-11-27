@@ -106,6 +106,8 @@ impl VzApp {
                 Block::Reminders => this.reminders_list(&p, cx),
                 Block::Today => this.today_card(&p, cx),
                 Block::Status => this.status_card(&p, cx),
+                // Only the native redesign shows these (overview_blocks).
+                Block::Capital | Block::Clients => div().into_any_element(),
             };
             if editing { this.block_frame(&p, b, el, cx) } else { el }
         };
@@ -384,11 +386,12 @@ impl VzApp {
         // once it opens (a new id starts the count).
         let covering = self.motion.covering;
         let viewport = f32::from(window.viewport_size().width);
-        let wide = viewport >= 1100.;
-        let gap = 12.;
-        let per_row = if wide { 6. } else { 3. };
         // The figures' row is the panel's width (content plus its padding).
         let row_w = self.content_width(window);
+        // The native prototype follows the web: three a row below 1,100 of content.
+        let wide = if p.preview { row_w >= 1100. } else { viewport >= 1100. };
+        let gap = 12.;
+        let per_row = if wide { 6. } else { 3. };
         let inner = ((row_w - gap * (per_row - 1.)) / per_row - 38.).max(80.);
         // Inter's figures are about 0.6em wide: the size that fits the card.
         let fit = |text: &str| (inner / (text.chars().count().max(1) as f32 * 0.62)).clamp(14., 22.);
@@ -410,17 +413,18 @@ impl VzApp {
             let size = fit(&money.format(value));
             GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
                 v_flex()
-                    .h(px(104.))
-                    .justify_between()
+                    // The prototype grows with its lines (web: the title row
+                    // two lines tall, amounts lined up), never overlapping.
+                    .map(|d| if p.preview { d.min_h(px(104.)).gap(px(10.)) } else { d.h(px(104.)).justify_between() })
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .h(px(28.))
+                            .map(|d| if p.preview { d.min_h(px(34.)).items_start() } else { d.h(px(28.)) })
                             .child(
                                 div()
                                     .flex_shrink(1.)
                                     .min_w_0()
-                                    .truncate()
+                                    .when(!p.preview, |d| d.truncate())
                                     .typeset(text::CAPTION)
                                     .text_color(h.mute)
                                     .child(label.to_string()),
@@ -478,10 +482,9 @@ impl VzApp {
                     )
                     .child(
                         v_flex()
-                            .h(px(32.))
+                            .when(!p.preview, |d| d.h(px(32.)).justify_end())
                             // Room for the arrow of a card that opens something.
                             .pr(px(18.))
-                            .justify_end()
                             .typeset(text::CAPTION)
                             .font_features(tabular())
                             .children(lines.into_iter().map(|(l, c)| div().text_color(c).child(sel(l)))),
@@ -620,12 +623,14 @@ impl VzApp {
         ];
         let cards: Vec<_> = cards.into_iter().zip(targets).map(|(c, to)| c.opens(self.link(to, cx))).collect();
         let gap = px(gap);
+        // The prototype's cards in a row are as tall as each other (the web's grid).
+        let row = || h_flex().gap(gap).when(p.preview, |d| d.items_stretch());
         if wide {
-            h_flex().gap(gap).children(cards).into_any_element()
+            row().children(cards).into_any_element()
         } else {
             let mut it = cards.into_iter();
             let first: Vec<_> = it.by_ref().take(3).collect();
-            v_flex().gap(px(16.)).child(h_flex().gap(gap).children(first)).child(h_flex().gap(gap).children(it)).into_any_element()
+            v_flex().gap(px(if p.preview { 14. } else { 16. })).child(row().children(first)).child(row().children(it)).into_any_element()
         }
     }
 
@@ -1122,7 +1127,7 @@ impl VzApp {
             .into_any_element()
     }
 
-    fn growth_card(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn growth_card(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let range = self.settings().chart_range;
         let points = self.chart_points(range);
@@ -1225,7 +1230,7 @@ impl VzApp {
             .into_any_element()
     }
 
-    fn allocation_card(&self, p: &Palette, s: &Summary, beside: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn allocation_card(&self, p: &Palette, s: &Summary, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let total = s.portfolio_value.max(0);
         let mut cash_c = p.accent;
@@ -1396,7 +1401,7 @@ impl VzApp {
     /// Today's WhatsApp reminders: clients whose installment is due
     /// tomorrow or today, or who are late, each with a button that opens
     /// WhatsApp with the message written. Sent ones say so until tomorrow.
-    fn reminders_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn reminders_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         use crate::services::whatsapp::Due;
         let money = self.settings().money();
         let all = self.wa_reminders();
@@ -1493,7 +1498,7 @@ impl VzApp {
 
     /// Loans that are late or due soon, each row its own small card under
     /// a section heading (trying out boxed rows here first).
-    fn attention_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn attention_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let record = self.can(Need::PaymentsRecord);

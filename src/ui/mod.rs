@@ -8,3 +8,4 @@ pub mod lists;
 pub mod pictures;
 pub mod screens;
 pub mod theme;
+pub mod web_icon;

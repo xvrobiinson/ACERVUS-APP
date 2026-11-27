@@ -24,11 +24,25 @@ pub enum Block {
     Today,
     /// The clean look: the loans in each state, as a bar and a list.
     Status,
+    /// The native redesign (debug preview only, WD-2): the web's Loans and
+    /// capital and Clients cards, a quarter of a row each.
+    Capital,
+    Clients,
 }
 
 impl Block {
-    pub const ALL: [Block; 8] =
-        [Block::Figures, Block::Growth, Block::Today, Block::Status, Block::Recent, Block::Attention, Block::Money, Block::Reminders];
+    pub const ALL: [Block; 10] = [
+        Block::Figures,
+        Block::Growth,
+        Block::Today,
+        Block::Status,
+        Block::Recent,
+        Block::Attention,
+        Block::Money,
+        Block::Reminders,
+        Block::Capital,
+        Block::Clients,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -40,6 +54,8 @@ impl Block {
             Block::Reminders => "reminders",
             Block::Today => "today",
             Block::Status => "status",
+            Block::Capital => "capital",
+            Block::Clients => "clients",
         }
     }
 
@@ -53,6 +69,8 @@ impl Block {
             Block::Reminders => t("WhatsApp reminders", "Recordatorios por WhatsApp"),
             Block::Today => t("Needs attention today", "Requiere atención hoy"),
             Block::Status => t("Loans by status", "Préstamos por estado"),
+            Block::Capital => t("Loans and capital", "Préstamos y capital"),
+            Block::Clients => t("Clients", "Clientes"),
         }
     }
 
@@ -289,7 +307,19 @@ mod tests {
     use super::*;
     use Block::*;
 
-    const ALL: [Block; 8] = Block::ALL;
+    /// The blocks the shipped look shows (the native redesign adds Capital and Clients).
+    const ALL: [Block; 8] = [Figures, Growth, Today, Status, Recent, Attention, Money, Reminders];
+
+    #[test]
+    fn the_redesign_blocks_leave_the_shipped_layout_alone() {
+        // A layout saved before Capital and Clients existed still reads as the default...
+        let old = "blocks=figures,growth,today,status,recent,attention,money,reminders;hidden=;half=growth,today,status,recent,attention,money;figures=;hidden_figures=";
+        let l = OverviewLayout::from_key(old);
+        assert_eq!(l.blocks, OverviewLayout::default().blocks);
+        // ...and without them allowed, its rows are the shipped ones.
+        assert_eq!(l.rows(&ALL), OverviewLayout::default().rows(&ALL));
+        assert_eq!([Block::Capital.key(), Block::Clients.key()], ["capital", "clients"]);
+    }
 
     #[test]
     fn default_rows_match_the_shipped_overview() {
@@ -312,7 +342,7 @@ mod tests {
         assert_eq!(OverviewLayout::from_key(""), OverviewLayout::default());
         // Unknown and repeated names are dropped; missing ones come back.
         let odd = OverviewLayout::from_key("blocks=recent,nope,recent;half=figures,money");
-        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders]);
+        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders, Capital, Clients]);
         assert_eq!(odd.half, vec![Money]);
     }
 
@@ -332,11 +362,11 @@ mod tests {
         let mut l = OverviewLayout::default();
         l.set_shown(Recent, false);
         l.nudge(Attention, -1, &ALL);
-        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders]);
+        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders, Capital, Clients]);
         let mut l = OverviewLayout::default();
         l.drop_onto(Figures, Money);
-        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders]);
+        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders, Capital, Clients]);
         l.drop_onto(Recent, Growth);
-        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders]);
+        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders, Capital, Clients]);
     }
 }

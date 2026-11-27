@@ -137,7 +137,8 @@ impl VzApp {
     /// The Team column's width: 0 when it doesn't show (narrow window, or
     /// no team).
     pub(crate) fn team_column_width(&self, window: &Window) -> f32 {
-        if f32::from(window.viewport_size().width) < team::COLUMN_FROM || !self.shows_team() {
+        // The native Overview prototype has no column: Team is a button there.
+        if crate::ui::theme::look_preview() || f32::from(window.viewport_size().width) < team::COLUMN_FROM || !self.shows_team() {
             0.
         } else if self.settings().team_folded {
             team::FOLDED_W

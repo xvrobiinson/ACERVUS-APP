@@ -97,6 +97,16 @@ fn today_line() -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Today without the year, as the Overview's header card says it:
+/// "Thursday 26 November" ("jueves 26 de noviembre").
+pub(crate) fn short_day() -> String {
+    let full = today_line();
+    // today_line ends with the year; the card leaves it (and its joiner) out.
+    let cut = full.rsplit_once(' ').map(|(head, _)| head).unwrap_or(&full);
+    let cut = cut.strip_suffix(" de").unwrap_or(cut);
+    cut.replacen(", ", " ", 1)
+}
+
 /// The greeting for the time of day.
 pub(crate) fn greeting() -> &'static str {
     use chrono::Timelike as _;

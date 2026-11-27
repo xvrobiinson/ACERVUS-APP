@@ -28,6 +28,11 @@ enum Go {
 }
 
 impl VzApp {
+    /// The late loans on the Loans screen (Needs attention's "All late loans").
+    pub(crate) fn go_late_loans(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_today(Go::LateLoans, window, cx);
+    }
+
     fn go_today(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
         match go {
             Go::LateLoans => {

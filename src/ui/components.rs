@@ -203,6 +203,8 @@ pub fn page_header(p: &Palette, title: impl Into<SharedString>, subtitle: Option
                 .children(subtitle.map(|s| div().text_color(p.muted).child(s))),
         )
         .child(h_flex().gap(px(space::S)).flex_none().children(actions))
+        // The redesign's frame puts search, Team and the bell in this row.
+        .when(p.preview, |d| d.child(div().flex_none().w(px(crate::app::TOOLS_ROOM))))
 }
 
 /// A thin vertical divider for strips of figures.

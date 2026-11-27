@@ -780,7 +780,8 @@ impl VzApp {
         let manage = self.can(Need::Loans);
         let deletes = self.can(Need::LoansDelete);
         let main = match status {
-            ContractStatus::Active if self.can(Need::PaymentsRecord) => Some(
+            // The redesign records payments from the + (owner, 2026-11-27).
+            ContractStatus::Active if self.can(Need::PaymentsRecord) && !crate::ui::theme::look_preview() => Some(
                 Button::new("loan-pay")
                     .primary()
                     .icon(IconName::Plus)

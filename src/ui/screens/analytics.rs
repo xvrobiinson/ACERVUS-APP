@@ -530,7 +530,7 @@ impl VzApp {
 
     /// Page actions. Wide windows show all three; narrower ones fold the
     /// secondary ones into a "More" menu so the primary never wraps.
-    fn analytics_actions(&self, w: Width, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn analytics_actions(&self, w: Width, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !self.can(Need::Money) {
             // Collectors still add expenses and income.
             return self

@@ -8,7 +8,15 @@ use gpui_kit::*;
 
 use crate::services::settings::ThemePref;
 
+mod frame;
 mod preview;
+
+pub use frame::{FabColors, HeadColors, PageColors, SideColors, SwitchColors};
+
+/// Whether the debug preview look is on (the native Overview prototype).
+pub fn look_preview() -> bool {
+    preview::is_on()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -432,6 +440,9 @@ pub fn palette(cx: &App) -> Palette {
 pub mod font {
     pub const TEXT: &str = "Inter";
     pub const DISPLAY: &str = "Inter Display";
+    /// The first name in the Overview's greeting (the web's Georgia italic; a
+    /// Windows system font).
+    pub const SERIF: &str = "Georgia";
 }
 
 /// Raw sizes (px), kept for code that has not moved to [`TextRole`] yet.

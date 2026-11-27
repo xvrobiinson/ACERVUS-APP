@@ -10,6 +10,10 @@ pub(crate) use demo::active as demo_active;
 pub use demo::guard_before_open as demo_guard_before_open;
 mod dialogs;
 mod drive;
+mod frame;
+pub(crate) use frame::TOOLS_ROOM;
+
+pub(crate) use hero::{greeting, short_day};
 mod hero;
 pub(crate) mod links;
 pub(crate) mod motion;
@@ -100,6 +104,8 @@ pub enum Route {
     /// What falls due when (2026-11-10).
     Calendar,
     Analytics,
+    /// The native redesign's Money page (debug preview only, WD-4).
+    Money,
     Settings,
 }
 
@@ -457,6 +463,7 @@ impl VzApp {
                         }
                         "payments" => app.navigate(Route::Payments, window, cx),
                         "calendar" => app.navigate(Route::Calendar, window, cx),
+                        "money" => app.navigate(Route::Money, window, cx),
                         "tour" => app.start_tour(window, cx),
                         "help" => app.open_help(window, cx),
                         // The Team section with made-up people (2026-11-11).
@@ -656,9 +663,13 @@ impl VzApp {
         });
         self.payment_search
             .update(cx, |s, cx| s.set_placeholder(t("Search payments by client or note", "Buscar pagos por cliente o nota"), window, cx));
-        self.loan_search.update(cx, |s, cx| {
-            s.set_placeholder(t("Search by loan #, client, amount or status", "Buscar por préstamo #, cliente, monto o estado"), window, cx)
-        });
+        // The redesign's list searches as the web does, and says so.
+        let loan_hint = if crate::ui::theme::look_preview() {
+            t("Client or loan number", "Cliente o número de préstamo")
+        } else {
+            t("Search by loan #, client, amount or status", "Buscar por préstamo #, cliente, monto o estado")
+        };
+        self.loan_search.update(cx, |s, cx| s.set_placeholder(loan_hint, window, cx));
         self.sign_in.email.update(cx, |s, cx| s.set_placeholder(t("you@example.com", "tu@correo.com"), window, cx));
         self.sign_in.code.update(cx, |s, cx| s.set_placeholder(t("6-digit code", "Código de 6 dígitos"), window, cx));
         self.sign_in.name.update(cx, |s, cx| s.set_placeholder(t("Your name", "Tu nombre"), window, cx));
@@ -707,6 +718,9 @@ impl VzApp {
     /// Width available to a screen's content, for layouts that reflow on
     /// narrow windows.
     pub fn content_width(&self, window: &Window) -> f32 {
+        if crate::ui::theme::look_preview() {
+            return frame::content_width(f32::from(window.viewport_size().width));
+        }
         let column = self.team_column_width(window);
         hero::content_width(f32::from(window.viewport_size().width) - column, column > 0.)
     }
@@ -1286,14 +1300,22 @@ impl Render for VzApp {
         let p = palette(cx);
         let mut settings_popup = None;
         let content = match self.route {
+            Route::Overview if p.preview => self.render_overview_next(window, cx),
             Route::Overview => self.render_overview(window, cx),
+            Route::Clients if p.preview => self.render_clients_next(window, cx),
             Route::Clients => self.render_clients(window, cx),
+            Route::Client(id) if p.preview => self.render_client_next(id, window, cx),
             Route::Client(id) => self.render_client(id, window, cx),
+            Route::Loans if p.preview => self.render_loans_next(window, cx),
             Route::Loans => self.render_loans(window, cx),
             Route::Loan(id) => self.render_loan(id, window, cx),
+            Route::Payments if p.preview => self.render_payments_next(window, cx),
             Route::Payments => self.render_payments(window, cx),
             Route::Calendar => self.render_calendar(window, cx),
+            Route::Analytics if self.can(Need::Books) && p.preview => self.render_portfolio_next(window, cx),
             Route::Analytics if self.can(Need::Books) => self.render_analytics(window, cx),
+            Route::Money if self.can(Need::Books) && p.preview => self.render_money_next(window, cx),
+            Route::Money => self.render_overview(window, cx),
             Route::Analytics => self.render_overview(window, cx),
             Route::Settings => {
                 let (page, popup) = self.render_settings(window, cx);
@@ -1303,7 +1325,7 @@ impl Render for VzApp {
         };
         // The hero look on every screen (approved 2026-11-06): the Overview's
         // figures go on the picture, every screen's content on the panel.
-        let hero_figures = (self.route == Route::Overview).then(|| self.hero_figures(window, cx));
+        let hero_figures = (self.route == Route::Overview && !p.preview).then(|| self.hero_figures(window, cx));
         let banner = self.load_error.clone().map(|e| {
             div()
                 .px(px(space::XXL))
@@ -1369,6 +1391,10 @@ impl Render for VzApp {
                 // Signed in with no business open: the welcome takes the window.
                 if let Some(gate) = self.business_gate() {
                     return d.child(self.render_gate(gate, window, cx));
+                }
+                // The native Overview prototype's frame (debug preview only).
+                if p.preview {
+                    return d.child(self.render_frame(content, banner, window, cx));
                 }
                 d.child(self.render_hero(hero_figures, content, banner, window, cx))
             })

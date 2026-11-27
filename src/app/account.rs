@@ -37,9 +37,9 @@ enum Fix {
 /// What a menu item does when picked.
 type MenuAction = Box<dyn Fn(&mut VzApp, &mut Window, &mut Context<VzApp>)>;
 
-struct Reason {
+pub(crate) struct Reason {
     sev: Severity,
-    text: String,
+    pub(crate) text: String,
     fix: Option<(&'static str, Fix)>,
 }
 
@@ -50,7 +50,7 @@ impl VzApp {
     /// The app's state from real conditions only: sync, this version, the
     /// backups (admins, who can make one), collector payments to confirm
     /// (office staff). New messages are left out; the bell counts them.
-    fn app_status(&self) -> (Severity, Vec<Reason>) {
+    pub(crate) fn app_status(&self) -> (Severity, Vec<Reason>) {
         let mut out = Vec::new();
         let admin = self.can(Need::Books);
         match self.sync_status() {
@@ -160,32 +160,7 @@ impl VzApp {
     pub(crate) fn account_cluster(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let people = self.team_button(window, cx);
         let p = palette(cx);
-        let h = p.hero();
-        let unread = self.unread_messages();
-        let bell = self.is_linked().then(|| {
-            let tip =
-                if unread > 0 { tr!("Messages, {unread} new", "Mensajes, {unread} nuevos") } else { t("Messages", "Mensajes").to_string() };
-            h_flex()
-                .id("bell-head")
-                .flex_none()
-                .h(px(36.))
-                .min_w(px(36.))
-                .px(px(10.))
-                .gap(px(6.))
-                .justify_center()
-                .rounded_full()
-                .bg(h.glass)
-                .border_1()
-                .border_color(h.glass_edge)
-                .cursor_pointer()
-                .hover(|d| d.bg(h.glass_hover))
-                .relative()
-                .child(icon(IconName::Bell, h.ink, 15.))
-                // New messages: a blue badge on the bell's corner.
-                .when(unread > 0, |d| d.child(div().absolute().top(px(-3.)).right(px(-3.)).child(Badge::new(unread, BadgeTone::Info))))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(|this, _, w, cx| this.open_messages(w, cx)))
-        });
+        let bell = self.bell_button(cx);
         let (sev, reasons) = self.app_status();
         let role = self.role();
         let why = if reasons.is_empty() {
@@ -211,7 +186,62 @@ impl VzApp {
             .into_any_element()
     }
 
-    fn headline(&self, sev: Severity) -> &'static str {
+    /// The bell: messages from the business, with a blue count of new ones.
+    pub(crate) fn bell_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = palette(cx);
+        let h = p.hero();
+        let unread = self.unread_messages();
+        self.is_linked().then(|| {
+            let tip =
+                if unread > 0 { tr!("Messages, {unread} new", "Mensajes, {unread} nuevos") } else { t("Messages", "Mensajes").to_string() };
+            h_flex()
+                .id("bell-head")
+                .flex_none()
+                .h(px(36.))
+                .min_w(px(36.))
+                .px(px(10.))
+                .gap(px(6.))
+                .justify_center()
+                .rounded_full()
+                .bg(h.glass)
+                .border_1()
+                .border_color(h.glass_edge)
+                .cursor_pointer()
+                .hover(|d| d.bg(h.glass_hover))
+                .relative()
+                .child(icon(IconName::Bell, h.ink, 15.))
+                // New messages: a blue badge on the bell's corner.
+                .when(unread > 0, |d| d.child(div().absolute().top(px(-3.)).right(px(-3.)).child(Badge::new(unread, BadgeTone::Info))))
+                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                .on_click(cx.listener(|this, _, w, cx| this.open_messages(w, cx)))
+                .into_any_element()
+        })
+    }
+
+    /// The account at the rail's foot (native Overview prototype): the same
+    /// face and menu, the menu opening beside the rail.
+    pub(crate) fn rail_account(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let (sev, reasons) = self.app_status();
+        let role = self.role();
+        let why = if reasons.is_empty() {
+            self.headline(sev).to_string()
+        } else {
+            reasons.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" · ")
+        };
+        let who = role.map(role_label).unwrap_or_default();
+        let avatar = StatusAvatar::new("account", self.initials(), Self::ring_color(&p, sev), Self::role_badge(role))
+            .photo(self.own_photo())
+            .tooltip(format!("{who} · {why}"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.account_open = !this.account_open;
+                cx.notify();
+            }));
+        let panel = self.account_open.then(|| self.account_panel(&p, sev, reasons, cx).align(crate::ui::kit::OverlayAlign::Beside));
+        div().relative().flex_none().child(avatar).children(panel).into_any_element()
+    }
+
+    pub(crate) fn headline(&self, sev: Severity) -> &'static str {
         match sev {
             3 => t("Needs your attention", "Necesita tu atención"),
             2 => t("Something needs a look", "Algo necesita revisión"),
@@ -411,6 +441,20 @@ impl VzApp {
         .child(section(Some(t("Business", "Negocio"))).children(businesses))
         .child(
             section(None)
+                // The native redesign opens Reports here, as the web does (WD-1).
+                .when(p.preview && self.can_report(), |d| {
+                    d.child(item(
+                        "acct-reports",
+                        IconName::ChartLine,
+                        t("Reports", "Reportes"),
+                        Some(
+                            t("A PDF page or an Excel file of your books", "Una página PDF o un archivo de Excel de tus libros")
+                                .to_string(),
+                        ),
+                        Box::new(|this, w, cx| this.open_reports(w, cx)),
+                        cx,
+                    ))
+                })
                 .child(item(
                     "acct-help",
                     IconName::BookOpen,

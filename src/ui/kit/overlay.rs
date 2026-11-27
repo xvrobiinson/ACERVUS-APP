@@ -21,6 +21,9 @@ pub enum OverlayAlign {
     #[default]
     Start,
     End,
+    /// To the right of the anchor, bottoms lined up (the account menu at the
+    /// rail's foot in the native Overview prototype).
+    Beside,
 }
 
 type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
@@ -112,12 +115,14 @@ impl RenderOnce for Overlay {
         let corner = match self.align {
             OverlayAlign::Start => Anchor::TopLeft,
             OverlayAlign::End => Anchor::TopRight,
+            OverlayAlign::Beside => Anchor::BottomLeft,
         };
         div()
             .absolute()
-            .top_full()
+            .when(self.align != OverlayAlign::Beside, |d| d.top_full())
             .when(self.align == OverlayAlign::Start, |d| d.left_0())
             .when(self.align == OverlayAlign::End, |d| d.right_0())
+            .when(self.align == OverlayAlign::Beside, |d| d.left_full().bottom_0().ml(px(18.)))
             .child(deferred(anchored().anchor(corner).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(1))
     }
 }

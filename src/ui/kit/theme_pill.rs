@@ -37,6 +37,10 @@ impl RenderOnce for ThemePill {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
         let (dark, f, tip) = (self.dark, self.on_toggle, self.tip);
+        // The native Overview prototype: the web's Emerald switch.
+        if p.preview {
+            return super::emerald_switch(self.id, dark, tip, f).into_any_element();
+        }
         let cell = |name: IconName, on: bool| {
             h_flex().relative().size(px(CELL)).h(px(26.)).justify_center().child(icon(name, if on { p.text } else { p.faint }, 14.))
         };
@@ -68,5 +72,6 @@ impl RenderOnce for ThemePill {
             .child(cell(IconName::Moon, dark))
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             .on_click(move |e, w, cx| f(e, w, cx))
+            .into_any_element()
     }
 }
