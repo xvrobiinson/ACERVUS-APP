@@ -181,7 +181,11 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = dialog_form.read(cx).name.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog.title(title).w(px(560.)).child(changed.watch(dialog_form.clone())).on_ok(confirm(&dialog_form)).on_cancel(changed.ask())
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, title, 560., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(dialog_form.clone()), &p))
+                .on_ok(confirm(&dialog_form))
+                .on_cancel(changed.ask())
         });
         form
     }
@@ -219,10 +223,9 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = dialog_form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
-            dialog
-                .title(title.clone())
-                .w(px(1120.))
-                .child(changed.watch(dialog_form.clone()))
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame_wide(dialog, title.clone(), 1120., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(dialog_form.clone()), &p))
                 .on_ok(confirm(&dialog_form))
                 .on_cancel(changed.ask())
         });
@@ -294,10 +297,9 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog
-                .title(t("Add capital", "Agregar capital"))
-                .w(px(520.))
-                .child(changed.watch(form.clone()))
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, t("Add capital", "Agregar capital"), 520., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
@@ -322,7 +324,11 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog.title(title).w(px(520.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, title, 520., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .on_ok(confirm(&form))
+                .on_cancel(changed.ask())
         });
     }
 
@@ -339,7 +345,11 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog.title(title).w(px(560.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, title, 560., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .on_ok(confirm(&form))
+                .on_cancel(changed.ask())
         });
     }
 
@@ -353,10 +363,9 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).capital.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog
-                .title(t("Adjust balances", "Ajustar saldos"))
-                .w(px(600.))
-                .child(changed.watch(form.clone()))
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, t("Adjust balances", "Ajustar saldos"), 600., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });

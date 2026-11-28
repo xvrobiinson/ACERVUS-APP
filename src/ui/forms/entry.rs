@@ -9,9 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{
-    DATE_WIDTH, choice_tile, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, picked_date, reason_input, value,
-};
+use super::sheet;
+use super::{choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::domain::money::{MoneyFormat, parse_money};
 use crate::domain::portfolio::{Account, EntryKind};
@@ -82,6 +81,7 @@ impl EntryForm {
         });
         let reason = reason_input(window, cx);
         let date = date_field(existing.as_ref().map_or(crate::utils::dates::today(), |e| e.occurred_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.subscribe(&date, |_, _, _: &DateChanged, cx| cx.notify())];
         for input in [&amount, &description, &reason] {
             subs.push(cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -309,9 +309,11 @@ impl Render for EntryForm {
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
-            .when(new_record, |d| d.child(field(&p, t("Record type", "Tipo de registro"), record_type, None, None)))
+            .when(new_record, |d| {
+                d.child(sheet::field(&p, t("Record type", "Tipo de registro"), sheet::choice(record_type, &p), None, None))
+            })
             .child(div().typeset(text::BODY).text_color(p.muted).child(explain))
-            .child(field(
+            .child(sheet::field(
                 &p,
                 account_label,
                 account_tiles,
@@ -321,19 +323,21 @@ impl Render for EntryForm {
                 }),
                 None,
             ))
-            .when(self.kind == EntryKind::Adjustment, |d| d.child(field(&p, t("Direction", "Sentido"), direction, None, None)))
+            .when(self.kind == EntryKind::Adjustment, |d| {
+                d.child(sheet::field(&p, t("Direction", "Sentido"), sheet::choice(direction, &p), None, None))
+            })
             .child(
                 field_row()
-                    .child(grow_field(field(
+                    .child(grow_field(sheet::field(
                         &p,
                         t("Amount", "Monto"),
-                        Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                        sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
                         None,
                         amount_err,
                     )))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                    .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
             )
-            .child(field(
+            .child(sheet::field(
                 &p,
                 match self.kind {
                     EntryKind::Expense => t("What was it for?", "¿En qué fue?"),
@@ -341,14 +345,20 @@ impl Render for EntryForm {
                     EntryKind::Transfer => t("Note", "Nota"),
                     EntryKind::Adjustment => t("Reason for the adjustment", "Motivo del ajuste"),
                 },
-                Input::new(&self.description),
+                sheet::tall(Input::new(&self.description), &p),
                 None,
                 desc_err,
             ))
             .when(self.editing.is_some(), |d| {
-                d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None))
+                d.child(sheet::field(
+                    &p,
+                    t("Reason for the change", "Motivo del cambio"),
+                    sheet::tall(Input::new(&self.reason), &p),
+                    None,
+                    None,
+                ))
             })
-            .child(footer(
+            .child(sheet::footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),

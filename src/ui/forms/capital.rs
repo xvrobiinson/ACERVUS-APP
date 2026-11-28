@@ -6,7 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{DATE_WIDTH, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, picked_date, reason_input, value};
+use super::sheet;
+use super::{date_field, error_banner, field_row, grow_field, invalid_date, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::domain::money::{Cents, MoneyFormat, parse_money};
 use crate::domain::portfolio::{Account, CapitalKind};
@@ -64,6 +65,7 @@ impl CapitalForm {
         });
         let reason = reason_input(window, cx);
         let date = date_field(existing.as_ref().map_or(crate::utils::dates::today(), |c| c.occurred_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.subscribe(&date, |_, _, _: &DateChanged, cx| cx.notify())];
         for input in [&amount, &notes, &reason] {
             subs.push(cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -87,6 +89,7 @@ impl CapitalForm {
     ) -> Self {
         self.amount.update(cx, |s, cx| s.set_value(MoneyFormat::input_value(amount), window, cx));
         self.date = date_field(on, window, cx);
+        self.date.update(cx, |d, _| d.tall = true);
         self._subs.push(cx.subscribe(&self.date, |_, _, _: &DateChanged, cx| cx.notify()));
         self.on_saved = Some(on_saved);
         self
@@ -188,23 +191,29 @@ impl Render for CapitalForm {
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
-            .when(self.editing.is_some(), |d| d.child(field(&p, t("Type", "Tipo"), kind_control, None, None)))
+            .when(self.editing.is_some(), |d| d.child(sheet::field(&p, t("Type", "Tipo"), sheet::choice(kind_control, &p), None, None)))
             .child(
                 field_row()
-                    .child(grow_field(field(
+                    .child(grow_field(sheet::field(
                         &p,
                         t("Amount", "Monto"),
-                        Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                        sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
                         Some(hint),
                         amount_err,
                     )))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                    .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
             )
-            .child(field(&p, t("Note", "Nota"), Input::new(&self.notes), None, None))
+            .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
             .when(self.editing.is_some(), |d| {
-                d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None))
+                d.child(sheet::field(
+                    &p,
+                    t("Reason for the change", "Motivo del cambio"),
+                    sheet::tall(Input::new(&self.reason), &p),
+                    None,
+                    None,
+                ))
             })
-            .child(footer(
+            .child(sheet::footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),

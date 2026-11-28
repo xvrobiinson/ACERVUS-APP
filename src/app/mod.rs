@@ -465,6 +465,12 @@ impl VzApp {
                         "new-loan" => app.open_loan_form(None, window, cx),
                         "new-payment" => app.open_payment_form(None, window, cx),
                         "new-income" => app.open_entry_form(EntryKind::Income, None, window, cx),
+                        // The other money forms, for click-free captures.
+                        "new-client" => app.open_client_form(None, window, cx),
+                        "new-capital" => app.open_capital_form(crate::domain::portfolio::CapitalKind::Contribution, window, cx),
+                        "withdraw" => app.open_capital_form(crate::domain::portfolio::CapitalKind::Withdrawal, window, cx),
+                        "move-money" => app.open_entry_form(EntryKind::Transfer, None, window, cx),
+                        "adjust" => app.open_adjust_form(window, cx),
                         "wording" => app.open_receipt_text_form(window, cx),
                         "sign-in" | "sign-up" => {
                             app.sign_in.open = true;

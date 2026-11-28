@@ -8,7 +8,8 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{error_banner, field, field_row, footer, grow_field, value};
+use super::sheet;
+use super::{error_banner, field_row, grow_field, value};
 use crate::app::{Route, VzApp};
 use crate::database::repositories::clients::{Client, ClientInput};
 use crate::i18n::t;
@@ -314,7 +315,7 @@ impl ClientForm {
             .items_start()
             .child(drop)
             .child(v_flex().flex_1().min_w_0().gap(px(space::S)).child(buttons).child(hint));
-        field(&p, t("Photo or ID document", "Foto o documento de identidad"), control, None, self.photo_error.clone())
+        sheet::field(&p, t("Photo or ID document", "Foto o documento de identidad"), control, None, self.photo_error.clone())
     }
 }
 
@@ -330,20 +331,26 @@ impl Render for ClientForm {
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
-            .child(field(&p, t("Full name", "Nombre completo"), Input::new(&self.name), None, name_error))
+            .child(sheet::field(&p, t("Full name", "Nombre completo"), sheet::tall(Input::new(&self.name), &p), None, name_error))
             .child(
                 field_row()
-                    .child(grow_field(field(&p, t("ID number", "Número de identificación"), Input::new(&self.id_number), None, None)))
-                    .child(grow_field(field(&p, t("Phone", "Teléfono"), Input::new(&self.phone), None, None))),
+                    .child(grow_field(sheet::field(
+                        &p,
+                        t("ID number", "Número de identificación"),
+                        sheet::tall(Input::new(&self.id_number), &p),
+                        None,
+                        None,
+                    )))
+                    .child(grow_field(sheet::field(&p, t("Phone", "Teléfono"), sheet::tall(Input::new(&self.phone), &p), None, None))),
             )
             .child(
                 field_row()
-                    .child(grow_field(field(&p, t("Address", "Dirección"), Input::new(&self.address), None, None)))
-                    .child(grow_field(field(&p, t("Email", "Correo"), Input::new(&self.email), None, email_error))),
+                    .child(grow_field(sheet::field(&p, t("Address", "Dirección"), sheet::tall(Input::new(&self.address), &p), None, None)))
+                    .child(grow_field(sheet::field(&p, t("Email", "Correo"), sheet::tall(Input::new(&self.email), &p), None, email_error))),
             )
             .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
-            .child(field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
-            .child(footer(
+            .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
+            .child(sheet::footer(
                 &p,
                 if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Add client", "Agregar cliente") },
                 !self.reading_photo,

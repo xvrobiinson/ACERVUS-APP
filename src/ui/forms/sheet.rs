@@ -13,7 +13,7 @@ use gpui_kit::component::{Sizable, WindowExt as _, h_flex};
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::ui::kit::{Button, ButtonSize};
+use crate::ui::kit::{Button, ButtonSize, Segmented};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, RADIUS_SHEET, Typeset as _, text};
 use crate::ui::web_icon::web_icon;
 
@@ -36,6 +36,13 @@ pub fn frame(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Pal
         return dialog.title(title).w(px(width));
     }
     dialog.close_button(false).pt(px(0.)).pb(px(0.)).rounded(px(RADIUS_SHEET)).border_color(p.surface).w(px(WIDTH)).title(head(title, p))
+}
+
+/// [`frame`] for a form that keeps its own wide layout (the loan form's
+/// terms beside its review): `width` in the preview too.
+pub fn frame_wide(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
+    let dialog = frame(dialog, title, width, p);
+    if p.preview { dialog.w(px(width)) } else { dialog }
 }
 
 /// The title row across the whole sheet with a rule under it. Close asks
@@ -90,6 +97,30 @@ pub fn tall<C: Sizable + Styled>(control: C, p: &Palette) -> C {
 /// chips (a small button outside the preview).
 pub fn quick(id: impl Into<ElementId>, label: impl Into<SharedString>, p: &Palette) -> Button {
     Button::new(id).size(if p.preview { ButtonSize::Pill } else { ButtonSize::Small }).label(label)
+}
+
+/// A button beside a field, at the field's height (a medium button
+/// outside the preview).
+pub fn beside_field(button: Button, p: &Palette) -> Button {
+    if p.preview { button.size(ButtonSize::Large) } else { button }
+}
+
+/// The date's column beside another field: as wide as its neighbour, like
+/// the web's two columns (the usual fixed width outside the preview).
+pub fn date_column(p: &Palette) -> Div {
+    if p.preview { div().flex_1().min_w(px(super::FIELD_MIN)) } else { div().w(px(super::DATE_WIDTH)).flex_none() }
+}
+
+/// A choice of a few options standing alone in its row: across the whole
+/// row at the web's 42px (the usual fitted control outside the preview).
+pub fn choice(control: Segmented, p: &Palette) -> Segmented {
+    if p.preview { control.tall().fill() } else { control }
+}
+
+/// A choice of a few options beside something else: the web's height,
+/// fitted to its labels.
+pub fn choice_inline(control: Segmented, p: &Palette) -> Segmented {
+    if p.preview { control.tall() } else { control }
 }
 
 /// Cancel and the primary action under a rule across the whole sheet, at

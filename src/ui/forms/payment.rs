@@ -11,9 +11,7 @@ use gpui_kit::*;
 use super::date_field::{DateChanged, DateField};
 use super::loan::Choice;
 use super::sheet;
-use super::{
-    DATE_WIDTH, choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, panel, picked_date, reason_input, value,
-};
+use super::{choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, panel, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::database::repositories::payments::{AllocationMode, PaidWith};
 use crate::domain::installments::{Applied, Instruction, PlanState};
@@ -52,6 +50,8 @@ pub struct PaymentForm {
     notes: Entity<InputState>,
     /// How it was paid: as recorded, or the way used last on this PC.
     paid_with: PaidWith,
+    /// Paid with as a list (the native redesign's look, the web's select).
+    paid_list: Entity<SelectState<Vec<Choice>>>,
     show_fee: bool,
     print_receipt: bool,
     /// The payment being edited, if any. Its loan can't change.
@@ -215,6 +215,16 @@ impl PaymentForm {
         }
         let print_receipt = snap.settings.receipt_after_payment;
         let paid_with = existing.as_ref().and_then(|x| x.paid_with).or(last_paid_with).unwrap_or(PaidWith::Cash);
+        let ways: Vec<Choice> = PaidWith::ALL.iter().enumerate().map(|(i, w)| Choice { id: i as i64, title: w.label().into() }).collect();
+        let at = PaidWith::ALL.iter().position(|w| *w == paid_with).map(IndexPath::new);
+        let paid_list = cx.new(|cx| SelectState::new(ways, at, window, cx));
+        subs.push(cx.subscribe_in(&paid_list, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
+            let SelectEvent::Confirm(v) = ev;
+            if let Some(w) = v.and_then(|i| PaidWith::ALL.get(i as usize)) {
+                this.paid_with = *w;
+                cx.notify();
+            }
+        }));
         let mut form = Self {
             app,
             snap,
@@ -225,6 +235,7 @@ impl PaymentForm {
             date,
             notes,
             paid_with,
+            paid_list,
             show_fee: existing.as_ref().is_some_and(|x| x.fee > 0),
             print_receipt,
             editing,
@@ -388,13 +399,18 @@ impl PaymentForm {
         cx.notify();
     }
 
-    /// Cash, transfer, card, check or other.
-    fn paid_with_control(&self, cx: &mut Context<Self>) -> Segmented {
+    /// Cash, transfer, card, check or other: a list in the native
+    /// redesign's look (the web's select), buttons otherwise.
+    fn paid_with_control(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if p.preview {
+            return sheet::tall(Select::new(&self.paid_list), p).into_any_element();
+        }
         let options = PaidWith::ALL.map(|w| (w, SharedString::from(w.label())));
         Segmented::pick("paid-with", options, self.paid_with, cx, |this: &mut Self, w, _, cx| {
             this.paid_with = w;
             cx.notify();
         })
+        .into_any_element()
     }
 
     /// Validates and saves; closes the dialog only on success. Bound to the
@@ -713,7 +729,7 @@ impl PaymentForm {
                         )
                         .into_any_element()
                 };
-                v_flex().gap(px(space::M)).when(self.other_way, |d| d.child(mode)).child(body).into_any_element()
+                v_flex().gap(px(space::M)).when(self.other_way, |d| d.child(sheet::choice(mode, p))).child(body).into_any_element()
             }
             PayOption::Custom => {
                 let owed = |f: fn(&crate::domain::installments::InstallmentState) -> Cents| open.iter().map(f).sum::<Cents>();
@@ -836,7 +852,7 @@ impl PaymentForm {
             .child(sheet::field(p, t("Loan", "Préstamo"), self.loan_control(p), None, None).children(summary))
             .when(self.other_way, |d| d.child(sheet::field(p, t("How to apply it", "Cómo aplicarlo"), options, None, None)))
             .child({
-                let date = div().w(px(DATE_WIDTH)).flex_none().child(sheet::field(
+                let date = sheet::date_column(p).child(sheet::field(
                     p,
                     t("Date received", "Fecha del pago"),
                     self.date.clone(),
@@ -871,7 +887,7 @@ impl PaymentForm {
                         cx.notify();
                     })),
             )
-            .child(sheet::field(p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
+            .child(sheet::field(p, t("Paid with", "Forma de pago"), self.paid_with_control(p, cx), None, None))
             .child(sheet::field(p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), p), None, None))
             .child(panel(p).child(preview_el))
             .when(editing, |d| {
@@ -1034,7 +1050,7 @@ impl Render for PaymentForm {
                         )
                         .children(quick_el),
                     ))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(sheet::field(
+                    .child(sheet::date_column(&p).child(sheet::field(
                         &p,
                         t("Date received", "Fecha del pago"),
                         self.date.clone(),
@@ -1070,7 +1086,7 @@ impl Render for PaymentForm {
                     }))
                     .into_any_element()
             })
-            .child(sheet::field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
+            .child(sheet::field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(&p, cx), None, None))
             .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
             .child(panel(&p).child(allocation))
             .when(editing, |d| {

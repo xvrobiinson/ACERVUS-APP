@@ -8,7 +8,8 @@ use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{DATE_WIDTH, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, picked_date, value};
+use super::sheet;
+use super::{DATE_WIDTH, date_field, error_banner, field_row, grow_field, invalid_date, picked_date, value};
 use crate::app::VzApp;
 use crate::domain::money::{Cents, MoneyFormat, parse_money};
 use crate::domain::portfolio::Account;
@@ -39,6 +40,7 @@ impl AdjustForm {
         let reason =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("e.g. Counted the cash on hand", "ej. Conté el efectivo disponible")));
         let date = date_field(today, window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.subscribe(&date, |_, _, _: &DateChanged, cx| cx.notify())];
         for input in [&capital, &interest, &reason] {
             subs.push(cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -118,7 +120,8 @@ impl Render for AdjustForm {
         let reason_err = (self.show_errors && reason.trim().is_empty()).then(|| t("Give a reason", "Indica un motivo").to_string());
         let changed = matches!((&cap, &int), (Ok(c), Ok(i)) if *c != recorded.capital || *i != recorded.interest);
         let can_submit = cap.is_ok() && int.is_ok() && date_err.is_none() && changed && !reason.trim().is_empty();
-        let money_input = |s: &Entity<InputState>| Input::new(s).prefix(div().text_color(p.muted).child(money.symbol.clone()));
+        let money_input =
+            |s: &Entity<InputState>| sheet::tall(Input::new(s).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p);
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
@@ -128,12 +131,12 @@ impl Render for AdjustForm {
             )))
             .child(
                 field_row()
-                    .child(grow_field(field(&p, Account::Capital.label(), money_input(&self.capital), cap_hint, cap_err)))
-                    .child(grow_field(field(&p, Account::Interest.label(), money_input(&self.interest), int_hint, int_err))),
+                    .child(grow_field(sheet::field(&p, Account::Capital.label(), money_input(&self.capital), cap_hint, cap_err)))
+                    .child(grow_field(sheet::field(&p, Account::Interest.label(), money_input(&self.interest), int_hint, int_err))),
             )
-            .child(div().w(px(DATE_WIDTH)).child(field(&p, t("As of", "Al día"), self.date.clone(), None, date_err)))
-            .child(field(&p, t("Reason", "Motivo"), Input::new(&self.reason), None, reason_err))
-            .child(footer(
+            .child(div().w(px(DATE_WIDTH)).child(sheet::field(&p, t("As of", "Al día"), self.date.clone(), None, date_err)))
+            .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, reason_err))
+            .child(sheet::footer(
                 &p,
                 t("Save adjustment", "Guardar ajuste"),
                 can_submit,
