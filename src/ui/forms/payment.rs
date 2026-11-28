@@ -10,9 +10,9 @@ use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
 use super::loan::Choice;
+use super::sheet;
 use super::{
-    DATE_WIDTH, choice_tile, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, panel, picked_date,
-    reason_input, value,
+    DATE_WIDTH, choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, panel, picked_date, reason_input, value,
 };
 use crate::app::VzApp;
 use crate::database::repositories::payments::{AllocationMode, PaidWith};
@@ -24,7 +24,7 @@ use crate::services::{Snapshot, installment_state_before, loan_facts, payments_b
 use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::{Tone, kv, pill, th};
-use crate::ui::kit::{Button, Segmented};
+use crate::ui::kit::Segmented;
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
 
 /// The three ways to apply a payment on an installment loan.
@@ -178,6 +178,7 @@ impl PaymentForm {
             )
         });
         let date = date_field(existing.as_ref().map_or(today, |x| x.paid_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let reason = reason_input(window, cx);
         let custom = existing.as_ref().filter(|x| x.mode == AllocationMode::Custom);
         let money_input = |v: Option<Cents>, window: &mut Window, cx: &mut Context<Self>| {
@@ -516,7 +517,7 @@ impl PaymentForm {
             let name = self.snap.loan(lid).map(|l| self.snap.client_name(l.client_id).to_string()).unwrap_or_default();
             let lid = self.snap.loan_no(lid);
             div()
-                .h(px(32.))
+                .h(px(if p.preview { sheet::FIELD_H } else { 32. }))
                 .px(px(space::M))
                 .flex()
                 .items_center()
@@ -527,10 +528,13 @@ impl PaymentForm {
                 .child(tr!("{name} — Loan #{lid}", "{name} — Préstamo #{lid}"))
                 .into_any_element()
         } else {
-            Select::new(&self.loan)
-                .placeholder(t("Choose a client's loan", "Elige el préstamo de un cliente"))
-                .search_placeholder(t("Search by client", "Buscar por cliente"))
-                .into_any_element()
+            sheet::tall(
+                Select::new(&self.loan)
+                    .placeholder(t("Choose a client's loan", "Elige el préstamo de un cliente"))
+                    .search_placeholder(t("Search by client", "Buscar por cliente")),
+                p,
+            )
+            .into_any_element()
         }
     }
 
@@ -619,21 +623,27 @@ impl PaymentForm {
             _ => None,
         };
         let amount_input = |this: &Self, label: &str| {
-            field(p, label, Input::new(&this.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), None, None)
-                .children(covers.clone().map(|c| div().typeset(text::CAPTION).text_color(p.muted).child(c)))
+            sheet::field(
+                p,
+                label,
+                sheet::tall(Input::new(&this.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), p),
+                None,
+                None,
+            )
+            .children(covers.clone().map(|c| div().typeset(text::CAPTION).text_color(p.muted).child(c)))
         };
         let quick = |id: &'static str, label: String, cents: Cents, cx: &mut Context<Self>| {
-            Button::new(id).small().label(label).on_click(cx.listener(move |this, _, w, cx| this.set_amount(cents, w, cx)))
+            sheet::quick(id, label, p).on_click(cx.listener(move |this, _, w, cx| this.set_amount(cents, w, cx)))
         };
         let controls: AnyElement = match self.option {
             PayOption::Installment => {
                 let target = open.iter().find(|x| Some(x.seq) == self.target_seq);
                 v_flex()
                     .gap(px(space::M))
-                    .child(field(
+                    .child(sheet::field(
                         p,
                         t("Installment", "Cuota"),
-                        Select::new(&self.target).placeholder(t("Choose the installment", "Elige la cuota")),
+                        sheet::tall(Select::new(&self.target).placeholder(t("Choose the installment", "Elige la cuota")), p),
                         None,
                         None,
                     ))
@@ -710,10 +720,10 @@ impl PaymentForm {
                 let (fees, interest, capital) = (owed(|x| x.unpaid_fee()), owed(|x| x.unpaid_interest()), owed(|x| x.unpaid_principal()));
                 let part = |label: &str, input: &Entity<InputState>, max: Cents| {
                     let m = money.format(max);
-                    grow_field(field(
+                    grow_field(sheet::field(
                         p,
                         label,
-                        Input::new(input).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                        sheet::tall(Input::new(input).prefix(div().text_color(p.muted).child(money.symbol.clone())), p),
                         Some(tr!("Owed now: {m}", "Se debe ahora: {m}")),
                         None,
                     ))
@@ -823,10 +833,10 @@ impl PaymentForm {
         v_flex()
             .gap(px(space::L))
             .children(error_banner(p, &self.error))
-            .child(field(p, t("Loan", "Préstamo"), self.loan_control(p), None, None).children(summary))
-            .when(self.other_way, |d| d.child(field(p, t("How to apply it", "Cómo aplicarlo"), options, None, None)))
+            .child(sheet::field(p, t("Loan", "Préstamo"), self.loan_control(p), None, None).children(summary))
+            .when(self.other_way, |d| d.child(sheet::field(p, t("How to apply it", "Cómo aplicarlo"), options, None, None)))
             .child({
-                let date = div().w(px(DATE_WIDTH)).flex_none().child(field(
+                let date = div().w(px(DATE_WIDTH)).flex_none().child(sheet::field(
                     p,
                     t("Date received", "Fecha del pago"),
                     self.date.clone(),
@@ -861,12 +871,20 @@ impl PaymentForm {
                         cx.notify();
                     })),
             )
-            .child(field(p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
-            .child(field(p, t("Note", "Nota"), Input::new(&self.notes), None, None))
+            .child(sheet::field(p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
+            .child(sheet::field(p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), p), None, None))
             .child(panel(p).child(preview_el))
-            .when(editing, |d| d.child(field(p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None)))
+            .when(editing, |d| {
+                d.child(sheet::field(
+                    p,
+                    t("Reason for the change", "Motivo del cambio"),
+                    sheet::tall(Input::new(&self.reason), p),
+                    None,
+                    None,
+                ))
+            })
             .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(footer(
+            .child(sheet::footer(
                 p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,
@@ -985,18 +1003,14 @@ impl Render for PaymentForm {
                 .when(interest > 0, |d| {
                     let label = money.format(interest);
                     d.child(
-                        Button::new("fill-interest")
-                            .small()
-                            .label(tr!("Interest {label}", "Interés {label}"))
+                        sheet::quick("fill-interest", tr!("Interest {label}", "Interés {label}"), &p)
                             .on_click(cx.listener(move |this, _, w, cx| this.set_amount(interest, w, cx))),
                     )
                 })
                 .when(payoff > 0, |d| {
                     let label = money.format(payoff);
                     d.child(
-                        Button::new("fill-payoff")
-                            .small()
-                            .label(tr!("Pay off {label}", "Saldar {label}"))
+                        sheet::quick("fill-payoff", tr!("Pay off {label}", "Saldar {label}"), &p)
                             .on_click(cx.listener(move |this, _, w, cx| this.set_amount(payoff, w, cx))),
                     )
                 })
@@ -1007,20 +1021,20 @@ impl Render for PaymentForm {
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
-            .child(field(&p, t("Loan", "Préstamo"), self.loan_control(&p), None, loan_err).children(summary))
+            .child(sheet::field(&p, t("Loan", "Préstamo"), self.loan_control(&p), None, loan_err).children(summary))
             .child(
                 field_row()
                     .child(grow_field(
-                        field(
+                        sheet::field(
                             &p,
                             t("Amount received", "Monto recibido"),
-                            Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                            sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
                             None,
                             amount_err,
                         )
                         .children(quick_el),
                     ))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(
+                    .child(div().w(px(DATE_WIDTH)).flex_none().child(sheet::field(
                         &p,
                         t("Date received", "Fecha del pago"),
                         self.date.clone(),
@@ -1029,10 +1043,10 @@ impl Render for PaymentForm {
                     ))),
             )
             .child(if self.show_fee {
-                field(
+                sheet::field(
                     &p,
                     t("Late or extra charge", "Mora u otro cargo"),
-                    Input::new(&self.fee).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                    sheet::tall(Input::new(&self.fee).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
                     Some(
                         t(
                             "A charge added to this payment, such as a late fee. It is paid before interest.",
@@ -1056,12 +1070,20 @@ impl Render for PaymentForm {
                     }))
                     .into_any_element()
             })
-            .child(field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
-            .child(field(&p, t("Note", "Nota"), Input::new(&self.notes), None, None))
+            .child(sheet::field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
+            .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
             .child(panel(&p).child(allocation))
-            .when(editing, |d| d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None)))
+            .when(editing, |d| {
+                d.child(sheet::field(
+                    &p,
+                    t("Reason for the change", "Motivo del cambio"),
+                    sheet::tall(Input::new(&self.reason), &p),
+                    None,
+                    None,
+                ))
+            })
             .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(footer(
+            .child(sheet::footer(
                 &p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,

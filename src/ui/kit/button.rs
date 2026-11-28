@@ -14,7 +14,7 @@ use gpui_kit::*;
 use super::ClickHandler;
 use super::interact::{faded, focus_state, hover_state, mix, scoped};
 use crate::ui::components::icon;
-use crate::ui::theme::{Palette, RADIUS_CHIP, RADIUS_CONTROL, Typeset as _, motion, palette, text};
+use crate::ui::theme::{Palette, RADIUS_CHIP, RADIUS_CONTROL, TextRole, Typeset as _, motion, palette, text};
 
 /// What the button is for. One `Primary` per view; most are `Secondary`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +42,11 @@ pub enum ButtonSize {
     /// 32px: page actions and dialogs.
     #[default]
     Medium,
+    /// 44px: a form sheet's footer (the native redesign; the web's `.btn`).
+    Large,
+    /// 34px and round: a quick choice in a form sheet, such as a ready
+    /// amount (the web's `.chip`).
+    Pill,
 }
 
 impl ButtonSize {
@@ -50,6 +55,8 @@ impl ButtonSize {
             Self::Mini => 22.0,
             Self::Small => 28.0,
             Self::Medium => 32.0,
+            Self::Large => 44.0,
+            Self::Pill => 34.0,
         }
     }
 
@@ -57,7 +64,8 @@ impl ButtonSize {
         match self {
             Self::Mini => 6.0,
             Self::Small => 10.0,
-            Self::Medium => 12.0,
+            Self::Medium | Self::Pill => 12.0,
+            Self::Large => 16.0,
         }
     }
 
@@ -65,7 +73,23 @@ impl ButtonSize {
         match self {
             Self::Mini => 12.0,
             Self::Small => 14.0,
-            Self::Medium => 15.0,
+            Self::Medium | Self::Pill => 15.0,
+            Self::Large => 16.0,
+        }
+    }
+
+    fn radius(self) -> f32 {
+        match self {
+            Self::Mini => RADIUS_CHIP,
+            Self::Pill => self.height() / 2.0,
+            _ => RADIUS_CONTROL,
+        }
+    }
+
+    fn text(self) -> TextRole {
+        match self {
+            Self::Large => text::ACTION,
+            _ => text::LABEL,
         }
     }
 }
@@ -305,12 +329,12 @@ impl RenderOnce for Button {
             .when(!square, |d| d.px(px(size.pad())))
             .when(self.wide, |d| d.w_full().justify_center())
             .gap(px(6.))
-            .rounded(px(if size == ButtonSize::Mini { RADIUS_CHIP } else { RADIUS_CONTROL }))
+            .rounded(px(size.radius()))
             .border_1()
             .border_color(c.edge)
             .shadow(shadows)
             .text_color(ink)
-            .typeset(text::LABEL)
+            .typeset(size.text())
             .whitespace_nowrap()
             .when(self.loading, |d| d.child(Spinner::new().color(ink).with_size(px(size.icon()))))
             .when(!self.loading, |d| d.children(self.icon.map(|i| icon(i, ink, size.icon()))).children(self.prefix))
@@ -330,5 +354,23 @@ impl RenderOnce for Button {
         face.with_spring(scoped(&self.id, "fill"), SpringAnimation::new(motion::CONTROL).to(lit), move |d, t| {
             d.bg(mix(c.rest, c.hover, t.0))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ButtonSize;
+    use crate::ui::theme::{RADIUS_CHIP, RADIUS_CONTROL};
+
+    /// The sizes the app already uses keep their measures; the form sheet's
+    /// Large and Pill are the web's 44px button and 34px round chip.
+    #[::core::prelude::v1::test]
+    fn sizes() {
+        let m = |s: ButtonSize| (s.height(), s.pad(), s.icon(), s.radius());
+        assert_eq!(m(ButtonSize::Mini), (22.0, 6.0, 12.0, RADIUS_CHIP));
+        assert_eq!(m(ButtonSize::Small), (28.0, 10.0, 14.0, RADIUS_CONTROL));
+        assert_eq!(m(ButtonSize::Medium), (32.0, 12.0, 15.0, RADIUS_CONTROL));
+        assert_eq!(m(ButtonSize::Large), (44.0, 16.0, 16.0, RADIUS_CONTROL));
+        assert_eq!(m(ButtonSize::Pill), (34.0, 12.0, 15.0, 17.0));
     }
 }

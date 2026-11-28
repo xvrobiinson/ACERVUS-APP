@@ -18,6 +18,7 @@ pub mod reports;
 pub mod reset;
 pub mod restore;
 pub mod schedule;
+pub mod sheet;
 pub mod update;
 pub mod wa_text;
 
@@ -46,6 +47,11 @@ const DIALOG_INSET: f32 = 2.0 * space::L;
 /// error appears the control nudges side to side once and the message
 /// slides in under it.
 pub fn field(p: &Palette, label: &str, control: impl IntoElement, hint: Option<String>, error: Option<String>) -> Div {
+    labeled(p, label, p.text, control, hint, error)
+}
+
+/// [`field`] with the label in `ink`.
+fn labeled(p: &Palette, label: &str, ink: Hsla, control: impl IntoElement, hint: Option<String>, error: Option<String>) -> Div {
     let control = match &error {
         Some(e) => crate::ui::kit::motion::shake(control, SharedString::from(format!("shake-{label}-{e}"))),
         None => control.into_any_element(),
@@ -53,7 +59,7 @@ pub fn field(p: &Palette, label: &str, control: impl IntoElement, hint: Option<S
     v_flex()
         .gap(px(6.))
         .min_w_0()
-        .child(div().typeset(text::LABEL).text_color(p.text).child(label.to_string()))
+        .child(div().typeset(text::LABEL).text_color(ink).child(label.to_string()))
         .child(control)
         .when_some(error.clone(), |d, e| {
             let id = SharedString::from(format!("error-{label}-{e}"));

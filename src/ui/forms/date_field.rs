@@ -39,6 +39,9 @@ pub struct DateField {
     view: View,
     /// The first year on the years page.
     years_from: i32,
+    /// At the form sheet's 46px (the native redesign's look; only in the
+    /// preview).
+    pub tall: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -59,7 +62,15 @@ impl DateField {
                 cx.notify();
             }
         })];
-        Self { input, open: false, month: month_start(date), view: View::Days, years_from: year_page(date.year()), _subs: subs }
+        Self {
+            input,
+            open: false,
+            month: month_start(date),
+            view: View::Days,
+            years_from: year_page(date.year()),
+            tall: false,
+            _subs: subs,
+        }
     }
 
     /// The typed date, if it is a valid date.
@@ -268,10 +279,12 @@ impl DateField {
 impl Render for DateField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
+        let tall = self.tall && p.preview;
+        let row = if tall { super::sheet::FIELD_H } else { 32. };
         let toggle = div()
             .id("cal-toggle")
             .flex_none()
-            .size(px(32.))
+            .size(px(row))
             .flex()
             .items_center()
             .justify_center()
@@ -281,7 +294,7 @@ impl Render for DateField {
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .when(self.open, |d| d.bg(p.accent_tint).border_color(p.accent))
-            .child(icon(IconName::Calendar, if self.open { p.accent_text } else { p.muted }, 15.))
+            .child(icon(IconName::Calendar, if self.open { p.accent_text } else { p.muted }, if tall { 18. } else { 15. }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -297,7 +310,7 @@ impl Render for DateField {
             );
         let popup = self.open.then(|| {
             deferred(
-                anchored().offset(point(px(0.), px(36.))).snap_to_window_with_margin(px(8.)).child(
+                anchored().offset(point(px(0.), px(row + 4.))).snap_to_window_with_margin(px(8.)).child(
                     div()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.open = false;
@@ -310,7 +323,16 @@ impl Render for DateField {
         });
         v_flex()
             .w_full()
-            .child(h_flex().gap(px(6.)).child(div().flex_1().min_w_0().child(Input::new(&self.input))).child(toggle))
+            .child(
+                h_flex()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(if tall {
+                        super::sheet::tall(Input::new(&self.input), &p)
+                    } else {
+                        Input::new(&self.input)
+                    }))
+                    .child(toggle),
+            )
             .children(popup)
     }
 }

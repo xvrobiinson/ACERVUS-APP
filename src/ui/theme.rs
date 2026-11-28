@@ -487,6 +487,10 @@ pub mod text {
     pub const BODY: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::NORMAL);
     /// Names and values that lead a row.
     pub const BODY_STRONG: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::MEDIUM);
+    /// A form sheet's title (the native redesign; the web's `.sheet-head h2`).
+    pub const SHEET_TITLE: TextRole = role(font::TEXT, 17.0, 24.0, FontWeight::SEMIBOLD);
+    /// A form sheet's footer buttons (the web's `.btn`, 14px).
+    pub const ACTION: TextRole = role(font::TEXT, 14.0, 20.0, FontWeight::MEDIUM);
     /// Buttons, tabs, menu items.
     pub const LABEL: TextRole = role(font::TEXT, 13.0, 18.0, FontWeight::MEDIUM);
     /// Secondary lines, field labels, table headers.
@@ -565,6 +569,8 @@ pub mod space {
 pub const RADIUS_CARD: f32 = 18.0;
 pub const RADIUS_CONTROL: f32 = 8.0;
 pub const RADIUS_CHIP: f32 = 6.0;
+/// A form sheet's corners (the web's `--radius-overlay`).
+pub const RADIUS_SHEET: f32 = 10.0;
 pub const FONT: &str = font::TEXT;
 
 /// Depth. Every level is the same three layers (contact, key, ambient) so

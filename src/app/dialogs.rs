@@ -260,7 +260,12 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
-            dialog.title(title).w(px(600.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
+            // The web's sheet look in the preview (F1; the usual dialog otherwise).
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, title, 600., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .on_ok(confirm(&form))
+                .on_cancel(changed.ask())
         });
         opened
     }
