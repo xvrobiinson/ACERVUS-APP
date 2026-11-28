@@ -506,7 +506,12 @@ impl VzApp {
                         | "settings-data"
                         | "settings-account"
                         | "settings-receipt-look"
-                        | "settings-receipt-parts" => {
+                        | "settings-receipt-parts"
+                        | "settings-lending"
+                        | "settings-whatsapp"
+                        | "settings-about"
+                        | "settings-privacy"
+                        | "settings-keyboard" => {
                             use crate::ui::screens::settings::{SettingsPage, SettingsPanel};
                             app.navigate(Route::Settings, window, cx);
                             let (panel, page) = match start {
@@ -515,6 +520,11 @@ impl VzApp {
                                 "settings-data" => (SettingsPanel::Data, None),
                                 "settings-account" => (SettingsPanel::Account, None),
                                 "settings-receipt-look" => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptLook)),
+                                "settings-lending" => (SettingsPanel::Lending, None),
+                                "settings-whatsapp" => (SettingsPanel::WhatsApp, None),
+                                "settings-about" => (SettingsPanel::About, None),
+                                "settings-privacy" => (SettingsPanel::Privacy, None),
+                                "settings-keyboard" => (SettingsPanel::Keyboard, None),
                                 _ => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptParts)),
                             };
                             app.settings_panel = Some(panel);

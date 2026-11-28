@@ -114,6 +114,12 @@ impl Dropdown {
         self
     }
 
+    /// The trigger's size (a form field's 44px with `ButtonSize::Large`).
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+
     pub fn small(mut self) -> Self {
         self.size = ButtonSize::Small;
         self

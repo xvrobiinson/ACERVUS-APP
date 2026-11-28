@@ -19,6 +19,8 @@ use crate::ui::web_icon::web_icon;
 
 /// The web's sheet width on a wide screen.
 pub const WIDTH: f32 = 560.0;
+/// The web's wide sheet (`.sheet.wide`): Settings panels.
+pub const WIDE: f32 = 860.0;
 /// A field's height (the web's `.input`).
 pub const FIELD_H: f32 = 46.0;
 /// The dialog's room at the sides (GPUI Component's 16px, the web's too);
