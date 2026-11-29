@@ -487,6 +487,8 @@ pub mod text {
     pub const BODY: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::NORMAL);
     /// Names and values that lead a row.
     pub const BODY_STRONG: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::MEDIUM);
+    /// The web's reading size in a list (a message's words, `.list-row .title.wrap`).
+    pub const READING: TextRole = role(font::TEXT, 15.0, 22.0, FontWeight::NORMAL);
     /// A form sheet's title (the native redesign; the web's `.sheet-head h2`).
     pub const SHEET_TITLE: TextRole = role(font::TEXT, 17.0, 24.0, FontWeight::SEMIBOLD);
     /// A form sheet's footer buttons (the web's `.btn`, 14px).

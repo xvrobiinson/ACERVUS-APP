@@ -413,12 +413,11 @@ impl VzApp {
         let fresh: Vec<String> = self.messages().iter().filter(|m| m.read_at.is_none()).map(|m| m.id.clone()).collect();
         let view = cx.new(|_| Bell { app, fresh });
         self.read_messages();
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
-                .title(t("Messages", "Mensajes"))
-                .w(px(560.))
-                .child(view.clone())
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let p = palette(cx);
+            let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
+            crate::ui::forms::sheet::frame_open(dialog, t("Messages", "Mensajes"), 560., &p)
+                .child(crate::ui::forms::sheet::body(view.clone(), &p))
         });
     }
 }
@@ -478,6 +477,64 @@ pub(crate) fn message_text(m: &Message, app: &VzApp) -> String {
     }
 }
 
+/// A message's button: closes the window and opens the page it names. For
+/// a client without a collector, the Clients list shows only those.
+fn go_from_message(weak: WeakEntity<VzApp>, route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, window, cx| {
+        window.close_dialog(cx);
+        let _ = weak.update(cx, |app, cx| {
+            if route == Route::Clients {
+                app.update_settings(
+                    |s| {
+                        s.clients_filter =
+                            crate::services::list_filters::ClientsBy { collectors: vec!["none".into()], ..Default::default() }
+                    },
+                    window,
+                    cx,
+                );
+            }
+            app.navigate(route, window, cx);
+        });
+    }
+}
+
+/// One message in the web's look (`.list.messages`, preview): its tinted
+/// icon, the words at reading size and when, under a rule; new ones tinted.
+fn message_row(
+    p: &Palette,
+    i: usize,
+    fresh: bool,
+    (bg, ink, glyph): (Hsla, Hsla, &'static str),
+    (words, when): (String, String),
+    button: Option<AnyElement>,
+) -> Div {
+    h_flex()
+        .items_start()
+        .gap(px(12.))
+        .px(px(16.))
+        .py(px(12.))
+        .min_h(px(60.))
+        .when(i > 0, |d| d.border_t_1().border_color(p.rule))
+        .when(fresh, |d| d.bg(p.accent_tint))
+        .child(
+            h_flex()
+                .flex_none()
+                .size(px(30.))
+                .rounded(px(9.))
+                .bg(bg)
+                .justify_center()
+                .child(crate::ui::web_icon::web_icon(glyph, ink, 15.)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(div().typeset(text::READING).text_color(p.text).child(sel(words)))
+                .child(div().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.muted).child(when))
+                .children(button),
+        )
+}
+
 /// The messages dialog.
 pub struct Bell {
     app: WeakEntity<VzApp>,
@@ -494,89 +551,98 @@ impl Render for Bell {
         let ds = a.settings().date_style;
         let waiting: Vec<String> = a.cloud_copy().map(|s| s.waiting().map(|x| x.id.clone()).collect()).unwrap_or_default();
         let messages = a.messages().to_vec();
+        if messages.is_empty() && p.preview {
+            // The web's `Empty`: the bell, faint, over the words.
+            return v_flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(16.))
+                .py(px(28.))
+                .child(crate::ui::web_icon::web_icon("bell", p.faint, 28.))
+                .child(div().typeset(text::BODY).text_color(p.muted).child(t("No messages.", "No hay mensajes.")))
+                .into_any_element();
+        }
         if messages.is_empty() {
             return div().py(px(space::L)).text_color(p.muted).child(t("No messages.", "No hay mensajes.")).into_any_element();
         }
-        let items: Vec<AnyElement> = messages
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let words = message_text(m, a);
-                let when = chrono::DateTime::from_timestamp_millis(m.created_at)
-                    .map(|d| {
-                        let d = d.with_timezone(&chrono::Local);
-                        format!("{} · {}", ds.format(d.date_naive()), d.format("%H:%M"))
-                    })
-                    .unwrap_or_default();
-                let (tone, glyph) = match m.kind.as_str() {
-                    "due_unassigned" => (Tone::Warning, IconName::CalendarClock),
-                    "collected" => (Tone::Accent, IconName::Wallet),
-                    "confirmed" => (Tone::Positive, IconName::Check),
-                    "rejected" => (Tone::Negative, IconName::CircleX),
-                    _ => (Tone::Accent, IconName::Users),
-                };
-                let (bg, ink) = tone_colors(&p, tone);
-                let action: Option<(&'static str, Route)> = match m.kind.as_str() {
-                    "due_unassigned" if manage => Some((t("Assign a collector", "Asignar cobrador"), Route::Clients)),
-                    "collected" if manage && m.pending_id.as_ref().is_some_and(|id| waiting.contains(id)) => {
-                        Some((t("Review and confirm", "Revisar y confirmar"), Route::Payments))
+        let items: Vec<AnyElement> =
+            messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let words = message_text(m, a);
+                    let when = chrono::DateTime::from_timestamp_millis(m.created_at)
+                        .map(|d| {
+                            let d = d.with_timezone(&chrono::Local);
+                            format!("{} · {}", ds.format(d.date_naive()), d.format("%H:%M"))
+                        })
+                        .unwrap_or_default();
+                    let (tone, glyph) = match m.kind.as_str() {
+                        "due_unassigned" => (Tone::Warning, IconName::CalendarClock),
+                        "collected" => (Tone::Accent, IconName::Wallet),
+                        "confirmed" => (Tone::Positive, IconName::Check),
+                        "rejected" => (Tone::Negative, IconName::CircleX),
+                        _ => (Tone::Accent, IconName::Users),
+                    };
+                    let (bg, ink) = tone_colors(&p, tone);
+                    let action: Option<(&'static str, Route)> = match m.kind.as_str() {
+                        "due_unassigned" if manage => Some((t("Assign a collector", "Asignar cobrador"), Route::Clients)),
+                        "collected" if manage && m.pending_id.as_ref().is_some_and(|id| waiting.contains(id)) => {
+                            Some((t("Review and confirm", "Revisar y confirmar"), Route::Payments))
+                        }
+                        _ => None,
+                    };
+                    let weak = self.app.clone();
+                    if p.preview {
+                        let web = match m.kind.as_str() {
+                            "due_unassigned" => "clock",
+                            "collected" => "wallet",
+                            "confirmed" => "check",
+                            "rejected" => "close",
+                            _ => "users",
+                        };
+                        let button = action.map(|(label, route)| {
+                            let button = Button::new(("msg-go", i as u64)).size(crate::ui::kit::ButtonSize::Medium).label(label);
+                            let button = if route == Route::Clients { button.primary() } else { button };
+                            h_flex().pt(px(8.)).child(button.on_click(go_from_message(weak, route))).into_any_element()
+                        });
+                        return message_row(&p, i, self.fresh.contains(&m.id), (bg, ink, web), (words, when), button).into_any_element();
                     }
-                    _ => None,
-                };
-                let weak = self.app.clone();
-                h_flex()
-                    .items_start()
-                    .gap(px(space::M))
-                    .p(px(space::M))
-                    .rounded(px(RADIUS_CONTROL))
-                    .when(self.fresh.contains(&m.id), |d| d.bg(p.accent_tint))
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .size(px(28.))
-                            .rounded(px(8.))
-                            .bg(bg)
-                            .justify_center()
-                            .items_center()
-                            .child(icon(glyph, ink, 14.)),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(div().typeset(text::BODY).child(sel(words)))
-                            .child(div().typeset(text::CAPTION).text_color(p.muted).child(when))
-                            .when_some(action, |d, (label, route)| {
-                                let nobody = route == Route::Clients;
-                                d.child(div().pt(px(space::XS)).child(Button::new(("msg-go", i as u64)).small().label(label).on_click(
-                                    move |_, window, cx| {
-                                        window.close_dialog(cx);
-                                        let _ = weak.update(cx, |app, cx| {
-                                            if nobody {
-                                                app.update_settings(
-                                                    |s| {
-                                                        s.clients_filter = crate::services::list_filters::ClientsBy {
-                                                            collectors: vec!["none".into()],
-                                                            ..Default::default()
-                                                        }
-                                                    },
-                                                    window,
-                                                    cx,
-                                                );
-                                            }
-                                            app.navigate(route, window, cx);
-                                        });
-                                    },
-                                )))
-                            }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+                    h_flex()
+                        .items_start()
+                        .gap(px(space::M))
+                        .p(px(space::M))
+                        .rounded(px(RADIUS_CONTROL))
+                        .when(self.fresh.contains(&m.id), |d| d.bg(p.accent_tint))
+                        .child(
+                            h_flex()
+                                .flex_none()
+                                .size(px(28.))
+                                .rounded(px(8.))
+                                .bg(bg)
+                                .justify_center()
+                                .items_center()
+                                .child(icon(glyph, ink, 14.)),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.))
+                                .child(div().typeset(text::BODY).child(sel(words)))
+                                .child(div().typeset(text::CAPTION).text_color(p.muted).child(when))
+                                .when_some(action, |d, (label, route)| {
+                                    d.child(div().pt(px(space::XS)).child(
+                                        Button::new(("msg-go", i as u64)).small().label(label).on_click(go_from_message(weak, route)),
+                                    ))
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .collect();
         v_flex()
             .id("bell-list")
-            .gap(px(space::XS))
+            .when(!p.preview, |d| d.gap(px(space::XS)))
             .max_h(px(520.))
             .overflow_y_scroll()
             .children(crate::ui::kit::motion::rise_rows("bell-in", items))

@@ -30,6 +30,9 @@ struct Hit {
 /// How wide the box grows, and its results.
 const BOX_W: f32 = 320.;
 const RESULTS_W: f32 = 380.;
+/// The web's box and results (preview): 360 wide, the box 42 high.
+const SEARCH_W: f32 = 360.;
+const SEARCH_H: f32 = 42.;
 /// Results of each kind.
 const EACH: usize = 5;
 
@@ -50,7 +53,7 @@ impl VzApp {
         cx.notify();
     }
 
-    fn search_hits(&self, query: &str) -> Vec<Hit> {
+    fn search_hits(&self, query: &str, preview: bool) -> Vec<Hit> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
@@ -75,6 +78,11 @@ impl VzApp {
                     title: c.full_name.clone(),
                     sub: match n {
                         0 => c.phone.clone().unwrap_or_else(|| t("No loans", "Sin préstamos").to_string()),
+                        // The web's line: the loans and what is still owed on them.
+                        n if preview => {
+                            let o = money.format(self.capital_owed(c.id));
+                            tr!("{n} loan(s) · {o} owed", "{n} préstamo(s) · {o} adeudado")
+                        }
                         1 => t("1 loan", "1 préstamo").to_string(),
                         n => tr!("{n} loans", "{n} préstamos"),
                     },
@@ -122,6 +130,137 @@ impl VzApp {
         clients.chain(loans).collect()
     }
 
+    /// The capital still out on a client's loans, every loan but a defaulted
+    /// one (the web's `outstanding`, as the Clients list's Capital owed).
+    fn capital_owed(&self, client: i64) -> i64 {
+        let today = self.today;
+        self.snap
+            .book
+            .loans
+            .iter()
+            .filter(|l| l.client_id == client && l.facts.status != crate::domain::ledger::ContractStatus::Defaulted)
+            .map(|l| l.position(today).principal_outstanding)
+            .sum()
+    }
+
+    /// The open box in the web's look (`.search-pill` and `.search-results`,
+    /// src/ui/hero.tsx; preview): a 360px pill with the glass at its end, and
+    /// under it the results as the web's menu rows, the lit one first.
+    fn search_box(&mut self, query: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = palette(cx);
+        let hits = self.search_hits(query, true);
+        if self.search_at.0 != query {
+            self.search_at = (query.to_string(), 0);
+        }
+        let at = self.search_at.1.min(hits.len().saturating_sub(1));
+        let results = (!query.trim().is_empty()).then(|| {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            if hits.is_empty() {
+                let q = query.trim().to_string();
+                rows.push(
+                    div()
+                        .px(px(10.))
+                        .py(px(12.))
+                        .typeset(text::BODY)
+                        .text_color(p.muted)
+                        .child(tr!(
+                            "Nothing matches \"{q}\". Try a name, a phone number or a loan number.",
+                            "Nada coincide con \"{q}\". Prueba un nombre, un teléfono o un número de préstamo."
+                        ))
+                        .into_any_element(),
+                );
+            }
+            for client in [true, false] {
+                let mut group = hits.iter().enumerate().filter(|(_, x)| x.client == client).peekable();
+                if group.peek().is_none() {
+                    continue;
+                }
+                rows.push(
+                    crate::ui::kit::menu_heading(if client { t("Clients", "Clientes") } else { t("Loans", "Préstamos") }, cx)
+                        .into_any_element(),
+                );
+                for (i, x) in group {
+                    let route = x.route;
+                    rows.push(
+                        crate::ui::kit::MenuItem::new(
+                            SharedString::from(format!("hit-{route:?}")),
+                            crate::ui::kit::MenuLead::Letters(x.letters.clone()),
+                            x.title.clone(),
+                        )
+                        .line(x.sub.clone())
+                        .selected(i == at)
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.close_search(w, cx);
+                            this.navigate(route, w, cx);
+                        }))
+                        .into_any_element(),
+                    );
+                }
+            }
+            v_flex()
+                .id("search-results")
+                .absolute()
+                .top(px(SEARCH_H + 8.))
+                .right_0()
+                .w(px(SEARCH_W))
+                .max_h(px(520.))
+                .overflow_y_scroll()
+                .p(px(6.))
+                .rounded(px(14.))
+                .bg(p.surface)
+                .border_1()
+                .border_color(p.border)
+                .shadow(elevation(&p, Elevation::Floating))
+                .occlude()
+                .children(rows)
+        });
+        div()
+            .id("hero-search-open")
+            .relative()
+            .flex_none()
+            .w(px(SEARCH_W))
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
+                "escape" => {
+                    this.close_search(w, cx);
+                    cx.stop_propagation();
+                }
+                "enter" => {
+                    let q = this.global_search.read(cx).value().to_string();
+                    let hits = this.search_hits(&q, true);
+                    // The lit one, kept inside the results as the render does.
+                    let at = if this.search_at.0 == q { this.search_at.1.min(hits.len().saturating_sub(1)) } else { 0 };
+                    if let Some(route) = hits.get(at).map(|x| x.route) {
+                        this.close_search(w, cx);
+                        this.navigate(route, w, cx);
+                    }
+                }
+                key @ ("down" | "up") => {
+                    let q = this.global_search.read(cx).value().to_string();
+                    let last = this.search_hits(&q, true).len().saturating_sub(1);
+                    let at = &mut this.search_at.1;
+                    *at = if key == "down" { (*at + 1).min(last) } else { at.saturating_sub(1) };
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+                _ => {}
+            }))
+            .child(
+                Input::new(&self.global_search)
+                    .suffix(crate::ui::web_icon::web_icon("search", p.muted, 15.))
+                    .min_h(px(SEARCH_H))
+                    .rounded_full()
+                    .pl(px(16.))
+                    .pr(px(14.))
+                    .bg(p.surface)
+                    .border_color(p.control)
+                    .with_animation("search-grow", Animation::new(std::time::Duration::from_millis(260)), |d, t| {
+                        d.w(px(42. + (SEARCH_W - 42.) * crate::ui::kit::motion::ease_out(t)))
+                    }),
+            )
+            .children(results)
+            .into_any_element()
+    }
+
     /// The button, or the open box with its results under it.
     pub(crate) fn hero_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
@@ -146,7 +285,10 @@ impl VzApp {
                 .into_any_element();
         }
         let query = self.global_search.read(cx).value().to_string();
-        let hits = self.search_hits(&query);
+        if p.preview {
+            return self.search_box(&query, cx);
+        }
+        let hits = self.search_hits(&query, false);
         let results = (!query.trim().is_empty()).then(|| {
             let group = |client: bool| {
                 let rows: Vec<_> = hits.iter().filter(|x| x.client == client).collect();
@@ -238,7 +380,7 @@ impl VzApp {
                 }
                 "enter" => {
                     let q = this.global_search.read(cx).value().to_string();
-                    if let Some(route) = this.search_hits(&q).first().map(|x| x.route) {
+                    if let Some(route) = this.search_hits(&q, false).first().map(|x| x.route) {
                         this.close_search(w, cx);
                         this.navigate(route, w, cx);
                     }

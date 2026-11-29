@@ -163,6 +163,9 @@ pub struct VzApp {
     /// The top bar's search box, and whether it is open (`app/search.rs`).
     pub(crate) global_search: Entity<InputState>,
     pub(crate) search_open: bool,
+    /// The search result Enter opens (the arrows move it), and the words it
+    /// was picked for: new words go back to the first.
+    pub(crate) search_at: (String, usize),
     pub(crate) payment_search: Entity<InputState>,
     pub(crate) currency_select: Entity<SelectState<Vec<Choice>>>,
     pub(crate) receipt_name_input: Entity<InputState>,
@@ -374,6 +377,7 @@ impl VzApp {
             client_search,
             global_search,
             search_open: false,
+            search_at: (String::new(), 0),
             payment_search,
             currency_select,
             receipt_name_input,
@@ -553,7 +557,7 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" | "bell-demo" | "bell-empty" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -579,7 +583,7 @@ impl VzApp {
                             };
                             app.demo_gate(list, invites, window, cx);
                             // The demo database stands in for the first business.
-                            if start == "switcher" || start == "drive" || start == "restore" || start == "update" {
+                            if start != "welcome" && start != "choose" {
                                 if let Some(c) = &mut app.cloud {
                                     c.linked = Some("b1".into());
                                 }
@@ -609,6 +613,16 @@ impl VzApp {
                                         ],
                                     });
                                     app.open_update(window, cx);
+                                }
+                                // The bell's window with made-up messages (or none).
+                                if start == "bell-demo" {
+                                    if let Some(c) = &mut app.cloud {
+                                        c.messages = demo_messages();
+                                    }
+                                    app.open_messages(window, cx);
+                                }
+                                if start == "bell-empty" {
+                                    app.open_messages(window, cx);
                                 }
                             }
                         }
@@ -662,6 +676,12 @@ impl VzApp {
                                     form.update(cx, |f, cx| f.type_amount(amount, window, cx));
                                 }
                             }
+                        }
+                        // Search open with words typed ("search-ma").
+                        s if s.starts_with("search-") => {
+                            app.open_search(window, cx);
+                            let words = s[7..].to_string();
+                            app.global_search.update(cx, |b, cx| b.set_value(words, window, cx));
                         }
                         // The message after saving a payment.
                         "saved" => app.notify_success(t("Payment saved", "Pago guardado"), window, cx),
@@ -1479,4 +1499,30 @@ impl Render for VzApp {
             .child(deferred(self.render_toasts()).with_priority(2))
             .when(self.motion.splash, |d| d.child(crate::ui::kit::Splash::new("launch-splash")))
     }
+}
+
+/// Made-up messages for the bell's window in screenshots (debug starts).
+fn demo_messages() -> Vec<crate::sync::wire::Message> {
+    use crate::sync::wire::{Day, Message};
+    let now = chrono::Local::now().timestamp_millis();
+    let hour = 3_600_000;
+    let msg = |id: &str, kind: &str, who: &[&str], amount: Option<i64>, ago: i64, read: bool| Message {
+        id: id.into(),
+        kind: kind.into(),
+        client_names: who.iter().map(|w| w.to_string()).collect(),
+        from_name: "Ana Martis".into(),
+        amount,
+        due_on: Some(Day(chrono::Local::now().date_naive() + chrono::Days::new(2))),
+        reason: (kind == "rejected").then(|| "The amount doesn't match the receipt".into()),
+        pending_id: None,
+        created_at: now - ago * hour,
+        read_at: read.then_some(now),
+    };
+    vec![
+        msg("m1", "due_unassigned", &["Daniel Okafor"], Some(300_000), 1, false),
+        msg("m2", "collected", &["Grace Lindqvist"], Some(147_000), 3, false),
+        msg("m3", "confirmed", &["Samuel Mensah"], Some(420_000), 26, true),
+        msg("m4", "rejected", &["Tomás Herrera"], Some(150_000), 30, true),
+        msg("m5", "assigned", &["Priya Raman", "Marta Quiroga"], None, 50, true),
+    ]
 }

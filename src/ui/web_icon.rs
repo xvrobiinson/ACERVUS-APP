@@ -51,6 +51,15 @@ const PATHS: &[(&str, &str)] = &[
         "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
     ),
     ("moon", "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"),
+    ("clock", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2"),
+    ("history", "M3 3v5h5M3.05 13A9 9 0 1 0 6 5.3L3 8M12 7v5l4 2"),
+    ("logout", "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"),
+    ("caret", "m6 9 6 6 6-6"),
+    // Windows only: Back up database in the account menu (Lucide "database").
+    (
+        "database",
+        "M12 8c4.97 0 9-1.34 9-3s-4.03-3-9-3-9 1.34-9 3 4.03 3 9 3zM21 12c0 1.66-4 3-9 3s-9-1.34-9-3M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5",
+    ),
 ];
 
 /// Filled shapes on their own grid: (name, path data, grid size). The Emerald

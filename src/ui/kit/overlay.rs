@@ -34,6 +34,8 @@ pub struct Overlay {
     id: ElementId,
     align: OverlayAlign,
     min_width: f32,
+    /// The web's look for a menu (preview): a set width, corners and room.
+    look: Option<(f32, f32, f32)>,
     focus: Option<FocusHandle>,
     on_key: Option<KeyHandler>,
     on_dismiss: DismissHandler,
@@ -46,6 +48,7 @@ impl Overlay {
             id: id.into(),
             align: OverlayAlign::default(),
             min_width: 180.0,
+            look: None,
             focus: None,
             on_key: None,
             on_dismiss: Rc::new(on_dismiss),
@@ -55,6 +58,13 @@ impl Overlay {
 
     pub fn align(mut self, align: OverlayAlign) -> Self {
         self.align = align;
+        self
+    }
+
+    /// A set `width`, `radius` and inner `pad` (the web's `.acct-panel`,
+    /// `.biz-panel` and search results) in place of the menu's own.
+    pub fn look(mut self, width: f32, radius: f32, pad: f32) -> Self {
+        self.look = Some((width, radius, pad));
         self
     }
 
@@ -95,6 +105,7 @@ impl RenderOnce for Overlay {
             .gap(px(1.))
             .bg(p.surface)
             .rounded(px(RADIUS_CONTROL + 2.))
+            .when_some(self.look, |d, (w, r, pad)| d.w(px(w)).min_w(px(w)).rounded(px(r)).p(px(pad)).gap(px(0.)).overflow_hidden())
             .border_1()
             .border_color(p.border)
             .shadow(elevation(&p, Elevation::Floating))

@@ -8,7 +8,9 @@ use gpui_kit::*;
 
 use super::VzApp;
 use crate::i18n::t;
+use crate::sync::wire::Need;
 use crate::ui::components::icon;
+use crate::ui::kit::{MenuItem, MenuLead, menu_heading};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, space, text};
 
 /// The product mark: the ring and dot on the palette's tile (`kit::Logo`):
@@ -47,6 +49,9 @@ impl VzApp {
         let online = self.cloud.as_ref().is_some_and(|c| c.online);
         let title = SharedString::from(self.business_name());
         let switchable = !list.is_empty();
+        if p.preview {
+            return (title, switchable, (self.brand_open && switchable).then(|| self.switcher_sheet(cx)));
+        }
         let biz_menu = (self.brand_open && switchable).then(|| {
             let row = |id: ElementId, label: String, mark: Option<IconName>, on: bool| {
                 h_flex()
@@ -109,6 +114,76 @@ impl VzApp {
             .children(rows)
         });
         (title, switchable, biz_menu)
+    }
+}
+
+impl VzApp {
+    /// The web's business list (`BusinessItems` in src/ui/account.tsx): each
+    /// business with its letters, the role, a check on the open one, then
+    /// New business while online. `done` closes the menu it sits in.
+    pub(crate) fn business_items(&self, done: fn(&mut VzApp), cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(c) = &self.cloud else { return Vec::new() };
+        let open = c.linked.clone();
+        let mut items: Vec<AnyElement> = c
+            .businesses
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, b)| {
+                let id = b.business_id.clone();
+                let on = open.as_deref() == Some(id.as_str());
+                MenuItem::new(("biz-item", i as u64), MenuLead::Letters(super::initials_of(&b.name, &b.name)), b.name.clone())
+                    .line(crate::ui::screens::role_label(b.role))
+                    .mark(on)
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        done(this);
+                        if !on {
+                            this.link_business(&id, w, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        if c.online {
+            items.push(
+                MenuItem::new("biz-item-new", MenuLead::Icon("plus"), t("New business", "Nuevo negocio"))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        done(this);
+                        this.open_new_business(w, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        items
+    }
+
+    /// The switcher in the web's look (`.biz-panel`, preview): 260 wide,
+    /// "Switch business", the list, and Business settings for those who may
+    /// change them while online.
+    fn switcher_sheet(&self, cx: &mut Context<Self>) -> crate::ui::kit::Overlay {
+        let online = self.cloud.as_ref().is_some_and(|c| c.online);
+        let settings = (self.can(Need::Settings) && online).then(|| {
+            MenuItem::new("biz-settings", MenuLead::Icon("settings"), t("Business settings", "Ajustes del negocio")).on_click(cx.listener(
+                |this, _, w, cx| {
+                    this.brand_open = false;
+                    this.navigate(super::Route::Settings, w, cx);
+                    this.settings_panel = Some(crate::ui::screens::settings::SettingsPanel::Business);
+                    cx.notify();
+                },
+            ))
+        });
+        let close = cx.entity().downgrade();
+        crate::ui::kit::Overlay::new("biz-menu", move |_, cx| {
+            let _ = close.update(cx, |this, cx| {
+                this.brand_open = false;
+                cx.notify();
+            });
+        })
+        .look(260., 14., 6.)
+        .child(menu_heading(t("Switch business", "Cambiar de negocio"), cx))
+        .children(self.business_items(|this| this.brand_open = false, cx))
+        .children(settings)
     }
 }
 
