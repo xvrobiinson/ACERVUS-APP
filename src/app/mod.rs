@@ -471,6 +471,19 @@ impl VzApp {
                         "withdraw" => app.open_capital_form(crate::domain::portfolio::CapitalKind::Withdrawal, window, cx),
                         "move-money" => app.open_entry_form(EntryKind::Transfer, None, window, cx),
                         "adjust" => app.open_adjust_form(window, cx),
+                        // The small windows, for click-free captures.
+                        "reason-delete-loan" => app.open_reason_form(crate::ui::forms::reason::ReasonKind::DeleteLoan(1), window, cx),
+                        "reason-defaulted" => app.open_reason_form(crate::ui::forms::reason::ReasonKind::MarkDefaulted(1), window, cx),
+                        "profile" => app.open_profile(window, cx),
+                        "filter-payments" => {
+                            app.navigate(Route::Payments, window, cx);
+                            app.open_filter(crate::ui::forms::filter::FilterPage::Payments, window, cx);
+                        }
+                        "reset" => app.open_reset_form(window, cx),
+                        "business-details" => app.open_business_details(window, cx),
+                        "delete-account" => app.open_delete_account(window, cx),
+                        "new-business" => app.open_new_business(window, cx),
+                        "archive-client" => app.confirm_archive(1, window, cx),
                         "wording" => app.open_receipt_text_form(window, cx),
                         "sign-in" | "sign-up" => {
                             app.sign_in.open = true;

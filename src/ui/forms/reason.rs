@@ -7,7 +7,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{danger_footer, date_field, error_banner, field, picked_date, value};
+use super::sheet;
+use super::{date_field, error_banner, picked_date, value};
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::sync::change::Change;
@@ -122,6 +123,7 @@ impl ReasonForm {
             })
         });
         let date = date_field(crate::utils::dates::today(), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let subs = vec![
             cx.subscribe_in(&reason, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -199,8 +201,8 @@ impl Render for ReasonForm {
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
             .child(div().typeset(text::BODY).text_color(p.muted).child(self.kind.explanation()))
-            .when(defaulting, |d| d.child(field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
-            .child(field(&p, t("Reason", "Motivo"), Input::new(&self.reason), None, None))
-            .child(danger_footer("confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+            .when(defaulting, |d| d.child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
+            .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, None))
+            .child(sheet::danger_footer(&p, "confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))))
     }
 }

@@ -10,7 +10,8 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{error_banner, field, footer};
+use super::error_banner;
+use super::sheet;
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::receipt_text::{ReceiptText, WA_TAGS, WaMsg, fill_wa};
@@ -194,7 +195,7 @@ impl Render for WaTextForm {
                 let custom = typed.trim() != m.default_text();
                 v_flex()
                     .gap(px(4.))
-                    .child(field(&p, m.label(), Textarea::new(&self.boxes[i]), Some(m.hint().to_string()), None))
+                    .child(sheet::field(&p, m.label(), Textarea::new(&self.boxes[i]), Some(m.hint().to_string()), None))
                     .child(
                         h_flex()
                             .gap(px(space::S))
@@ -232,6 +233,6 @@ impl Render for WaTextForm {
             .children(boxes.by_ref().take(3))
             .child(group(t("Receipts", "Recibos")))
             .children(boxes)
-            .child(footer(&p, t("Save messages", "Guardar mensajes"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+            .child(sheet::footer(&p, t("Save messages", "Guardar mensajes"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))))
     }
 }

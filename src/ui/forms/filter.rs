@@ -416,8 +416,10 @@ impl VzApp {
             FilterPage::Loans => t("Filter loans", "Filtrar préstamos"),
             FilterPage::Clients => t("Filter clients", "Filtrar clientes"),
         };
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide).title(title).w(px(560.)).child(panel.clone())
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let p = crate::ui::theme::palette(cx);
+            let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
+            super::sheet::frame_open(dialog, title, 560., &p).child(super::sheet::body(panel.clone(), &p))
         });
     }
 }
@@ -443,7 +445,9 @@ impl FilterPanel {
     ) -> Self {
         let today = crate::utils::dates::today();
         let from = super::date_field(from.unwrap_or(today), window, cx);
+        from.update(cx, |d, _| d.tall = true);
         let to = super::date_field(to.unwrap_or(today), window, cx);
+        to.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.observe(&app, |_, _, cx| cx.notify())];
         for field in [&from, &to] {
             subs.push(cx.subscribe_in(field, window, |this, _, _: &DateChanged, window, cx| {

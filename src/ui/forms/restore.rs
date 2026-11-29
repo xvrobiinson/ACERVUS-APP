@@ -15,7 +15,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
 
-use super::{danger_footer, error_banner, field, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::sync::import::{self, Counts, Prepared};
@@ -246,9 +247,9 @@ impl Render for RestoreForm {
                 "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Primero se guarda en la carpeta de copias una copia de los registros como están ahora, y la nube revisa la copia antes de cambiar nada.",
             )))
             .when(ready, |d| {
-                d.child(field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), Input::new(&self.confirm), None, None))
+                d.child(sheet::field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), sheet::tall(Input::new(&self.confirm), &p), None, None))
             })
-            .child(danger_footer(
+            .child(sheet::danger_footer(&p,
                 "restore-cloud",
                 if self.busy { t("Restoring…", "Restaurando…") } else { t("Restore for everyone", "Restaurar para todos") },
                 ready && self.confirmed(cx) && !self.busy,

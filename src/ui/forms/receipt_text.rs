@@ -11,7 +11,8 @@ use gpui_kit::component::{WindowExt as _, button::ButtonVariant, h_flex, v_flex}
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{error_banner, field, footer_with, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::receipt_text::{self, ReceiptText, RuleLine, RuleSet, When, tags};
@@ -236,7 +237,7 @@ impl Render for ReceiptTextForm {
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(Input::new(&line.input))
+                        .child(sheet::tall(Input::new(&line.input), &p))
                         .children(line.when.hint().map(|h| div().typeset(text::CAPTION).text_color(p.muted).child(h))),
                 )
                 .child(
@@ -262,8 +263,8 @@ impl Render for ReceiptTextForm {
                 "This only changes the words on loan and payment receipts, never a loan's terms or numbers. Text you leave as it is stays in the language chosen in Settings.",
                 "Esto solo cambia las palabras de los recibos, nunca los términos ni las cifras de un préstamo. El texto que dejes igual sigue el idioma elegido en Configuración.",
             )))
-            .child(field(&p, t("Heading on loan receipts", "Título en los recibos de préstamo"), Input::new(&self.heading), None, None))
-            .child(field(
+            .child(sheet::field(&p, t("Heading on loan receipts", "Título en los recibos de préstamo"), sheet::tall(Input::new(&self.heading), &p), None, None))
+            .child(sheet::field(
                 &p,
                 t("Lines under it, for each loan type", "Líneas debajo, para cada tipo de préstamo"),
                 v_flex()
@@ -302,17 +303,17 @@ impl Render for ReceiptTextForm {
                 h_flex()
                     .gap(px(space::M))
                     .items_start()
-                    .child(div().flex_1().min_w_0().child(field(
+                    .child(div().flex_1().min_w_0().child(sheet::field(
                         &p,
                         t("Client signature caption", "Texto bajo la firma del cliente"),
-                        Input::new(&self.client_sign),
+                        sheet::tall(Input::new(&self.client_sign), &p),
                         Some(t("The client's name follows when receipts print it", "Le sigue el nombre del cliente si se imprime").into()),
                         None,
                     )))
-                    .child(div().flex_1().min_w_0().child(field(
+                    .child(div().flex_1().min_w_0().child(sheet::field(
                         &p,
                         t("Company signature caption", "Texto bajo la firma de la empresa"),
-                        Input::new(&self.lender_sign),
+                        sheet::tall(Input::new(&self.lender_sign), &p),
                         None,
                         None,
                     ))),
@@ -321,24 +322,24 @@ impl Render for ReceiptTextForm {
                 h_flex()
                     .gap(px(space::M))
                     .items_start()
-                    .child(div().flex_1().min_w_0().child(field(
+                    .child(div().flex_1().min_w_0().child(sheet::field(
                         &p,
                         t("Closing line on payment receipts", "Línea final en los recibos de pago"),
-                        Input::new(&self.payment_footer),
+                        sheet::tall(Input::new(&self.payment_footer), &p),
                         None,
                         None,
                     )))
-                    .child(div().flex_1().min_w_0().child(field(
+                    .child(div().flex_1().min_w_0().child(sheet::field(
                         &p,
                         t("Closing line on loan receipts", "Línea final en los recibos de préstamo"),
-                        Input::new(&self.loan_footer),
+                        sheet::tall(Input::new(&self.loan_footer), &p),
                         Some(t("Optional; printed under the signatures", "Opcional; se imprime bajo las firmas").into()),
                         None,
                     ))),
             )
-            .child(footer_with(
+            .child(sheet::footer_with(
                 &p,
-                Button::new("restore-wording")
+                sheet::beside_field(Button::new("restore-wording"), &p)
                     .danger_ghost()
                     .label(t("Restore original wording", "Restaurar texto original"))
                     .on_click(cx.listener(|this, _, w, cx| this.restore_defaults(w, cx))),

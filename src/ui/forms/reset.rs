@@ -5,7 +5,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
-use super::{danger_footer, error_banner, field, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::tr;
@@ -88,8 +89,8 @@ impl Render for ResetForm {
                 "Every client, loan, payment, capital entry, expense and the change history will be deleted. Settings, the receipt name and the logo are kept. A complete copy is saved in the backups folder first, so it can be restored.",
                 "Se borrarán todos los clientes, préstamos, pagos, movimientos de capital, gastos y el historial de cambios. La configuración, el nombre de los recibos y el logo se conservan. Antes se guarda una copia completa en la carpeta de copias, para poder restaurarla.",
             )))
-            .child(field(&p, &tr!("Type {w} to confirm", "Escribe {w} para confirmar"), Input::new(&self.confirm), None, None))
-            .child(danger_footer(
+            .child(sheet::field(&p, &tr!("Type {w} to confirm", "Escribe {w} para confirmar"), sheet::tall(Input::new(&self.confirm), &p), None, None))
+            .child(sheet::danger_footer(&p,
                 "reset",
                 t("Delete all data", "Borrar todo"),
                 self.confirmed(cx),

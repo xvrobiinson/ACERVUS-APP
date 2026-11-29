@@ -7,7 +7,8 @@ use futures::StreamExt as _;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{error_banner, footer_with};
+use super::error_banner;
+use super::sheet;
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::Endpoints;
@@ -157,7 +158,7 @@ impl Render for UpdateForm {
                 .bg(p.neutral_tint)
                 .child(div().h_full().rounded(px(2.)).bg(p.accent).w(relative(f.clamp(0.0, 1.0))))
         });
-        let download = Button::new("update-download")
+        let download = sheet::beside_field(Button::new("update-download"), &p)
             .ghost()
             .label(t("Download", "Descargar"))
             .disabled(busy)
@@ -182,6 +183,6 @@ impl Render for UpdateForm {
                 "The app closes while the new version installs. Your data stays as it is.",
                 "La app se cierra mientras se instala la versión nueva. Tus datos se quedan como están.",
             )))
-            .child(footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))))
+            .child(sheet::footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))))
     }
 }

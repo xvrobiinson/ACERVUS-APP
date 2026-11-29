@@ -17,7 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
 
-use super::{error_banner, field, footer, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::picture;
@@ -305,17 +306,17 @@ impl Render for ProfileForm {
             .gap(px(space::L))
             .children(error_banner(&p, &self.error))
             .child(h_flex().gap(px(space::L)).items_center().child(face).child(buttons))
-            .child(field(
+            .child(sheet::field(
                 &p,
                 t("Your name", "Tu nombre"),
-                Input::new(&self.name),
+                sheet::tall(Input::new(&self.name), &p),
                 Some(t("Your team sees it, and the greeting uses it.", "Tu equipo lo ve, y el saludo lo usa.").into()),
                 None,
             ))
-            .child(field(
+            .child(sheet::field(
                 &p,
                 t("Phone (optional)", "Teléfono (opcional)"),
-                Input::new(&self.phone),
+                sheet::tall(Input::new(&self.phone), &p),
                 Some(t("Your team can write to you on WhatsApp.", "Tu equipo puede escribirte por WhatsApp.").into()),
                 None,
             ))
@@ -334,7 +335,7 @@ impl Render for ProfileForm {
                     ))),
             )
             .child(div().typeset(text::CAPTION).text_color(p.muted).child(tr!("Signed in as {email}", "Sesión iniciada como {email}")))
-            .child(footer(
+            .child(sheet::footer(
                 &p,
                 t("Save", "Guardar"),
                 !typed.is_empty() && (typed != self.saved_name || phone != self.saved_phone),

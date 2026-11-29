@@ -40,6 +40,13 @@ pub fn frame(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Pal
     dialog.close_button(false).pt(px(0.)).pb(px(0.)).rounded(px(RADIUS_SHEET)).border_color(p.surface).w(px(WIDTH)).title(head(title, p))
 }
 
+/// [`frame`] for a window without the footer bar (Reports, a filter, the
+/// release notes, a question with its own buttons): room under its content.
+pub fn frame_open(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
+    let dialog = frame(dialog, title, width, p);
+    if p.preview { dialog.pb(px(SIDE)) } else { dialog }
+}
+
 /// [`frame`] for a form that keeps its own wide layout (the loan form's
 /// terms beside its review): `width` in the preview too.
 pub fn frame_wide(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
@@ -137,8 +144,50 @@ pub fn footer(
     if !p.preview {
         return super::footer(p, primary_label, enabled, busy, on_primary);
     }
+    bar(p, div(), primary(primary_label, enabled, busy, on_primary))
+}
+
+/// [`footer`] with something on its left, such as "Restore" (the usual
+/// `footer_with` outside the preview).
+pub fn footer_with(
+    p: &Palette,
+    left: impl IntoElement,
+    primary_label: &str,
+    enabled: bool,
+    busy: bool,
+    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    if !p.preview {
+        return super::footer_with(p, left, primary_label, enabled, busy, on_primary);
+    }
+    bar(p, left, primary(primary_label, enabled, busy, on_primary))
+}
+
+/// Cancel and a red action that removes something, in the sheet's footer
+/// (the usual `danger_footer` outside the preview).
+pub fn danger_footer(
+    p: &Palette,
+    id: &'static str,
+    label: &str,
+    enabled: bool,
+    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    if !p.preview {
+        return super::danger_footer(id, label, enabled, on_confirm);
+    }
+    bar(p, div(), Button::new(id).danger().size(ButtonSize::Large).label(label.to_string()).disabled(!enabled).on_click(on_confirm))
+}
+
+/// The main button at 44px.
+fn primary(label: &str, enabled: bool, busy: bool, on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Button {
+    Button::new("submit").primary().size(ButtonSize::Large).label(label.to_string()).loading(busy).disabled(!enabled).on_click(on_primary)
+}
+
+/// The footer's bar across the whole sheet: `left`, then Cancel and `action`
+/// at the right.
+fn bar(p: &Palette, left: impl IntoElement, action: Button) -> Div {
     h_flex()
-        .justify_end()
+        .justify_between()
         .items_center()
         .gap(px(8.))
         .mx(px(-SIDE))
@@ -146,16 +195,16 @@ pub fn footer(
         .py(px(12.))
         .border_t_1()
         .border_color(p.rule)
+        .child(left)
         .child(
-            Button::new("cancel").size(ButtonSize::Large).label(t("Cancel", "Cancelar")).on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            Button::new("submit")
-                .primary()
-                .size(ButtonSize::Large)
-                .label(primary_label.to_string())
-                .loading(busy)
-                .disabled(!enabled)
-                .on_click(on_primary),
+            h_flex()
+                .gap(px(8.))
+                .child(
+                    Button::new("cancel")
+                        .size(ButtonSize::Large)
+                        .label(t("Cancel", "Cancelar"))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(action),
         )
 }
