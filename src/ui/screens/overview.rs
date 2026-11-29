@@ -1527,7 +1527,7 @@ fn figure_link(f: HeroFig, period: Period) -> CardLink {
     }
 }
 
-fn six_hint(id: &str) -> &'static str {
+pub(crate) fn six_hint(id: &str) -> &'static str {
     match id {
         "portfolio" => t(
             "Everything the business has: money on hand plus what borrowers still owe you in capital and interest due.",

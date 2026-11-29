@@ -475,7 +475,7 @@ impl VzApp {
         let view = self.view();
         let edits = self.can(Need::PaymentsEdit);
         let payments: Vec<_> = if view.history { self.snap.payments_for_loan(id).cloned().collect() } else { Vec::new() };
-        let waiting = self.pending_on_loan(id, false, cx);
+        let waiting = self.pending_on_loan(id, cx);
         let rows: Vec<AnyElement> = payments
             .iter()
             .rev()

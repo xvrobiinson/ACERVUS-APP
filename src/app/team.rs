@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
@@ -213,22 +213,6 @@ impl VzApp {
         )
     }
 
-    /// The team in a window (narrower windows).
-    pub(crate) fn open_team(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let app = cx.entity();
-        let view = cx.new(|cx| {
-            cx.observe(&app, |_, _, cx| cx.notify()).detach();
-            TeamSheet { app: app.downgrade() }
-        });
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide)
-                .title(t("Team", "Equipo"))
-                .w(px(480.))
-                .child(view.clone())
-        });
-    }
-
     /// The native redesign's Team drawer (V-2; the web's ui/team-drawer.tsx).
     pub(crate) fn open_team_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = cx.focus_handle();
@@ -399,21 +383,7 @@ impl VzApp {
     }
 }
 
-/// The people window (narrower windows): the column's list.
-pub struct TeamSheet {
-    app: WeakEntity<VzApp>,
-}
-
-impl Render for TeamSheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = palette(cx);
-        let Some(app) = self.app.upgrade() else { return div().into_any_element() };
-        let rows = team_rows(app.read(cx), &p, self.app.clone(), "sheet");
-        v_flex().pb(px(space::S)).children(rows).into_any_element()
-    }
-}
-
-/// The list's rows, for the column (`place` "col") and the window ("sheet").
+/// The list's rows, in the Team drawer (`place` names their element ids).
 fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str) -> Vec<AnyElement> {
     let Some(list) = a.team_list() else { return Vec::new() };
     if list.is_empty() {
@@ -428,7 +398,6 @@ fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str
     let ds = a.settings().date_style;
     let money = a.settings().money();
     let today = a.today;
-    let sheet = place == "sheet";
     list.iter()
         .enumerate()
         .map(|(i, m)| {
@@ -496,7 +465,7 @@ fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str
                 .rounded(px(14.))
                 .when(open, |d| d.bg(p.raised))
                 .child(row)
-                .when(open, |d| d.child(person_actions(a, p, m, app.clone(), place, sheet)))
+                .when(open, |d| d.child(person_actions(a, p, m, app.clone(), place)))
                 .into_any_element()
         })
         .collect()
@@ -505,19 +474,13 @@ fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str
 /// What you can do with someone: copy their number or WhatsApp them (when
 /// they gave a phone), see the clients they collect from, open their page in
 /// Settings › Team; Edit profile on your own row.
-fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>, place: &'static str, sheet: bool) -> Div {
+fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>, place: &'static str) -> Div {
     let bar = h_flex().flex_wrap().gap(px(space::S)).pl(px(62.)).pr(px(10.)).pb(px(12.));
-    let close = move |w: &mut Window, cx: &mut App| {
-        if sheet {
-            w.close_dialog(cx);
-        }
-    };
     let key = |what: &str| SharedString::from(format!("team-{place}-{what}"));
     if m.me {
         let to = app.clone();
         return bar.child(Button::new(key("profile")).small().icon(IconName::Pencil).label(t("Edit profile", "Editar perfil")).on_click(
             move |_, w, cx| {
-                close(w, cx);
                 let _ = to.update(cx, |app, cx| {
                     app.crew.drawer = None;
                     app.open_profile(w, cx)
@@ -559,7 +522,6 @@ fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>
         let (to, id) = (app.clone(), id.clone());
         out = out.child(Button::new(key("clients")).small().icon(IconName::Users).label(t("Their clients", "Sus clientes")).on_click(
             move |_, w, cx| {
-                close(w, cx);
                 let _ = to.update(cx, |app, cx| {
                     app.crew.drawer = None;
                     app.open_their_clients(id.clone(), w, cx)
@@ -572,7 +534,6 @@ fn person_actions(a: &VzApp, p: &Palette, m: &TeamMember, app: WeakEntity<VzApp>
         out = out.child(
             Button::new(key("settings")).small().ghost().icon(IconName::Settings).label(t("Team settings", "Ajustes del equipo")).on_click(
                 move |_, w, cx| {
-                    close(w, cx);
                     let _ = to.update(cx, |app, cx| {
                         app.crew.drawer = None;
                         app.open_team_settings(id.clone(), w, cx)

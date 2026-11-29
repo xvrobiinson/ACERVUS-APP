@@ -229,6 +229,8 @@ pub struct VzApp {
     pub(crate) brand_open: bool,
     /// Debug start screens only: the "+" button starts open.
     pub(crate) add_open_at_start: bool,
+    /// Debug start screens only: Payments opens on To confirm.
+    pub(crate) confirm_tab_at_start: bool,
     /// Messages showing at the bottom of the window.
     toasts: Rc<RefCell<Toasts>>,
     /// The last try at the daily copy in the backups folder.
@@ -415,6 +417,7 @@ impl VzApp {
             prefs_known: false,
             brand_open: false,
             add_open_at_start: false,
+            confirm_tab_at_start: false,
             toasts: Default::default(),
             local_backup_tried: None,
             updates: Default::default(),
@@ -505,13 +508,10 @@ impl VzApp {
                         "help" => app.open_help(window, cx),
                         // The Team section with made-up people (2026-11-11).
                         "team" => app.crew.demo = Some(team::demo_team()),
-                        // The same with a collector's row open; "team-sheet": in its window.
-                        "team-open" | "team-sheet" => {
+                        // The same with a collector's row open.
+                        "team-open" => {
                             app.crew.demo = Some(team::demo_team());
                             app.crew.open = Some("demo-ana".into());
-                            if start == "team-sheet" {
-                                app.open_team(window, cx);
-                            }
                         }
                         // The native Team drawer (V-2), closed rows or Ana's open.
                         "team-drawer" | "team-drawer-open" => {
@@ -561,7 +561,8 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" | "bell-demo" | "bell-empty" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" | "bell-demo" | "bell-empty"
+                        | "confirm-demo" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -627,6 +628,14 @@ impl VzApp {
                                 }
                                 if start == "bell-empty" {
                                     app.open_messages(window, cx);
+                                }
+                                // Payments › To confirm with made-up collected payments.
+                                if start == "confirm-demo" && demo::active() {
+                                    if let Some(c) = &mut app.cloud {
+                                        c.show_demo_copy(demo_confirm_snapshot());
+                                    }
+                                    app.confirm_tab_at_start = true;
+                                    app.navigate(Route::Payments, window, cx);
                                 }
                             }
                         }
@@ -1506,4 +1515,63 @@ fn demo_messages() -> Vec<crate::sync::wire::Message> {
         msg("m4", "rejected", &["Tomás Herrera"], Some(150_000), 30, true),
         msg("m5", "assigned", &["Priya Raman", "Marta Quiroga"], None, 50, true),
     ]
+}
+
+/// A made-up copy of the business from the cloud for Payments › To confirm
+/// in screenshots (debug start confirm-demo): two collectors' waiting
+/// payments on the demo database's clients and loans, and two decided ones.
+fn demo_confirm_snapshot() -> crate::sync::wire::Snapshot {
+    let today = chrono::Local::now().date_naive();
+    let day = |ago: u64| (today - chrono::Days::new(ago)).format("%Y-%m-%d").to_string();
+    let now = chrono::Local::now().timestamp_millis();
+    let client = |no: i64, name: &str| {
+        serde_json::json!({ "_id": format!("c{no}"), "recordNo": no, "fullName": name, "phone": "", "email": "", "idNumber": "", "address": "", "notes": "",
+            "archivedAt": null, "hasPhoto": false, "createdAt": now, "version": 1 })
+    };
+    let loan = |no: i64, client: i64| {
+        serde_json::json!({ "_id": format!("l{no}"), "recordNo": no, "clientId": format!("c{client}"), "principal": 1_000_000, "rate": 100_000,
+            "interestPeriod": "monthly", "frequency": "monthly", "method": "declining", "installments": 4, "scheduleEdited": false, "schedule": [],
+            "lateFeeRate": 0, "startDate": day(60), "status": "active", "statusDate": null, "notes": "", "createdAt": now, "version": 1 })
+    };
+    let pending = |id: &str, no: i64, (l, c): (i64, i64), amount: i64, who: (&str, &str), status: &str, ago: u64| {
+        serde_json::json!({ "_id": id, "loanId": format!("l{l}"), "clientId": format!("c{c}"), "recordNo": no, "paidOn": day(ago), "amount": amount,
+            "notes": "", "collectedBy": who.0, "collectorName": who.1, "status": status,
+            "reason": if status == "rejected" { "The amount doesn't match the receipt" } else { "" },
+            "createdAt": now - ago as i64 * 3_600_000, "decidedAt": if status == "waiting" { serde_json::Value::Null } else { serde_json::json!(now - 1_800_000) } })
+    };
+    let (ana, ramon) = (("u-ana", "Ana Martis"), ("u-ramon", "Ramon Pieters"));
+    serde_json::from_value(serde_json::json!({
+        "business": { "_id": "b1", "name": "Préstamos Aurora", "timezone": "America/Santo_Domingo" },
+        "me": { "userId": "u-demo", "role": "admin", "name": "Demo" },
+        "today": day(0), "settings": null,
+        "clients": [client(1, "Marta Quiroga"), client(2, "Daniel Okafor"), client(3, "Priya Raman"), client(5, "Grace Lindqvist")],
+        "loans": [loan(1, 1), loan(2, 2), loan(3, 3), loan(5, 5)],
+        "payments": [], "lateFees": [], "capital": [], "entries": [], "statusEvents": [],
+        "pending": [
+            pending("p1", 901, (2, 2), 300_000, ana, "waiting", 1),
+            pending("p2", 902, (5, 5), 147_000, ana, "waiting", 0),
+            pending("p3", 903, (3, 3), 250_000, ramon, "waiting", 2),
+            pending("p4", 904, (1, 1), 420_000, ana, "confirmed", 3),
+            pending("p5", 905, (3, 3), 150_000, ramon, "rejected", 4),
+        ],
+        "people": [
+            { "userId": "u-demo", "name": "Demo", "role": "admin" },
+            { "userId": "u-ana", "name": "Ana Martis", "role": "collector" },
+            { "userId": "u-ramon", "name": "Ramon Pieters", "role": "collector" },
+        ],
+    }))
+    .expect("the demo copy matches the cloud's shape")
+}
+
+#[cfg(test)]
+mod demo_copy_tests {
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_made_up_copy_for_screenshots_reads_as_the_clouds() {
+        let snap = super::demo_confirm_snapshot();
+        assert_eq!(snap.waiting().count(), 3);
+        assert_eq!(snap.pending.len(), 5);
+        assert!(snap.has_collectors());
+    }
 }

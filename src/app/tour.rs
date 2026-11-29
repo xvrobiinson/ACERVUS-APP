@@ -9,14 +9,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::{WindowExt as _, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{Route, VzApp};
 use crate::i18n::t;
-use crate::sync::wire::{Need, Role};
+use crate::sync::wire::Role;
 use crate::ui::kit::{Tour, TourStep};
-use crate::ui::theme::{Typeset as _, palette, space, text};
+use crate::ui::theme::{Typeset as _, palette, text};
 
 /// Bumped when the tour gains steps worth showing again (the web's).
 const TOUR_VERSION: u32 = 1;
@@ -260,118 +259,186 @@ impl VzApp {
         )
     }
 
-    /// Help: how Acervus works, in plain words (usability item 13).
+    /// Help: how Acervus works, in plain words (usability item 13), in the
+    /// web's look (screens/help.tsx, clean.css `.help-*`): the three loan
+    /// types with an example each, the six cards, payments, late fees and
+    /// receipts, and words you'll see, each in its own card, in a wide sheet.
     pub(crate) fn open_help(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::domain::loans::Method;
+        use crate::ui::forms::sheet;
         let money = self.settings().money();
         let m = move |c: i64| money.format(c);
-        let admin = self.can(Need::Books);
         let me = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
             let p = palette(cx);
-            let section = |title: &str, body: Vec<String>| {
-                v_flex()
-                    .gap(px(4.))
-                    .child(div().typeset(text::BODY_STRONG).text_color(p.text).child(title.to_string()))
-                    .children(body.into_iter().map(|b| div().typeset(text::BODY).text_color(p.muted).child(b)))
-            };
             let ten = m(1_000_000);
             let (a, b, c, d) = (m(350_000), m(325_000), m(300_000), m(275_000));
             let (i, pay, next) = (m(100_000), m(600_000), m(50_000));
-            let types = vec![
-                format!(
-                    "{} {} ",
-                    crate::domain::loans::Method::Declining.suits(),
-                    crate::domain::loans::Method::Declining.explanation()
+            let types = [
+                (
+                    t("Declining balance", "Saldo decreciente"),
+                    Method::Declining,
+                    crate::tr!(
+                        "Example: {ten} at 10% a month in 4 months is {a}, then {b}, {c} and {d}.",
+                        "Ejemplo: {ten} al 10% mensual en 4 meses es {a}, luego {b}, {c} y {d}."
+                    ),
                 ),
-                crate::tr!(
-                    "Example: {ten} at 10% a month in 4 months is {a}, then {b}, {c} and {d}.",
-                    "Ejemplo: {ten} al 10% mensual en 4 meses es {a}, luego {b}, {c} y {d}."
+                (
+                    t("Flat interest", "Interés fijo"),
+                    Method::Flat,
+                    crate::tr!("Example: {ten} at 10% a month in 4 months is {a} each month.", "Ejemplo: {ten} al 10% mensual en 4 meses es {a} cada mes."),
                 ),
-            ];
-            let flat = vec![
-                format!("{} {}", crate::domain::loans::Method::Flat.suits(), crate::domain::loans::Method::Flat.explanation()),
-                crate::tr!("Example: {ten} at 10% a month in 4 months is {a} each month.", "Ejemplo: {ten} al 10% mensual en 4 meses es {a} cada mes."),
-            ];
-            let open = vec![
-                format!(
-                    "{} {}",
-                    crate::domain::loans::Method::InterestOnly.suits(),
-                    crate::domain::loans::Method::InterestOnly.explanation()
-                ),
-                crate::tr!(
-                    "Example: {ten} at 10% a month is {i} of interest a month; paying {pay} one month leaves the next interest at {next}.",
-                    "Ejemplo: {ten} al 10% mensual son {i} de interés al mes; si un mes paga {pay}, el próximo interés queda en {next}."
+                (
+                    t("Interest only", "Solo interés"),
+                    Method::InterestOnly,
+                    crate::tr!(
+                        "Example: {ten} at 10% a month is {i} of interest a month; paying {pay} one month leaves the next interest at {next}.",
+                        "Ejemplo: {ten} al 10% mensual son {i} de interés al mes; si un mes paga {pay}, el próximo interés queda en {next}."
+                    ),
                 ),
             ];
+            let loan_types = help_card(&p, t("The three loan types", "Los tres tipos de préstamo")).children(types.into_iter().map(|(name, method, example)| {
+                help_section(&p, name).child(
+                    div()
+                        .typeset(text::BODY)
+                        .text_color(p.muted)
+                        .child(gpui_kit::StyledText::new(format!("{} {}", method.suits(), method.explanation())).with_highlights([(
+                            0..method.suits().len(),
+                            HighlightStyle { color: Some(p.text), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() },
+                        )])),
+                )
+                .child(
+                    div()
+                        .mt(px(6.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(10.))
+                        .bg(p.hover)
+                        .typeset(text::BODY)
+                        .font_features(crate::ui::theme::tabular())
+                        .text_color(p.text)
+                        .child(example),
+                )
+            }));
+            let cards = [
+                ("portfolio", t("Total portfolio value", "Valor total de la cartera")),
+                ("capital", t("Available capital", "Capital disponible")),
+                ("lent", t("Capital lent out", "Capital prestado")),
+                ("interest", t("Available interest", "Interés disponible")),
+                ("earned", t("Interest earned", "Interés cobrado")),
+                ("overdue", t("Overdue amount", "Monto atrasado")),
+            ];
+            let six = help_card(&p, t("The six cards on the Overview", "Las seis tarjetas del Resumen"))
+                .child(help_terms(&p, cards.iter().map(|(k, name)| (*name, crate::ui::screens::overview::six_hint(k))).collect()));
+            let payments = help_card(&p, t("Payments, late fees and receipts", "Pagos, mora y recibos"))
+                .child(help_section(&p, t("Recording a payment", "Registrar un pago")).child(help_text(&p, t(
+                    "A payment goes to the oldest installment first: its late fee, then its interest, then its capital. The form says in plain words what the amount pays before you save, and Undo takes it back for a few seconds after.",
+                    "Un pago va primero a la cuota más antigua: su mora, luego su interés y luego su capital. El formulario dice en palabras sencillas qué cubre el monto antes de guardar, y Deshacer lo revierte durante unos segundos después.",
+                ))))
+                .child(help_section(&p, t("Late fees", "Mora")).child(help_text(&p, t(
+                    "On installment loans, the day after a due date the part of that installment still unpaid gets the loan's late fee, once. It can be waived on the loan's page. Interest-only loans have no automatic late fee; you can add a charge to a payment.",
+                    "En préstamos a cuotas, el día después de un vencimiento, la parte sin pagar de esa cuota recibe la mora del préstamo, una vez. Se puede perdonar en la página del préstamo. Los préstamos de solo interés no tienen mora automática; puedes agregar un cargo a un pago.",
+                ))))
+                .child(help_section(&p, t("Receipts", "Recibos")).child(help_text(&p, t(
+                    "Each business picks its payment receipt in Settings: the full schedule, or the next payment on one short page. On a receipt printer's roll (58, 80 or 112 mm), chosen in Settings › Receipts, the short one always prints.",
+                    "Cada negocio elige su recibo de pago en Ajustes: el calendario completo, o el próximo pago en una página corta. En el rollo de una impresora de recibos (58, 80 o 112 mm), elegido en Ajustes › Recibos, siempre sale el corto.",
+                ))))
+                .child(help_section(&p, t("WhatsApp", "WhatsApp")).child(help_text(&p, t(
+                    "Remind opens WhatsApp with today's reminder written (the day before a due date, on the day, or once late); a receipt button sends the receipt as text. You press Send in WhatsApp, from your own number.",
+                    "Recordar abre WhatsApp con el recordatorio de hoy escrito (el día antes del vencimiento, el día, o cuando está atrasado); el botón de recibo envía el recibo como texto. Tú presionas Enviar en WhatsApp, desde tu propio número.",
+                ))));
+            let words = help_card(&p, t("Words you'll see", "Palabras que verás")).child(help_terms(
+                &p,
+                vec![
+                    (
+                        t("Defaulted", "Incobrable"),
+                        t(
+                            "Marked as unlikely to be paid back: no more interest is charged. Reinstate it to record payments again.",
+                            "Marcado como difícil de cobrar: ya no se cobra interés. Reactívalo para volver a registrar pagos.",
+                        ),
+                    ),
+                    (
+                        t("Restructured", "Reestructurado"),
+                        t(
+                            "Its terms were replaced on its status date: no new interest is charged on it after that.",
+                            "Sus condiciones se reemplazaron en la fecha de su estado: desde entonces no se cobra interés nuevo.",
+                        ),
+                    ),
+                    (
+                        t("Pending confirmation", "Pendiente de confirmación"),
+                        t(
+                            "A payment a collector took that counts once the office confirms the money reached them.",
+                            "Un pago que tomó un cobrador y que cuenta cuando la oficina confirma que el dinero le llegó.",
+                        ),
+                    ),
+                ],
+            ));
             let me = me.clone();
-            dialog
-                .title(t("How Acervus works", "Cómo funciona Acervus"))
-                .w(px(640.))
+            let replay = crate::ui::kit::Button::new("help-tour")
+                .primary()
+                .size(crate::ui::kit::ButtonSize::Large)
+                .label(t("Replay the tour", "Repetir el recorrido"))
+                .on_click(move |_, w, cx| {
+                    w.close_dialog(cx);
+                    let _ = me.update(cx, |app, cx| app.start_tour(w, cx));
+                });
+            sheet::frame_wide(dialog.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide), t("How Acervus works", "Cómo funciona Acervus"), sheet::WIDE, &p)
+                .pb(px(16.))
                 .child(
                     v_flex()
                         .id("help-body")
-                        .max_h(px(560.))
+                        .max_h(px(620.))
                         .overflow_y_scroll()
-                        .gap(px(space::L))
-                        .pr(px(space::S))
+                        .pt(px(8.))
+                        .gap(px(14.))
                         .child(
-                            gpui_kit::component::h_flex().child(
-                                crate::ui::kit::Button::new("help-tour")
-                                    .primary()
-                                    .small()
-                                    .label(t("Replay the tour", "Repetir el recorrido"))
-                                    .on_click(move |_, w, cx| {
-                                        w.close_dialog(cx);
-                                        let _ = me.update(cx, |app, cx| app.start_tour(w, cx));
-                                    }),
-                            ),
+                            gpui_kit::component::h_flex()
+                                .gap(px(12.))
+                                .child(div().flex_1().typeset(text::BODY).text_color(p.muted).child(t("The essentials, in plain words.", "Lo esencial, en palabras sencillas.")))
+                                .child(replay),
                         )
-                        .child(section(t("Declining balance", "Saldo decreciente"), types))
-                        .child(section(t("Flat interest", "Interés fijo"), flat))
-                        .child(section(t("Interest only", "Solo interés"), open))
-                        .child(section(
-                            t("Recording a payment", "Registrar un pago"),
-                            vec![t(
-                                "A payment goes to the oldest installment first: its late fee, then its interest, then its capital. The form says in plain words what the amount pays before you save, and Undo takes it back for a few seconds after.",
-                                "Un pago va primero a la cuota más antigua: su mora, luego su interés y luego su capital. El formulario dice en palabras sencillas qué cubre el monto antes de guardar, y Deshacer lo revierte durante unos segundos después.",
-                            )
-                            .to_string()],
-                        ))
-                        .child(section(
-                            t("Late fees", "Mora"),
-                            vec![t(
-                                "On installment loans, the day after a due date the part of that installment still unpaid gets the loan's late fee, once. It can be waived on the loan's page. Interest-only loans have no automatic late fee; you can add a charge to a payment.",
-                                "En préstamos a cuotas, el día después de un vencimiento, la parte sin pagar de esa cuota recibe la mora del préstamo, una vez. Se puede perdonar en la página del préstamo. Los préstamos de solo interés no tienen mora automática; puedes agregar un cargo a un pago.",
-                            )
-                            .to_string()],
-                        ))
-                        .child(section(
-                            t("Receipts", "Recibos"),
-                            vec![t(
-                                "Each business picks its payment receipt in Settings: the full schedule, or the next payment on one short page. On a receipt printer's roll (58, 80 or 112 mm), chosen in Settings › Receipts, the short one always prints.",
-                                "Cada negocio elige su recibo de pago en Ajustes: el calendario completo, o el próximo pago en una página corta. En el rollo de una impresora de recibos (58, 80 o 112 mm), elegido en Ajustes › Recibos, siempre sale el corto.",
-                            )
-                            .to_string()],
-                        ))
-                        .child(section(
-                            t("WhatsApp", "WhatsApp"),
-                            vec![t(
-                                "Remind opens WhatsApp with today's reminder written (the day before a due date, on the day, or once late); a receipt button sends the receipt as text. You press Send in WhatsApp, from your own number.",
-                                "Recordar abre WhatsApp con el recordatorio de hoy escrito (el día antes del vencimiento, el día, o cuando está atrasado); el botón de recibo envía el recibo como texto. Tú presionas Enviar en WhatsApp, desde tu propio número.",
-                            )
-                            .to_string()],
-                        ))
-                        .when(admin, |d| {
-                            d.child(section(
-                                t("The six cards", "Las seis tarjetas"),
-                                vec![t(
-                                    "Point at the i beside each card's name on the Overview for what it means.",
-                                    "Pasa el puntero por la i junto al nombre de cada tarjeta del Resumen para ver qué significa.",
-                                )
-                                .to_string()],
-                            ))
-                        }),
+                        .child(loan_types)
+                        .child(six)
+                        .child(payments)
+                        .child(words),
                 )
         });
     }
+}
+
+/// A Help card (`.card` in a sheet): an edge, 16px corners, its title.
+fn help_card(p: &crate::ui::theme::Palette, title: &str) -> Div {
+    v_flex()
+        .gap(px(16.))
+        .px(px(20.))
+        .pt(px(16.))
+        .pb(px(18.))
+        .rounded(px(16.))
+        .border_1()
+        .border_color(p.border)
+        .child(div().typeset(text::HEADING).text_color(p.text).child(title.to_string()))
+}
+
+/// One part of a card (`.help-list section`): its 15px heading.
+fn help_section(p: &crate::ui::theme::Palette, title: &str) -> Div {
+    v_flex()
+        .gap(px(4.))
+        .child(div().text_size(px(15.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()))
+}
+
+/// A section's words, muted at the web's 14/21.
+fn help_text(p: &crate::ui::theme::Palette, words: &str) -> Div {
+    div().text_size(px(14.)).line_height(px(21.)).text_color(p.muted).child(words.to_string())
+}
+
+/// Terms and what they mean in two columns (`.help-terms`).
+fn help_terms(p: &crate::ui::theme::Palette, terms: Vec<(&str, &str)>) -> Div {
+    div().grid().grid_cols(2).gap_x(px(16.)).gap_y(px(12.)).children(terms.into_iter().map(|(term, means)| {
+        v_flex()
+            .min_w_0()
+            .child(
+                div().text_size(px(14.)).line_height(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(term.to_string()),
+            )
+            .child(div().text_size(px(13.5)).line_height(px(20.)).text_color(p.muted).child(means.to_string()))
+    }))
 }

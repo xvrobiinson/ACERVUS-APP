@@ -177,6 +177,17 @@ pub(crate) struct Cloud {
     _events: Task<()>,
 }
 
+impl Cloud {
+    /// A made-up copy of the business for debug-start screenshots only (the
+    /// starts run in debug builds); this copy is never applied to the books.
+    /// Only in the isolated demo mode: never over a real business's books.
+    pub(crate) fn show_demo_copy(&mut self, snap: Snapshot) {
+        if super::demo::active() {
+            self.last = Some(Box::new(snap));
+        }
+    }
+}
+
 /// What the sidebar and Settings show about the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncStatus {

@@ -61,7 +61,8 @@ impl VzApp {
 
         let may_confirm = self.can(Need::PaymentsConfirm);
         let waiting = self.waiting_to_confirm();
-        let tab = window.use_keyed_state("pay-next-tab", cx, |_, _| false);
+        let first = self.confirm_tab_at_start;
+        let tab = window.use_keyed_state("pay-next-tab", cx, move |_, _| first);
         let confirming = may_confirm && *tab.read(cx);
         let n = count(rows.len(), "payment", "payments", "pago", "pagos");
         let sub = (!confirming && self.can(Need::Books)).then(|| {
@@ -101,7 +102,7 @@ impl VzApp {
 
         let body: Vec<AnyElement> = if confirming {
             vec![
-                self.confirm_card(window, cx)
+                self.confirm_card(cx)
                     .unwrap_or_else(|| empty_line(&p, "check", t("Nothing is waiting for you.", "Nada espera tu confirmación.").into())),
             ]
         } else if !self.view().history {

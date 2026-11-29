@@ -105,7 +105,8 @@ pub(crate) type ConfirmAct = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A yes or no question in the native redesign: the web's sheet (`Confirm`
 /// in kit.tsx) with what it does, Cancel and the action (red when it
-/// replaces or removes something). The action runs, then the sheet closes.
+/// replaces or removes something). The action runs, then the sheet closes;
+/// Enter does the same, as the library's question did.
 pub(crate) fn open_confirm(
     window: &mut Window,
     cx: &mut App,
@@ -119,19 +120,24 @@ pub(crate) fn open_confirm(
     use crate::ui::theme::Typeset as _;
     window.open_dialog(cx, move |dialog, _, cx| {
         let p = palette(cx);
-        let act = act.clone();
+        let (act, enter) = (act.clone(), act.clone());
         let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             act(window, cx);
             window.close_dialog(cx);
         };
         let footer = if danger { sheet::danger_footer(&p, "confirm-ok", ok, true, go) } else { sheet::footer(&p, ok, true, false, go) };
-        sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 480., &p).child(sheet::body(
-            v_flex()
-                .gap(px(space::L))
-                .child(div().typeset(crate::ui::theme::text::BODY).text_color(p.muted).child(description.clone()))
-                .child(footer),
-            &p,
-        ))
+        sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 480., &p)
+            .child(sheet::body(
+                v_flex()
+                    .gap(px(space::L))
+                    .child(div().typeset(crate::ui::theme::text::BODY).text_color(p.muted).child(description.clone()))
+                    .child(footer),
+                &p,
+            ))
+            .on_ok(move |_, window, cx| {
+                enter(window, cx);
+                true
+            })
     });
 }
 

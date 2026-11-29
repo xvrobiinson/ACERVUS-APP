@@ -216,7 +216,9 @@ see only the Owner, Admins and Managers), ordered and worded by
 is in front, `team:leave` when it goes to the back. Edit profile has the
 phone teams see (Copy number, WhatsApp) and "Show my team when I'm online".
 The web's twin is src/ui/team.tsx. Debug starts: `team` (made-up people),
-`team-open`, `team-sheet`.
+`team-open`, `team-drawer`, `team-drawer-open`; `confirm-demo` (Payments › To
+confirm with made-up collected payments; with `+settings-team`, Settings ›
+Team with made-up people; both only in the isolated demo).
 
 Platform administrators (roadmap 46, the owner approved all six decisions
 2026-11-11: https://claude.ai/artifact/6vSuRTf7kHk6C6cPiLX33Q): VZ Labs'

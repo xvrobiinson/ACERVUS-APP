@@ -8,16 +8,15 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::ncolumn;
 use crate::app::{Route, VzApp};
-use crate::i18n::{count, t};
+use crate::i18n::t;
 use crate::sync::change::Change;
 use crate::sync::wire::{Message, Need, Pending, Role, Snapshot, View};
 use crate::tr;
-use crate::ui::components::{Tone, avatar, empty_state, icon, pill, sel, table_row, tone_colors};
+use crate::ui::components::{Tone, avatar, empty_state, icon, pill, sel, tone_colors};
 use crate::ui::forms::reason::ReasonKind;
-use crate::ui::kit::{Button, Card, Dropdown, DropdownItem};
-use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, Width, palette, space, tabular, text};
+use crate::ui::kit::{Button, Dropdown, DropdownItem};
+use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
 
 /// A waiting payment with this PC's loan and client numbers.
 struct Row {
@@ -36,6 +35,14 @@ fn rows(snap: &Snapshot, pick: impl Fn(&Pending) -> bool) -> Vec<Row> {
             Some(Row { pending: p.clone(), loan, client })
         })
         .collect()
+}
+
+/// A collector's payments still open in their group: the ids "Confirm
+/// all" sends and their total. Rows folding away were decided already, so
+/// they are neither counted nor confirmed again.
+fn still_open(group: &[&Row], folding: &[String]) -> (Vec<String>, i64) {
+    let open: Vec<&&Row> = group.iter().filter(|r| !folding.contains(&r.pending.id)).collect();
+    (open.iter().map(|r| r.pending.id.clone()).collect(), open.iter().map(|r| r.pending.amount).sum())
 }
 
 impl VzApp {
@@ -162,18 +169,8 @@ impl VzApp {
 
     /// A waiting payment's row that rises in as row `i`, or folds away once
     /// it was decided.
-    #[allow(clippy::too_many_arguments)]
-    fn pending_row_in(
-        &self,
-        p: &Palette,
-        r: &Row,
-        decide: bool,
-        compact: bool,
-        i: usize,
-        folding: &[String],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let row = self.pending_row(p, r, decide, compact, cx);
+    fn pending_row_in(&self, p: &Palette, r: &Row, decide: bool, i: usize, folding: &[String], cx: &mut Context<Self>) -> AnyElement {
+        let row = self.pending_row(p, r, decide, i == 0, cx);
         let id = SharedString::from(format!("pending-{}", r.pending.id));
         if folding.contains(&r.pending.id) {
             crate::ui::kit::motion::fold_away(row, id)
@@ -182,21 +179,28 @@ impl VzApp {
         }
     }
 
-    /// One payment that waits (or was decided), as a row.
-    fn pending_row(&self, p: &Palette, r: &Row, decide: bool, compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// One payment that waits (or was decided), as the web's list row
+    /// (`.list-row` in ConfirmScreen, collect.tsx): the client's face, name
+    /// and "Loan #n · day", then the amount and Receipt, Reject and Confirm
+    /// (or its status). `first` leaves out the rule above it.
+    fn pending_row(&self, p: &Palette, r: &Row, decide: bool, first: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let x = &r.pending;
         let name = self.snap.client_name(r.client).to_string();
-        let (loan, collector) = (self.snap.loan_no(r.loan), x.collector_name.clone());
-        let mut sub = tr!("Loan #{loan} · collected by {collector}", "Préstamo #{loan} · cobrado por {collector}");
+        let no = self.snap.loan_no(r.loan);
+        let mut sub = vec![
+            {
+                let id = no;
+                tr!("Loan #{id}", "Préstamo #{id}")
+            },
+            ds.format(x.paid_on.0),
+        ];
         if x.status == "rejected" {
-            sub = format!("{sub} · “{}”", x.reason);
-        }
-        if compact {
-            sub = format!("{} · {sub}", ds.format(x.paid_on.0));
+            sub.push(format!("“{}”", x.reason));
         }
         let id = x.id.clone();
+        let own = x.id.clone();
         let number = x.record_no;
         let status = match x.status.as_str() {
             "confirmed" => pill(p, t("Confirmed", "Confirmado"), Tone::Positive),
@@ -204,26 +208,70 @@ impl VzApp {
             _ => pill(p, t("Waiting for confirmation", "Esperando confirmación"), Tone::Warning),
         };
         let waiting = x.status == "waiting";
-        table_row(p, ("pending", number as u64), false)
-            .font_features(tabular())
-            .when(!compact, |d| d.child(div().w(px(120.)).flex_none().child(sel(ds.format(x.paid_on.0)))))
+        h_flex()
+            .id(("pending", number as u64))
+            .gap(px(12.))
+            .px(px(16.))
+            .py(px(12.))
+            .min_h(px(60.))
+            .when(!first, |d| d.border_t_1().border_color(p.rule))
+            .child(avatar(p, &name, r.client, 36.))
             .child(
-                h_flex().flex_1().min_w_0().gap(px(space::M)).child(avatar(p, &name, r.client, 28.)).child(
-                    v_flex()
-                        .min_w_0()
-                        .child(div().truncate().child(sel(name)))
-                        .child(div().typeset(text::CAPTION).text_color(p.muted).truncate().child(sel(sub))),
-                ),
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().typeset(text::READING).font_weight(FontWeight::MEDIUM).text_color(p.text).truncate().child(sel(name)))
+                    .child(
+                        div()
+                            .typeset(text::LABEL)
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(sel(sub.join(" · "))),
+                    ),
             )
-            .child(ncolumn(130.).whitespace_nowrap().child(sel(money.format(x.amount))))
             .child(
                 h_flex()
                     .flex_none()
-                    .justify_end()
-                    .gap(px(space::XS))
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .typeset(text::READING)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_features(tabular())
+                            .whitespace_nowrap()
+                            .text_color(p.text)
+                            .child(sel(money.format(x.amount))),
+                    )
                     .when(!decide || !waiting, |d| d.child(status))
-                    .when(waiting, |d| {
+                    .when(decide && waiting, |d| {
                         let rid = id.clone();
+                        d.child(
+                            h_flex()
+                                .gap(px(6.))
+                                .child(
+                                    Button::new(("pend-receipt", number as u64))
+                                        .ghost()
+                                        .small()
+                                        .icon(IconName::Printer)
+                                        .tooltip(t("Receipt (pending confirmation)", "Recibo (pendiente de confirmación)"))
+                                        .on_click(cx.listener(move |this, _, w, cx| this.open_pending_receipt(&rid, w, cx))),
+                                )
+                                .child(Button::new(("pend-reject", number as u64)).ghost().small().label(t("Reject", "Rechazar")).on_click(
+                                    cx.listener(move |this, _, w, cx| this.open_reason_form(ReasonKind::RejectPending(number), w, cx)),
+                                ))
+                                .child(
+                                    Button::new(("pend-confirm", number as u64))
+                                        .primary()
+                                        .small()
+                                        .label(t("Confirm", "Confirmar"))
+                                        .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(vec![id.clone()], w, cx))),
+                                ),
+                        )
+                    })
+                    // A collector's own waiting payment still has its receipt.
+                    .when(!decide && waiting, |d| {
+                        let rid = own.clone();
                         d.child(
                             Button::new(("pend-receipt", number as u64))
                                 .ghost()
@@ -232,31 +280,19 @@ impl VzApp {
                                 .tooltip(t("Receipt (pending confirmation)", "Recibo (pendiente de confirmación)"))
                                 .on_click(cx.listener(move |this, _, w, cx| this.open_pending_receipt(&rid, w, cx))),
                         )
-                    })
-                    .when(decide && waiting, |d| {
-                        d.child(
-                            Button::new(("pend-reject", number as u64)).ghost().small().label(t("Reject", "Rechazar")).on_click(
-                                cx.listener(move |this, _, w, cx| this.open_reason_form(ReasonKind::RejectPending(number), w, cx)),
-                            ),
-                        )
-                        .child(
-                            Button::new(("pend-confirm", number as u64))
-                                .primary()
-                                .small()
-                                .label(t("Confirm", "Confirmar"))
-                                .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(vec![id.clone()], w, cx))),
-                        )
                     }),
             )
     }
 
-    /// Payments: what collectors collected and waits for an admin (admins
-    /// and viewers), or a collector's own recent collections.
-    pub(crate) fn confirm_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Payments › To confirm in the web's look (ConfirmScreen, embedded):
+    /// what waits and its total, the explanation, one card per collector
+    /// ("holds" their total, Confirm all), then the ones decided lately. A
+    /// collector sees their own collected payments instead.
+    pub(crate) fn confirm_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use super::next_parts::{card, empty_line, head};
         let folding = self.folding_pending()?;
         let snap = self.cloud_copy()?;
         let p = palette(cx);
-        let compact = Width::of(self.content_width(window)) == Width::Compact;
         let money = self.settings().money();
         if snap.me.role == Role::Collector {
             let mut mine = rows(snap, |_| true);
@@ -264,84 +300,111 @@ impl VzApp {
             if mine.is_empty() {
                 return None;
             }
-            let list: Vec<_> = mine.iter().take(20).map(|r| self.pending_row(&p, r, false, compact, cx)).collect();
+            let list: Vec<_> =
+                mine.iter().take(20).enumerate().map(|(i, r)| self.pending_row(&p, r, false, i == 0, cx).into_any_element()).collect();
             return Some(
-                Card::new()
-                    .overflow_hidden()
-                    .title(t("My collected payments", "Mis cobros"))
-                    .child(caption(
+                card()
+                    .child(head(&p, t("My collected payments", "Mis cobros"), None))
+                    .child(div().px(px(20.)).pb(px(8.)).child(caption(
                         &p,
                         t(
                             "They count once the office confirms the money reached them; until then the loan's balance doesn't change.",
                             "Cuentan cuando la oficina confirme que el dinero le llegó; mientras tanto el saldo del préstamo no cambia.",
                         ),
-                    ))
-                    .child(v_flex().children(list))
+                    )))
+                    .child(v_flex().pb(px(6.)).children(list))
                     .into_any_element(),
             );
         }
         // Just confirmed or rejected: still listed, folding away.
         let mut waiting = rows(snap, |x| x.status == "waiting" || folding.contains(&x.id));
-        if waiting.is_empty() {
-            return None;
-        }
         waiting.sort_by_key(|r| r.pending.created_at);
+        let mut decided = rows(snap, |x| x.status != "waiting" && !folding.contains(&x.id));
+        decided.sort_by_key(|r| std::cmp::Reverse(r.pending.decided_at.unwrap_or(0)));
         let decide = self.can(Need::PaymentsConfirm) && self.cloud.as_ref().is_some_and(|c| c.online);
+        let open: Vec<&Row> = waiting.iter().filter(|r| r.pending.status == "waiting" && !folding.contains(&r.pending.id)).collect();
+        let summary = if open.is_empty() {
+            t("Nothing waiting.", "Nada pendiente.").to_string()
+        } else {
+            let (total, n) = (money.format(open.iter().map(|r| r.pending.amount).sum()), open.len());
+            tr!("{total} in {n} payment(s)", "{total} en {n} pago(s)")
+        };
+        let mut parts: Vec<AnyElement> = vec![
+            div().typeset(text::LABEL).font_weight(FontWeight::NORMAL).font_features(tabular()).text_color(p.muted).child(sel(summary)).into_any_element(),
+            // The web's info banner (`.banner`): accent tint, its own ink.
+            h_flex()
+                .items_start()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(12.))
+                .bg(p.accent_tint)
+                .child(div().pt(px(2.)).child(crate::ui::web_icon::web_icon("info", p.accent_text, 15.)))
+                .child(div().flex_1().min_w_0().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.accent_text).child(t(
+                    "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
+                    "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
+                )))
+                .into_any_element(),
+        ];
+        if waiting.is_empty() {
+            parts.push(
+                card()
+                    .child(empty_line(
+                        &p,
+                        "check",
+                        t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.").into(),
+                    ))
+                    .into_any_element(),
+            );
+        }
         let mut people: Vec<String> = Vec::new();
         for r in &waiting {
             if !people.contains(&r.pending.collected_by) {
                 people.push(r.pending.collected_by.clone());
             }
         }
-        let total = money.format(waiting.iter().map(|r| r.pending.amount).sum());
-        let n = count(waiting.len(), "payment", "payments", "pago", "pagos");
-        let mut body = v_flex().child(caption(
-            &p,
-            t(
-                "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
-                "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
-            ),
-        ));
         for (gi, who) in people.iter().enumerate() {
             let group: Vec<&Row> = waiting.iter().filter(|r| &r.pending.collected_by == who).collect();
             let name = group[0].pending.collector_name.clone();
-            let held = money.format(group.iter().map(|r| r.pending.amount).sum());
-            let ids: Vec<String> = group.iter().map(|r| r.pending.id.clone()).collect();
+            // Rows folding away are decided already: not counted, not confirmed again.
+            let (ids, held) = still_open(&group, &folding);
+            let held = money.format(held);
             let many = ids.len();
-            body = body.child(
-                h_flex()
-                    .px(px(space::XL))
-                    .pt(px(space::L))
-                    .pb(px(space::S))
-                    .gap(px(space::M))
-                    .child(div().typeset(text::HEADING).child(sel(name)))
-                    .child(div().text_color(p.muted).font_features(tabular()).child(sel(tr!("holds {held}", "tiene {held}"))))
-                    .child(div().flex_1())
-                    .when(decide && many > 1, |d| {
-                        d.child(
-                            Button::new(("pend-all", gi as u64))
-                                .primary()
-                                .small()
-                                .label(tr!("Confirm all {many}", "Confirmar los {many}"))
-                                .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(ids.clone(), w, cx))),
-                        )
-                    }),
+            let title = h_flex().gap(px(6.)).child(sel(name)).child(
+                div()
+                    .typeset(text::LABEL)
+                    .font_weight(FontWeight::NORMAL)
+                    .font_features(tabular())
+                    .text_color(p.muted)
+                    .child(sel(tr!("· holds {held}", "· tiene {held}"))),
             );
-            for (i, r) in group.into_iter().enumerate() {
-                body = body.child(self.pending_row_in(&p, r, decide, compact, i, &folding, cx));
-            }
+            let all = (decide && many > 1).then(|| {
+                Button::new(("pend-all", gi as u64))
+                    .primary()
+                    .small()
+                    .label(tr!("Confirm all {many}", "Confirmar los {many}"))
+                    .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(ids.clone(), w, cx)))
+                    .into_any_element()
+            });
+            let list: Vec<AnyElement> =
+                group.into_iter().enumerate().map(|(i, r)| self.pending_row_in(&p, r, decide, i, &folding, cx)).collect();
+            parts.push(card().child(head(&p, title, all)).child(v_flex().pb(px(6.)).children(list)).into_any_element());
         }
-        Some(
-            Card::new()
-                .overflow_hidden()
-                .title(tr!("To confirm · {n}, {total}", "Por confirmar · {n}, {total}"))
-                .child(body)
-                .into_any_element(),
-        )
+        if !decided.is_empty() {
+            let list: Vec<AnyElement> =
+                decided.iter().enumerate().map(|(i, r)| self.pending_row(&p, r, false, i == 0, cx).into_any_element()).collect();
+            parts.push(
+                card()
+                    .child(head(&p, t("Decided in the last 30 days", "Decididos en los últimos 30 días"), None))
+                    .child(v_flex().pb(px(6.)).children(list))
+                    .into_any_element(),
+            );
+        }
+        Some(v_flex().gap(px(14.)).children(parts).into_any_element())
     }
 
     /// The loan page: its collected payments still waiting for an admin.
-    pub(crate) fn pending_on_loan(&mut self, loan: i64, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn pending_on_loan(&mut self, loan: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let folding = self.folding_pending()?;
         let snap = self.cloud_copy()?;
         let list = rows(snap, |x| x.status == "waiting" || folding.contains(&x.id));
@@ -351,7 +414,7 @@ impl VzApp {
         }
         let p = palette(cx);
         let decide = self.can(Need::PaymentsConfirm) && self.cloud.as_ref().is_some_and(|c| c.online);
-        let items: Vec<_> = list.iter().enumerate().map(|(i, r)| self.pending_row_in(&p, r, decide, compact, i, &folding, cx)).collect();
+        let items: Vec<_> = list.iter().enumerate().map(|(i, r)| self.pending_row_in(&p, r, decide, i, &folding, cx)).collect();
         Some(
             v_flex()
                 .child(caption(
@@ -603,5 +666,31 @@ impl Render for Bell {
             .overflow_y_scroll()
             .children(crate::ui::kit::motion::rise_rows("bell-in", items))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn row(id: &str, amount: i64) -> Row {
+        let pending: Pending = serde_json::from_value(serde_json::json!({
+            "_id": id, "loanId": "l1", "clientId": "c1", "recordNo": 1, "paidOn": "2026-11-01", "amount": amount, "notes": "",
+            "collectedBy": "u1", "collectorName": "Ana", "status": "waiting", "reason": "", "createdAt": 0
+        }))
+        .unwrap();
+        Row { pending, loan: 1, client: 1 }
+    }
+
+    #[test]
+    fn confirm_all_leaves_out_payments_folding_away() {
+        let (a, b, c) = (row("p1", 100), row("p2", 250), row("p3", 50));
+        let group = [&a, &b, &c];
+        let (ids, held) = still_open(&group, &["p2".to_string()]);
+        assert_eq!(ids, ["p1", "p3"]);
+        assert_eq!(held, 150);
+        let (ids, held) = still_open(&group, &[]);
+        assert_eq!((ids.len(), held), (3, 400));
     }
 }
