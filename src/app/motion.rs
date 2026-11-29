@@ -8,25 +8,6 @@ use gpui_kit::*;
 
 use super::VzApp;
 
-/// A count shown on a badge, and how many times it went up (each time
-/// restarts the badge's pop).
-#[derive(Default)]
-pub(crate) struct Counter {
-    seen: Option<usize>,
-    bumps: u32,
-}
-
-impl Counter {
-    /// Notes the count now shown; the number of rises so far.
-    pub(crate) fn see(&mut self, n: usize) -> u32 {
-        if self.seen.is_some_and(|s| n > s) {
-            self.bumps += 1;
-        }
-        self.seen = Some(n);
-        self.bumps
-    }
-}
-
 /// A record the person just added, whose row glows for a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fresh {
@@ -35,7 +16,6 @@ pub(crate) enum Fresh {
 
 #[derive(Default)]
 pub(crate) struct Motion {
-    pub(crate) overdue: Counter,
     /// The sync was sending changes at the last frame.
     pub(crate) sync_was_sending: bool,
     /// "Up to date" shows until then, after sending finished.

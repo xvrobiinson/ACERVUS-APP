@@ -1,10 +1,8 @@
-//! The web's sheet look for form dialogs (the native redesign, debug preview
-//! only; the PWA's `Sheet` in `src/ui/kit.tsx` and `.sheet` in styles.css):
-//! a 17px title with a rule under it and a Close button, labels above 46px
-//! fields, a rule over the footer and 44px buttons, round quick choices.
-//! F1 tries it on Record payment; other forms keep their look until the
-//! owner approves rolling it out. Outside the preview every builder here
-//! gives the form's usual look.
+//! The web's sheet look for form dialogs (the PWA's `Sheet` in
+//! `src/ui/kit.tsx` and `.sheet` in styles.css): a 17px title with a rule
+//! under it and a Close button, labels above 46px fields, a rule over the
+//! footer and 44px buttons, round quick choices (F1–F4, every form since
+//! the switch-over).
 
 use gpui_kit::base::DialogClose;
 use gpui_kit::component::dialog::Dialog;
@@ -30,13 +28,10 @@ const SIDE: f32 = 16.0;
 /// The dialog in the sheet look: our head (title, rule, Close) in place of
 /// the library's title and X, no room above it or under the footer, the
 /// web's corners and width, and no edge (the web's sheet has only its
-/// shadow). Outside the preview: the usual title and `width`; in it the
-/// web's [`WIDTH`], whatever `width` says.
-pub fn frame(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
+/// shadow). The web's [`WIDTH`], whatever `width` says (kept for the
+/// callers' own record of their old width).
+pub fn frame(dialog: Dialog, title: impl Into<SharedString>, _width: f32, p: &Palette) -> Dialog {
     let title = title.into();
-    if !p.preview {
-        return dialog.title(title).w(px(width));
-    }
     dialog.close_button(false).pt(px(0.)).pb(px(0.)).rounded(px(RADIUS_SHEET)).border_color(p.surface).w(px(WIDTH)).title(head(title, p))
 }
 
@@ -44,14 +39,14 @@ pub fn frame(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Pal
 /// release notes, a question with its own buttons): room under its content.
 pub fn frame_open(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
     let dialog = frame(dialog, title, width, p);
-    if p.preview { dialog.pb(px(SIDE)) } else { dialog }
+    dialog.pb(px(SIDE))
 }
 
 /// [`frame`] for a form that keeps its own wide layout (the loan form's
-/// terms beside its review): `width` in the preview too.
+/// terms beside its review): its own `width`.
 pub fn frame_wide(dialog: Dialog, title: impl Into<SharedString>, width: f32, p: &Palette) -> Dialog {
     let dialog = frame(dialog, title, width, p);
-    if p.preview { dialog.w(px(width)) } else { dialog }
+    dialog.w(px(width))
 }
 
 /// The title row across the whole sheet with a rule under it. Close asks
@@ -85,55 +80,52 @@ fn head(title: SharedString, p: &Palette) -> Div {
 }
 
 /// The form inside the sheet: 16px under the head's rule, like the web's
-/// body (the dialog's own gap gives the first 8). Outside the preview the
-/// form goes in as it is.
-pub fn body(form: impl IntoElement, p: &Palette) -> AnyElement {
-    if p.preview { div().pt(px(8.)).child(form).into_any_element() } else { form.into_any_element() }
+/// body (the dialog's own gap gives the first 8).
+pub fn body(form: impl IntoElement, _p: &Palette) -> AnyElement {
+    div().pt(px(8.)).child(form).into_any_element()
 }
 
-/// A label above its control, muted like the web's (the usual field
-/// outside the preview).
+/// A label above its control, muted like the web's.
 pub fn field(p: &Palette, label: &str, control: impl IntoElement, hint: Option<String>, error: Option<String>) -> Div {
-    super::labeled(p, label, if p.preview { p.muted } else { p.text }, control, hint, error)
+    super::labeled(p, label, p.muted, control, hint, error)
 }
 
 /// A text box or list at the web's 46px with its 16px words.
-pub fn tall<C: Sizable + Styled>(control: C, p: &Palette) -> C {
-    if p.preview { control.large().min_h(px(FIELD_H)) } else { control }
+pub fn tall<C: Sizable + Styled>(control: C, _p: &Palette) -> C {
+    control.large().min_h(px(FIELD_H))
 }
 
 /// A quick choice, such as a ready amount: round and 34px like the web's
-/// chips (a small button outside the preview).
-pub fn quick(id: impl Into<ElementId>, label: impl Into<SharedString>, p: &Palette) -> Button {
-    Button::new(id).size(if p.preview { ButtonSize::Pill } else { ButtonSize::Small }).label(label)
+/// chips.
+pub fn quick(id: impl Into<ElementId>, label: impl Into<SharedString>, _p: &Palette) -> Button {
+    Button::new(id).size(ButtonSize::Pill).label(label)
 }
 
-/// A button beside a field, at the field's height (a medium button
-/// outside the preview).
-pub fn beside_field(button: Button, p: &Palette) -> Button {
-    if p.preview { button.size(ButtonSize::Large) } else { button }
+/// A button beside a field, at the field's height.
+pub fn beside_field(button: Button, _p: &Palette) -> Button {
+    button.size(ButtonSize::Large)
 }
 
 /// The date's column beside another field: as wide as its neighbour, like
-/// the web's two columns (the usual fixed width outside the preview).
-pub fn date_column(p: &Palette) -> Div {
-    if p.preview { div().flex_1().min_w(px(super::FIELD_MIN)) } else { div().w(px(super::DATE_WIDTH)).flex_none() }
+/// the web's two columns.
+pub fn date_column(_p: &Palette) -> Div {
+    div().flex_1().min_w(px(super::FIELD_MIN))
 }
 
 /// A choice of a few options standing alone in its row: across the whole
-/// row at the web's 42px (the usual fitted control outside the preview).
-pub fn choice(control: Segmented, p: &Palette) -> Segmented {
-    if p.preview { control.tall().fill() } else { control }
+/// row at the web's 42px.
+pub fn choice(control: Segmented, _p: &Palette) -> Segmented {
+    control.tall().fill()
 }
 
 /// A choice of a few options beside something else: the web's height,
 /// fitted to its labels.
-pub fn choice_inline(control: Segmented, p: &Palette) -> Segmented {
-    if p.preview { control.tall() } else { control }
+pub fn choice_inline(control: Segmented, _p: &Palette) -> Segmented {
+    control.tall()
 }
 
 /// Cancel and the primary action under a rule across the whole sheet, at
-/// 44px (the usual footer outside the preview).
+/// 44px.
 pub fn footer(
     p: &Palette,
     primary_label: &str,
@@ -141,14 +133,10 @@ pub fn footer(
     busy: bool,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    if !p.preview {
-        return super::footer(p, primary_label, enabled, busy, on_primary);
-    }
     bar(p, div(), primary(primary_label, enabled, busy, on_primary))
 }
 
-/// [`footer`] with something on its left, such as "Restore" (the usual
-/// `footer_with` outside the preview).
+/// [`footer`] with something on its left, such as "Restore".
 pub fn footer_with(
     p: &Palette,
     left: impl IntoElement,
@@ -157,14 +145,10 @@ pub fn footer_with(
     busy: bool,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    if !p.preview {
-        return super::footer_with(p, left, primary_label, enabled, busy, on_primary);
-    }
     bar(p, left, primary(primary_label, enabled, busy, on_primary))
 }
 
-/// Cancel and a red action that removes something, in the sheet's footer
-/// (the usual `danger_footer` outside the preview).
+/// Cancel and a red action that removes something, in the sheet's footer.
 pub fn danger_footer(
     p: &Palette,
     id: &'static str,
@@ -172,9 +156,6 @@ pub fn danger_footer(
     enabled: bool,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    if !p.preview {
-        return super::danger_footer(id, label, enabled, on_confirm);
-    }
     bar(p, div(), Button::new(id).danger().size(ButtonSize::Large).label(label.to_string()).disabled(!enabled).on_click(on_confirm))
 }
 

@@ -151,13 +151,7 @@ impl RenderOnce for Fab {
                 .size(px(56.))
                 .rounded_full()
                 .justify_center()
-                .map(|d| {
-                    if p.preview {
-                        emerald(d, &p, hovered)
-                    } else {
-                        d.bg(if hovered { p.accent_hover } else { p.accent }).shadow(elevation(&p, Elevation::Floating))
-                    }
-                })
+                .map(|d| emerald(d, &p, hovered))
                 .cursor_pointer()
                 .on_hover(move |h, w, cx| {
                     on_hover(h, w, cx);
@@ -166,20 +160,12 @@ impl RenderOnce for Fab {
                 .when(!open, |d| d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)))
                 .on_click(move |_, _, cx| toggle(!open, cx))
                 .map(|d| {
-                    if p.preview {
-                        // The web's + turns half a turn under the pointer or while open.
-                        d.child(crate::ui::web_icon::web_icon_bold("plus", p.fab().ink, 24.).with_spring(
-                            scoped(&self.id, "turn"),
-                            SpringAnimation::new(motion::CONTROL).to(open || hovered),
-                            |i, t| i.with_transformation(Transformation::rotate(radians(std::f32::consts::PI * t.0))),
-                        ))
-                    } else {
-                        d.child(icon(IconName::Plus, p.on_accent, 24.).with_spring(
-                            scoped(&self.id, "turn"),
-                            SpringAnimation::new(motion::CONTROL).to(open),
-                            |i, t| i.rotate(radians(std::f32::consts::FRAC_PI_4 * 3. * t.0)),
-                        ))
-                    }
+                    // The web's + turns half a turn under the pointer or while open.
+                    d.child(crate::ui::web_icon::web_icon_bold("plus", p.fab().ink, 24.).with_spring(
+                        scoped(&self.id, "turn"),
+                        SpringAnimation::new(motion::CONTROL).to(open || hovered),
+                        |i, t| i.with_transformation(Transformation::rotate(radians(std::f32::consts::PI * t.0))),
+                    ))
                 }),
         )
     }

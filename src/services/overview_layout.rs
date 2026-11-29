@@ -24,7 +24,7 @@ pub enum Block {
     Today,
     /// The clean look: the loans in each state, as a bar and a list.
     Status,
-    /// The native redesign (debug preview only, WD-2): the web's Loans and
+    /// The redesign (WD-2): the web's Loans and
     /// capital and Clients cards, a quarter of a row each.
     Capital,
     Clients,

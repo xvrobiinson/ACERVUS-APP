@@ -1,4 +1,4 @@
-//! The native Loans list (debug preview only): the web's Loans
+//! The native Loans list: the web's Loans
 //! (Acervus-PWA-app src/screens/loans.tsx). The title with the count, what
 //! is left to collect and the day, then search, Open / Overdue / Closed /
 //! All, the filter and New loan, then one table: Loan, Client, Next, Lent,
@@ -33,8 +33,7 @@ const NARROW: f32 = 480.;
 /// "needs attention" links open Overdue, as the web's do; a status line
 /// (Due soon, Late…) sets a status chip and opens Open, so the chip has
 /// loans to match. Paid off and Defaulted both show as Closed; picking
-/// Closed stores Paid off, so the old list (preview off) would then show
-/// only paid-off loans until another tab is picked.
+/// Closed stores Paid off.
 #[derive(Clone, Copy, PartialEq)]
 enum Show {
     Open,

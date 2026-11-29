@@ -76,9 +76,9 @@ impl VzApp {
                 // The native redesign follows the web's blocks (WD-2):
                 // Loans and capital and Clients instead of Loans by status
                 // and Late and due soon.
-                Block::Capital => manage && crate::ui::theme::look_preview(),
-                Block::Clients => crate::ui::theme::look_preview(),
-                Block::Status | Block::Attention if crate::ui::theme::look_preview() => false,
+                Block::Capital => manage,
+                Block::Clients => true,
+                Block::Status | Block::Attention => false,
                 Block::Growth | Block::Money => manage,
                 // Sending needs the client's details: admins and collectors.
                 Block::Reminders => record,

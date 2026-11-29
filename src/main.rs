@@ -106,8 +106,8 @@ impl AssetSource for AppAssets {
         if let Some(found) = AppIcons.load(path)? {
             return Ok(Some(found));
         }
-        // The native Overview prototype's icons (debug preview only).
-        #[cfg(debug_assertions)]
+        // The web's icons (`ui::web_icon`), drawn on every page since the
+        // switch-over.
         if let Some(svg) = ui::web_icon::load(path).or_else(|| ui::web_icon::load_heavy(path)) {
             return Ok(Some(Cow::Owned(svg)));
         }

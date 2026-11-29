@@ -2,8 +2,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::dialog::{DialogButtonProps, DialogEntrance};
-use gpui_kit::component::{WindowExt as _, button::ButtonVariant, h_flex, v_flex};
+use gpui_kit::component::dialog::DialogEntrance;
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::VzApp;
@@ -70,7 +70,7 @@ fn ask_discard(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |dialog, _, cx| {
         let dialog = dialog.entrance(DialogEntrance::FadeSlide);
         let p = crate::ui::theme::palette(cx);
-        let size = if p.preview { crate::ui::kit::ButtonSize::Large } else { crate::ui::kit::ButtonSize::Medium };
+        let size = crate::ui::kit::ButtonSize::Large;
         crate::ui::forms::sheet::frame_open(dialog, t("Discard changes?", "¿Descartar los cambios?"), 440., &p).child(
             v_flex()
                 .gap(px(crate::ui::theme::space::L))
@@ -101,12 +101,12 @@ fn ask_discard(window: &mut Window, cx: &mut App) {
 }
 
 /// What a yes or no question does when the person agrees.
-type ConfirmAct = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type ConfirmAct = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A yes or no question in the native redesign: the web's sheet (`Confirm`
 /// in kit.tsx) with what it does, Cancel and the action (red when it
 /// replaces or removes something). The action runs, then the sheet closes.
-fn open_confirm(
+pub(crate) fn open_confirm(
     window: &mut Window,
     cx: &mut App,
     title: &'static str,
@@ -300,7 +300,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
-            // The web's sheet look in the preview (F1; the usual dialog otherwise).
+            // The web's sheet look (F1).
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, title, 600., &p)
                 .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
@@ -471,28 +471,7 @@ impl VzApp {
         });
         let title = if archiving { t("Archive client?", "¿Archivar cliente?") } else { t("Restore client?", "¿Restaurar cliente?") };
         let ok = if archiving { t("Archive", "Archivar") } else { t("Restore", "Restaurar") };
-        if palette(cx).preview {
-            open_confirm(window, cx, title, description, ok, false, act);
-            return;
-        }
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
-            let act = act.clone();
-            alert
-                .title(title)
-                .description(description.clone())
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(ok)
-                        .ok_variant(ButtonVariant::Primary)
-                        .cancel_text(t("Cancel", "Cancelar"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    act(window, cx);
-                    true
-                })
-        });
+        open_confirm(window, cx, title, description, ok, false, act);
     }
 
     pub fn reinstate_loan(&mut self, loan_id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -659,28 +638,7 @@ impl VzApp {
             });
         });
         let title = t("Restore this backup?", "¿Restaurar esta copia?");
-        if palette(cx).preview {
-            open_confirm(window, cx, title, description, t("Restore", "Restaurar"), true, act);
-            return;
-        }
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
-            let act = act.clone();
-            alert
-                .title(title)
-                .description(description.clone())
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t("Restore", "Restaurar"))
-                        .ok_variant(ButtonVariant::Danger)
-                        .cancel_text(t("Cancel", "Cancelar"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    act(window, cx);
-                    true
-                })
-        });
+        open_confirm(window, cx, title, description, t("Restore", "Restaurar"), true, act);
     }
 
     pub fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -747,12 +705,17 @@ impl VzApp {
     }
 
     /// Edits the wording printed on receipts.
-    pub fn open_receipt_text_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_receipt_text_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::ui::forms::receipt_text::ReceiptTextForm> {
         let app = cx.entity().downgrade();
         let settings = self.settings().clone();
         let form = cx.new(|cx| crate::ui::forms::receipt_text::ReceiptTextForm::new(app, &settings, window, cx));
         let first = Cell::new(true);
         let changed = Changed::default();
+        let opened = form.clone();
         window.open_dialog(cx, move |dialog, window, cx| {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).heading.focus_handle(cx);
@@ -763,6 +726,7 @@ impl VzApp {
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
+        opened
     }
 
     /// Asks for a typed confirmation, saves a copy and deletes every client,

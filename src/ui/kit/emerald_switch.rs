@@ -1,6 +1,6 @@
 //! The web's Emerald theme switch (src/ui/theme.tsx `ThemeSwitch`,
 //! src/ui/theme-switch.css; owner sign-off D36/D38), drawn natively for the
-//! Overview prototype (debug preview only; `ThemePill` hands over to it). Off
+//! app (`ThemePill` hands over to it). Off
 //! (light): a chalk track and a pale orb with an Emerald edge. On (dark): a
 //! black track lit Emerald from above and the Emerald orb, slid across and
 //! turned. GPUI has no radial gradients, so the orb's and the track's light

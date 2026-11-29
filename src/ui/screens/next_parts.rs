@@ -1,4 +1,4 @@
-//! Shared pieces of the native redesign (debug preview only), the web's
+//! Shared pieces of the native redesign, the web's
 //! building blocks: the page heading, the small figure card (`.six-card`),
 //! the feed row (`.ov-feed-list li`), the date tile, the round Emerald
 //! receipt button and the status pill. Sizes and colors are the web's.

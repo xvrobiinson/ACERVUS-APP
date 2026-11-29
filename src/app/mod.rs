@@ -9,6 +9,7 @@ mod derived;
 pub(crate) use demo::active as demo_active;
 pub use demo::guard_before_open as demo_guard_before_open;
 mod dialogs;
+pub(crate) use dialogs::{ConfirmAct, open_confirm};
 mod drive;
 mod frame;
 pub(crate) use frame::TOOLS_ROOM;
@@ -104,7 +105,7 @@ pub enum Route {
     /// What falls due when (2026-11-10).
     Calendar,
     Analytics,
-    /// The native redesign's Money page (debug preview only, WD-4).
+    /// The Money page (WD-4).
     Money,
     Settings,
 }
@@ -174,7 +175,6 @@ pub struct VzApp {
     pub(crate) loan_search: Entity<InputState>,
     /// Column and direction the Clients and Loans tables are sorted by.
     pub(crate) client_sort: crate::ui::kit::Sort<crate::ui::screens::clients::ClientColumn>,
-    pub(crate) loan_sort: crate::ui::kit::Sort<crate::ui::screens::loans::LoanColumn>,
     pub(crate) loan_filter: LoanFilter,
     /// The calendar's month or week, the day it shows, and the day picked
     /// (None: today).
@@ -191,7 +191,6 @@ pub struct VzApp {
     /// A loan's schedule list (scrolled to its first late row by a card).
     pub(crate) schedule_scroll: ScrollHandle,
     pub(crate) chart_hover: Option<usize>,
-    pub(crate) analytics_hover: Option<usize>,
     pub(crate) load_error: Option<String>,
     /// The business logo, decoded once per upload.
     pub(crate) logo: Option<Arc<Image>>,
@@ -385,7 +384,6 @@ impl VzApp {
             company_phone_input,
             loan_search,
             client_sort: Default::default(),
-            loan_sort: Default::default(),
             loan_filter: LoanFilter::default(),
             calendar_view: Default::default(),
             calendar_anchor: None,
@@ -398,7 +396,6 @@ impl VzApp {
             crew: Default::default(),
             support: Default::default(),
             chart_hover: None,
-            analytics_hover: None,
             load_error,
             logo,
             shown_photo: None,
@@ -488,7 +485,14 @@ impl VzApp {
                         "delete-account" => app.open_delete_account(window, cx),
                         "new-business" => app.open_new_business(window, cx),
                         "archive-client" => app.confirm_archive(1, window, cx),
-                        "wording" => app.open_receipt_text_form(window, cx),
+                        "wording" => {
+                            app.open_receipt_text_form(window, cx);
+                        }
+                        // The question before putting back the built-in wording.
+                        "wording-restore" => {
+                            let form = app.open_receipt_text_form(window, cx);
+                            form.update(cx, |f, cx| f.restore_defaults(window, cx));
+                        }
                         "sign-in" | "sign-up" => {
                             app.sign_in.open = true;
                             app.sign_in.required = true;
@@ -748,12 +752,8 @@ impl VzApp {
         });
         self.payment_search
             .update(cx, |s, cx| s.set_placeholder(t("Search payments by client or note", "Buscar pagos por cliente o nota"), window, cx));
-        // The redesign's list searches as the web does, and says so.
-        let loan_hint = if crate::ui::theme::look_preview() {
-            t("Client or loan number", "Cliente o número de préstamo")
-        } else {
-            t("Search by loan #, client, amount or status", "Buscar por préstamo #, cliente, monto o estado")
-        };
+        // The Loans list searches as the web does, and says so.
+        let loan_hint = t("Client or loan number", "Cliente o número de préstamo");
         self.loan_search.update(cx, |s, cx| s.set_placeholder(loan_hint, window, cx));
         self.sign_in.email.update(cx, |s, cx| s.set_placeholder(t("you@example.com", "tu@correo.com"), window, cx));
         self.sign_in.code.update(cx, |s, cx| s.set_placeholder(t("6-digit code", "Código de 6 dígitos"), window, cx));
@@ -803,11 +803,7 @@ impl VzApp {
     /// Width available to a screen's content, for layouts that reflow on
     /// narrow windows.
     pub fn content_width(&self, window: &Window) -> f32 {
-        if crate::ui::theme::look_preview() {
-            return frame::content_width(f32::from(window.viewport_size().width));
-        }
-        let column = self.team_column_width(window);
-        hero::content_width(f32::from(window.viewport_size().width) - column, column > 0.)
+        frame::content_width(f32::from(window.viewport_size().width))
     }
 
     /// The active loan the current screen is about, for context-aware
@@ -847,7 +843,6 @@ impl VzApp {
             }
             self.route = route;
             self.chart_hover = None;
-            self.analytics_hover = None;
             // A new page: its parts are drawn again, and it starts at the top.
             self.anchors.borrow_mut().clear();
             self.pending_anchor = None;
@@ -1387,34 +1382,23 @@ impl Render for VzApp {
         let p = palette(cx);
         let mut settings_popup = None;
         let content = match self.route {
-            Route::Overview if p.preview => self.render_overview_next(window, cx),
-            Route::Overview => self.render_overview(window, cx),
-            Route::Clients if p.preview => self.render_clients_next(window, cx),
-            Route::Clients => self.render_clients(window, cx),
-            Route::Client(id) if p.preview => self.render_client_next(id, window, cx),
-            Route::Client(id) => self.render_client(id, window, cx),
-            Route::Loans if p.preview => self.render_loans_next(window, cx),
-            Route::Loans => self.render_loans(window, cx),
-            Route::Loan(id) if p.preview => self.render_loan_next(id, window, cx),
-            Route::Loan(id) => self.render_loan(id, window, cx),
-            Route::Payments if p.preview => self.render_payments_next(window, cx),
-            Route::Payments => self.render_payments(window, cx),
-            Route::Calendar if p.preview => self.render_calendar_next(window, cx),
-            Route::Calendar => self.render_calendar(window, cx),
-            Route::Analytics if self.can(Need::Books) && p.preview => self.render_portfolio_next(window, cx),
-            Route::Analytics if self.can(Need::Books) => self.render_analytics(window, cx),
-            Route::Money if self.can(Need::Books) && p.preview => self.render_money_next(window, cx),
-            Route::Money => self.render_overview(window, cx),
-            Route::Analytics => self.render_overview(window, cx),
+            Route::Overview => self.render_overview_next(window, cx),
+            Route::Clients => self.render_clients_next(window, cx),
+            Route::Client(id) => self.render_client_next(id, window, cx),
+            Route::Loans => self.render_loans_next(window, cx),
+            Route::Loan(id) => self.render_loan_next(id, window, cx),
+            Route::Payments => self.render_payments_next(window, cx),
+            Route::Calendar => self.render_calendar_next(window, cx),
+            Route::Analytics if self.can(Need::Books) => self.render_portfolio_next(window, cx),
+            Route::Money if self.can(Need::Books) => self.render_money_next(window, cx),
+            // Portfolio and Money without the books: the Overview.
+            Route::Money | Route::Analytics => self.render_overview_next(window, cx),
             Route::Settings => {
                 let (page, popup) = self.render_settings(window, cx);
                 settings_popup = popup;
                 page
             }
         };
-        // The hero look on every screen (approved 2026-11-06): the Overview's
-        // figures go on the picture, every screen's content on the panel.
-        let hero_figures = (self.route == Route::Overview && !p.preview).then(|| self.hero_figures(window, cx));
         let banner = self.load_error.clone().map(|e| {
             div()
                 .px(px(space::XXL))
@@ -1481,11 +1465,8 @@ impl Render for VzApp {
                 if let Some(gate) = self.business_gate() {
                     return d.child(self.render_gate(gate, window, cx));
                 }
-                // The native Overview prototype's frame (debug preview only).
-                if p.preview {
-                    return d.child(self.render_frame(content, banner, window, cx));
-                }
-                d.child(self.render_hero(hero_figures, content, banner, window, cx))
+                // The frame: the rail, the page and its tools (the web's shell).
+                d.child(self.render_frame(content, banner, window, cx))
             })
             // Over everything, the open settings popup.
             .children(settings_popup)

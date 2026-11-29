@@ -1,4 +1,4 @@
-//! The native Calendar (debug preview only): the web's Calendar
+//! The native Calendar: the web's Calendar
 //! (Acervus-PWA-app src/screens/calendar.tsx, calendar-day.tsx and
 //! calendar-page.css). One card with the arrows, the month or week, Today,
 //! Month and Week and the legend over the grid; the picked day's card beside

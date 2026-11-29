@@ -28,8 +28,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, empty_state, icon, kbd, kv, sel};
 use crate::ui::kit::{
-    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, Fab, FabItem, FigureTone, GlassFigure, Glide, ListRow, Segmented, Stat,
-    StatCards,
+    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, FigureTone, GlassFigure, Glide, ListRow, Segmented, Stat, StatCards,
 };
 use crate::ui::theme::{Palette, Typeset as _, Width, palette, space, tabular, text};
 use crate::utils::dates::short_month_year;
@@ -70,13 +69,6 @@ fn section(p: &Palette, title: &str, pill: Option<String>, action: impl IntoElem
 /// "3 loans" for the count pill beside a section heading.
 fn count_label(n: usize) -> String {
     count(n, "loan", "loans", "préstamo", "préstamos")
-}
-
-/// Which screen's portfolio chart is being drawn; each keeps its own hover.
-#[derive(Clone, Copy)]
-pub(crate) enum ChartSlot {
-    Overview,
-    Analytics,
 }
 
 impl VzApp {
@@ -385,11 +377,10 @@ impl VzApp {
         // Under the launch splash the amounts wait at zero, then count up
         // once it opens (a new id starts the count).
         let covering = self.motion.covering;
-        let viewport = f32::from(window.viewport_size().width);
         // The figures' row is the panel's width (content plus its padding).
         let row_w = self.content_width(window);
-        // The native prototype follows the web: three a row below 1,100 of content.
-        let wide = if p.preview { row_w >= 1100. } else { viewport >= 1100. };
+        // The web: three a row below 1,100 of content.
+        let wide = row_w >= 1100.;
         let gap = 12.;
         let per_row = if wide { 6. } else { 3. };
         let inner = ((row_w - gap * (per_row - 1.)) / per_row - 38.).max(80.);
@@ -413,22 +404,16 @@ impl VzApp {
             let size = fit(&money.format(value));
             GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
                 v_flex()
-                    // The prototype grows with its lines (web: the title row
-                    // two lines tall, amounts lined up), never overlapping.
-                    .map(|d| if p.preview { d.min_h(px(104.)).gap(px(10.)) } else { d.h(px(104.)).justify_between() })
+                    // The card grows with its lines (web: the title row two
+                    // lines tall, amounts lined up), never overlapping.
+                    .min_h(px(104.))
+                    .gap(px(10.))
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .map(|d| if p.preview { d.min_h(px(34.)).items_start() } else { d.h(px(28.)) })
-                            .child(
-                                div()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .when(!p.preview, |d| d.truncate())
-                                    .typeset(text::CAPTION)
-                                    .text_color(h.mute)
-                                    .child(label.to_string()),
-                            )
+                            .min_h(px(34.))
+                            .items_start()
+                            .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).text_color(h.mute).child(label.to_string()))
                             .child({
                                 let hint = six_hint(id);
                                 div()
@@ -482,7 +467,6 @@ impl VzApp {
                     )
                     .child(
                         v_flex()
-                            .when(!p.preview, |d| d.h(px(32.)).justify_end())
                             // Room for the arrow of a card that opens something.
                             .pr(px(18.))
                             .typeset(text::CAPTION)
@@ -623,76 +607,15 @@ impl VzApp {
         ];
         let cards: Vec<_> = cards.into_iter().zip(targets).map(|(c, to)| c.opens(self.link(to, cx))).collect();
         let gap = px(gap);
-        // The prototype's cards in a row are as tall as each other (the web's grid).
-        let row = || h_flex().gap(gap).when(p.preview, |d| d.items_stretch());
+        // The cards in a row are as tall as each other (the web's grid).
+        let row = || h_flex().gap(gap).items_stretch();
         if wide {
             row().children(cards).into_any_element()
         } else {
             let mut it = cards.into_iter();
             let first: Vec<_> = it.by_ref().take(3).collect();
-            v_flex().gap(px(if p.preview { 14. } else { 16. })).child(row().children(first)).child(row().children(it)).into_any_element()
+            v_flex().gap(px(14.)).child(row().children(first)).child(row().children(it)).into_any_element()
         }
-    }
-
-    /// Arrange: a small quiet button (sliders and a short word) at the
-    /// hero's top right, over the figures (picked 2026-11-06), that opens
-    /// the Overview's arranging. `ink`: its words at rest on the picture.
-    pub(crate) fn arrange_button(&self, ink: Hsla, cx: &mut Context<Self>) -> AnyElement {
-        Button::new("ov-arrange")
-            .ghost()
-            .small()
-            .icon(IconName::SlidersHorizontal)
-            .label(t("Arrange", "Organizar"))
-            .rest_ink(ink)
-            .tooltip(t("Arrange this Overview", "Organizar este Resumen"))
-            .on_click(cx.listener(|this, _, _, cx| this.set_customizing(true, cx)))
-            .into_any_element()
-    }
-
-    /// The "+" button: what the person's role may add (Record payment
-    /// nearest, New record, New loan, Add capital), with the same shortcuts.
-    pub(crate) fn add_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.customizing {
-            return None;
-        }
-        let mut fab = Fab::new("add", t("Add", "Agregar")).start_open(self.add_open_at_start);
-        if self.can(Need::PaymentsRecord) {
-            fab = fab.item(
-                FabItem::new(
-                    t("Record payment", "Registrar pago"),
-                    IconName::Banknote,
-                    cx.listener(|this, _, w, cx| this.open_payment_form(None, w, cx)),
-                )
-                .hint("Ctrl+P")
-                .primary(),
-            );
-        }
-        fab = fab.item(
-            FabItem::new(
-                t("New record", "Nuevo registro"),
-                IconName::ReceiptText,
-                cx.listener(|this, _, w, cx| this.open_entry_form(EntryKind::Expense, None, w, cx)),
-            )
-            .hint("Ctrl+E"),
-        );
-        if self.can(Need::Loans) {
-            fab = fab.item(
-                FabItem::new(
-                    t("New loan", "Nuevo préstamo"),
-                    IconName::HandCoins,
-                    cx.listener(|this, _, w, cx| this.open_loan_form(None, w, cx)),
-                )
-                .hint("Ctrl+L"),
-            );
-        }
-        if self.can(Need::Money) {
-            fab = fab.item(FabItem::new(
-                t("Add capital", "Agregar capital"),
-                IconName::Landmark,
-                cx.listener(|this, _, w, cx| this.open_capital_form(CapitalKind::Contribution, w, cx)),
-            ));
-        }
-        Some(fab.into_any_element())
     }
 
     /// First-run checklist, shown until the first loan exists.
@@ -1037,18 +960,8 @@ impl VzApp {
         }
     }
 
-    pub(crate) fn growth_chart(
-        &self,
-        p: &Palette,
-        points: &[HistoryPoint],
-        slot: ChartSlot,
-        height: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (hover, id) = match slot {
-            ChartSlot::Overview => (self.chart_hover, "growth"),
-            ChartSlot::Analytics => (self.analytics_hover, "an-growth"),
-        };
+    pub(crate) fn growth_chart(&self, p: &Palette, points: &[HistoryPoint], height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let (hover, id) = (self.chart_hover, "growth");
         let ds = self.settings().date_style;
         let span_days = match (points.first(), points.last()) {
             (Some(a), Some(b)) => (b.date - a.date).num_days(),
@@ -1081,10 +994,7 @@ impl VzApp {
         let weak = cx.entity().downgrade();
         let handler = Rc::new(move |h: Option<usize>, _: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |app, cx| {
-                match slot {
-                    ChartSlot::Overview => app.chart_hover = h,
-                    ChartSlot::Analytics => app.analytics_hover = h,
-                }
+                app.chart_hover = h;
                 cx.notify();
             });
         });
@@ -1217,7 +1127,7 @@ impl VzApp {
                         )
                         .child(legend),
                 )
-                .child(self.growth_chart(p, &points, ChartSlot::Overview, chart_height, cx))
+                .child(self.growth_chart(p, &points, chart_height, cx))
                 .into_any_element()
         };
         Card::new()

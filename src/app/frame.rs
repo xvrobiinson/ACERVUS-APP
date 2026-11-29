@@ -1,4 +1,4 @@
-//! The native Overview prototype's frame (debug preview only; the web's
+//! The app's frame (the web's
 //! src/ui/side-nav.tsx and side-nav.css at bc2c1d4): a narrow floating deep
 //! green rail on the left with the mark, the sections as icons (tooltips, a
 //! mint circle with a breathing glow on the open one, badge dots), Help,

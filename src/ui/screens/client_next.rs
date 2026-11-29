@@ -1,4 +1,4 @@
-//! The native Client page (debug preview only): the web's client profile
+//! The native Client page: the web's client profile
 //! (Acervus-PWA-app src/screens/client-page.tsx, client-page.css). A header
 //! card with a deep green cover, the big initials and the client's status;
 //! four figure cards; their loans beside payments by month; their payments

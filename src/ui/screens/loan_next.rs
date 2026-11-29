@@ -1,4 +1,4 @@
-//! The native Loan page (debug preview only): the web's loan page
+//! The native Loan page: the web's loan page
 //! (Acervus-PWA-app src/screens/loans.tsx `LoanDetail`). Back, the client
 //! and the loan's number with its status; Loan receipt, WhatsApp, Edit and
 //! Client; what closes it today, then five figures; the installments (or the

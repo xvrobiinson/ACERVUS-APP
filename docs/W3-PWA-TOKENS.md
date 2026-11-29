@@ -1,22 +1,22 @@
-# W3a: the web app's tokens in the Windows app (temporary preview until W3b)
+# W3a: the web app's tokens in the Windows app (the only look since 0.17.0)
 
 Source: the live web app (`C:\DEV\Acervus-PWA-app`) at main `529fdcb`,
 `src/clean.css` lines 16-75 (`:root.hero-ui` light, lines 56-74
 `[data-theme="dark"]` dark; lines 35-55 are the same set under
 `prefers-color-scheme`).
 
-The values live in `src/ui/theme/preview.rs` (`Palette::preview_light()` and
-`preview_dark()`) and are pinned by tests there. The pins are local copies:
+The values live in `src/ui/theme/web.rs` (`Palette::light()` and `dark()`)
+and are pinned by tests there. The pins are local copies:
 they do not notice a later change in the web app. Re-read the CSS when the web
 look changes.
 
-## The switch
+## The switch (removed)
 
-Off by default. On only in a debug build started with `ACERVUS_LOOK=preview`
-(any other value is off). The variable is read once at start-up, behind
-`#[cfg(debug_assertions)]`, so a release binary has neither the code nor the
-text. It is never saved in settings or a database and has no setting.
-Light/Dark behaves as today in both looks. Removed in W3b.
+Until the switch-over this look showed only in a debug build started with
+`ACERVUS_LOOK=preview`. Since 0.17.0 it is the app's only look in every build;
+the variable does nothing. The clean look's colors remain only as the base of
+these palettes and of the signed-out screens (`Palette::signed_out`, which keeps
+the clean look's shadows and 18px cards: `web_cards` is false there).
 
 ## Mapping (PWA token, Windows `Palette` field, light, dark)
 

@@ -26,6 +26,17 @@ date picker's hand-built toggle.
 Redesign (2026-10-30, approved): `StatCards` (replaced the old
 `StatStrip`) and boxed `ListRow`s on Overview.
 
+Switch-over (0.17.0, the owner approved 2026-11-29): the web app's look is
+the only look in every build. The rail and page tools (`app/frame.rs`), the
+`*_next` screens, the web palettes (`ui/theme/web.rs`, `Palette::light()`/
+`dark()`, `web_cards` true) and the sheet forms (`ui/forms/sheet.rs`); the
+`ACERVUS_LOOK=preview` switch is gone. The signed-out screens keep their V1
+look on the clean colors (`Palette::signed_out`, `web_cards` false). The
+Overview's Arrange editor still uses `render_overview`. The hero look, clean
+look header and Team column described below are history: the Team opens in
+the drawer at every size. Master Design Artifact:
+https://claude.ai/artifact/LMyTLBZKSCHwJeJgj68wcN.
+
 Hero look (2026-11-06, approved and rolled out; the web app's): no sidebar.
 Every screen has the hero header (`app/hero.rs`) over the fog picture
 (light) or the streaks (dark), `assets/hero/`: the section nav (Settings is

@@ -1,38 +1,17 @@
-//! W3a, temporary until W3b: the web app's colors, ground and cards behind a
-//! debug-only preview switch (see `docs/W3-PWA-TOKENS.md`). Off, nothing
-//! here changes what the app draws.
+//! The web app's colors, ground and cards (W3a, see `docs/W3-PWA-TOKENS.md`):
+//! the signed-in app's only palettes since the switch-over (0.17.0). The
+//! clean look's colors remain only as the base these and the signed-out
+//! screens build on.
 
 use super::*;
 
-/// Whether the preview is on: a debug build started with the preview
-/// variable set to `preview`. Read once at start-up, never stored anywhere.
-/// A release build has no code or text for the switch itself; the native
-/// Overview prototype's drawing code is compiled in but never reached there
-/// (this returns false).
-pub fn is_on() -> bool {
-    #[cfg(debug_assertions)]
-    {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| from_env_value(std::env::var("ACERVUS_LOOK").ok().as_deref()))
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        false
-    }
-}
-
-#[cfg(debug_assertions)]
-fn from_env_value(v: Option<&str>) -> bool {
-    v == Some("preview")
-}
-
-/// A card's corner radius in the preview (`.card`, `.six-card`: 24px).
+/// A card's corner radius (`.card`, `.six-card`: 24px).
 pub const CARD_RADIUS: f32 = 24.0;
 
 impl Palette {
     /// The web's light colors (`:root.hero-ui`, clean.css:16-34 at 529fdcb).
-    pub fn preview_light() -> Self {
-        let base = Self::light();
+    pub fn light() -> Self {
+        let base = Self::clean_light();
         Self {
             ground: hex(0xEDF0EC),
             surface: hex(0xFFFFFF),
@@ -80,17 +59,17 @@ impl Palette {
             // No twin: the chart's second series is the web's `--m1`.
             chart_secondary: hex(0x2A8C6E),
             shadow_ink: hex(0x0E3A30),
-            preview: true,
+            web_cards: true,
             ..base
         }
     }
 
     /// The web's dark colors (`[data-theme="dark"]`, clean.css:56-74).
-    pub fn preview_dark() -> Self {
-        let base = Self::dark();
+    pub fn dark() -> Self {
+        let base = Self::clean_dark();
         Self {
             // The owner's decision W3-2: #0E1012 for every dark page (the web's
-            // own dark is #0A0C0B). The ground is flat, with no wash.
+            // dark was #0A0C0B until it took this one too). The ground is flat, with no wash.
             ground: hex(0x0E1012),
             surface: hex(0x141716),
             surface_top: hex(0x171A19),
@@ -135,15 +114,15 @@ impl Palette {
             // The card's inset hairline is its 1px edge (`card_edge`), so no
             // top highlight is added on top of it.
             highlight: hexa(0xFFFFFF, 0.0),
-            preview: true,
+            web_cards: true,
             ..base
         }
     }
 
     /// Available interest's amount (`--soft-pos`, clean.css:33, :73); plain
-    /// ink with the preview off, so that card reads as today.
+    /// ink on the signed-out screens.
     pub fn soft_positive(&self) -> Hsla {
-        match (self.preview, self.dark) {
+        match (self.web_cards, self.dark) {
             (false, _) => self.text,
             (true, false) => hex(0x1D5C47),
             (true, true) => hex(0x9FD3BB),
@@ -155,16 +134,17 @@ impl Palette {
         if self.dark { hex(0x1B4A3D) } else { hex(0x0F3329) }
     }
 
-    /// Cards, figure cards and the six small cards (24px in the preview).
+    /// Cards, figure cards and the six small cards (24px; the clean look's
+    /// 18px on the signed-out screens).
     pub fn card_radius(&self) -> f32 {
-        if self.preview { CARD_RADIUS } else { RADIUS_CARD }
+        if self.web_cards { CARD_RADIUS } else { RADIUS_CARD }
     }
 
-    /// A card's 1px edge: the page's `border` today; in the preview
-    /// transparent in light, and in dark the web's inset hairline as an edge
-    /// (GPUI draws no inset shadow).
+    /// A card's 1px edge: transparent in light, and in dark the web's inset
+    /// hairline as an edge (GPUI draws no inset shadow); the page's `border`
+    /// on the signed-out screens.
     pub fn card_edge(&self) -> Hsla {
-        match (self.preview, self.dark) {
+        match (self.web_cards, self.dark) {
             (false, _) => self.border,
             (true, false) => hexa(0xFFFFFF, 0.0),
             (true, true) => hexa(0xFFFFFF, 0.05),
@@ -255,9 +235,9 @@ mod tests {
         (0x000000, 1.),
     ];
 
-    // Today's default look, pinned so W3a provably leaves it unchanged.
+    // The clean look's colors, pinned: the signed-out screens build on them.
     #[rustfmt::skip]
-    const TODAY_LIGHT: [(u32, f32); 41] = [
+    const CLEAN_LIGHT: [(u32, f32); 41] = [
         (0xF2F2F0, 1.), (0xFFFFFF, 1.), (0xFFFFFF, 1.), (0xF6F6F4, 1.), (0xF0F0EE, 1.), (0xE9E9E6, 1.), (0xECECE9, 1.), (0xF0F0EE, 1.),
         (0xD6D7D4, 1.), (0x1C1E21, 1.), (0x5E6369, 1.), (0x6B7177, 1.), (0x1C1E21, 1.), (0x33373B, 1.), (0xECEEF0, 1.), (0x25282B, 1.),
         (0xFFFFFF, 1.), (0x17784E, 1.), (0xE3F3EB, 1.), (0x8F5A00, 1.), (0xFBF0DC, 1.), (0xE0A040, 1.), (0xC03A3A, 1.), (0xFBEAEA, 1.),
@@ -267,7 +247,7 @@ mod tests {
     ];
 
     #[rustfmt::skip]
-    const TODAY_DARK: [(u32, f32); 41] = [
+    const CLEAN_DARK: [(u32, f32); 41] = [
         (0x0E1012, 1.), (0x17191C, 1.), (0x1B1E22, 1.), (0x1D2024, 1.), (0x202327, 1.), (0x26292E, 1.), (0x24272B, 1.), (0x202327, 1.),
         (0x363A40, 1.), (0xECEEF0, 1.), (0xA3A8AE, 1.), (0x8C9197, 1.), (0xECEEF0, 1.), (0xFFFFFF, 1.), (0x262B31, 1.), (0xECEEF0, 1.),
         (0x15181B, 1.), (0x4FD19B, 1.), (0x13281F, 1.), (0xE9B35C, 1.), (0x2C2414, 1.), (0xE9B35C, 1.), (0xF07B7B, 1.), (0x331C1E, 1.),
@@ -277,79 +257,72 @@ mod tests {
     ];
 
     #[test]
-    fn the_preview_light_palette_is_the_web_apps() {
-        let p = Palette::preview_light();
+    fn the_light_palette_is_the_web_apps() {
+        let p = Palette::light();
         same(&p, &PWA_LIGHT);
-        assert!(!p.dark && p.preview);
+        assert!(!p.dark && p.web_cards);
     }
 
     #[test]
-    fn the_preview_dark_palette_is_the_web_apps() {
-        let p = Palette::preview_dark();
+    fn the_dark_palette_is_the_web_apps() {
+        let p = Palette::dark();
         same(&p, &PWA_DARK);
-        assert!(p.dark && p.preview);
+        assert!(p.dark && p.web_cards);
     }
 
     #[test]
-    fn the_preview_keeps_the_values_the_web_has_no_twin_for() {
-        for (pv, today) in [(Palette::preview_light(), Palette::light()), (Palette::preview_dark(), Palette::dark())] {
-            assert_eq!([pv.overlay, pv.shadow], [today.overlay, today.shadow]);
-            assert_eq!(pv.shadow_gain, today.shadow_gain);
+    fn the_web_palettes_keep_the_values_the_web_has_no_twin_for() {
+        for (web, clean) in [(Palette::light(), Palette::clean_light()), (Palette::dark(), Palette::clean_dark())] {
+            assert_eq!([web.overlay, web.shadow], [clean.overlay, clean.shadow]);
+            assert_eq!(web.shadow_gain, clean.shadow_gain);
         }
         // The dark card's hairline is its edge, so no inset highlight is added.
-        assert_eq!(Palette::preview_dark().highlight.a, 0.0);
+        assert_eq!(Palette::dark().highlight.a, 0.0);
     }
 
     #[test]
-    fn with_the_preview_off_the_default_palettes_are_today_s() {
-        for (p, today, dark) in [(Palette::light(), &TODAY_LIGHT, false), (Palette::dark(), &TODAY_DARK, true)] {
-            same(&p, today);
+    fn the_clean_colors_under_the_signed_out_screens_are_unchanged() {
+        for (p, pinned, dark) in [(Palette::clean_light(), &CLEAN_LIGHT, false), (Palette::clean_dark(), &CLEAN_DARK, true)] {
+            same(&p, pinned);
             assert_eq!(p.dark, dark);
-            assert!(!p.preview && p.wash.is_none());
+            assert!(!p.web_cards && p.wash.is_none());
         }
-        let (l, d) = (Palette::light(), Palette::dark());
-        assert_eq!([l.shadow, l.overlay, l.highlight], [hexa(0x141E32, 0.045), hexa(0x0B1020, 0.32), hexa(0xFFFFFF, 0.0)]);
-        assert_eq!([d.shadow, d.overlay, d.highlight], [hexa(0x000000, 0.25), hexa(0x000000, 0.5), hexa(0xFFFFFF, 0.045)]);
-        assert_eq!((l.shadow_gain, d.shadow_gain), (1.0, 4.0));
-    }
-
-    #[test]
-    fn the_light_dark_choice_picks_the_default_or_the_preview_set() {
-        same(&Palette::for_pref_with(ThemePref::Light, false), &TODAY_LIGHT);
-        same(&Palette::for_pref_with(ThemePref::Dark, false), &TODAY_DARK);
-        same(&Palette::for_pref_with(ThemePref::Light, true), &PWA_LIGHT);
-        same(&Palette::for_pref_with(ThemePref::Dark, true), &PWA_DARK);
-        // Auto arrives resolved; unresolved it falls back to light.
-        same(&Palette::for_pref_with(ThemePref::System, false), &TODAY_LIGHT);
-        same(&Palette::for_pref_with(ThemePref::System, true), &PWA_LIGHT);
-    }
-
-    #[test]
-    fn with_the_preview_off_cards_keep_their_radius_edge_and_shadow() {
-        for p in [Palette::light(), Palette::dark()] {
-            assert_eq!(p.card_radius(), 18.0);
-            assert_eq!(p.card_radius(), RADIUS_CARD);
-            assert_eq!(p.card_edge(), p.border);
-        }
+        // The signed-out screens keep the clean look's cards and shadows.
         assert_eq!(Elevation::Raised.layers_for(false, false), [(1., 2., 0., 0.05), (2., 6., -1., 0.04), (8., 24., -6., 0.07)]);
         assert_eq!(Elevation::Lifted.layers_for(false, false), [(1., 2., 0., 0.06), (4., 10., -2., 0.06), (16., 36., -10., 0.12)]);
         assert_eq!(Elevation::Floating.layers_for(false, false), [(1., 2., 0., 0.08), (8., 20., -4., 0.12), (24., 56., -12., 0.20)]);
-        // Dark without the preview is the same numbers (its strength comes from the gain).
+        // Dark is the same numbers (its strength comes from the gain).
         assert_eq!(Elevation::Raised.layers_for(true, false), Elevation::Raised.layers_for(false, false));
         // The built stacks: light has three layers, dark adds the top hairline.
-        let l = elevation(&Palette::light(), Elevation::Raised);
+        let l = elevation(&Palette::clean_light(), Elevation::Raised);
         assert_eq!(l.len(), 3);
         assert_eq!(l[2].blur_radius, px(24.));
         assert_eq!(l[2].color.a, 0.07);
-        let d = elevation(&Palette::dark(), Elevation::Raised);
+        let d = elevation(&Palette::clean_dark(), Elevation::Raised);
         assert_eq!(d.len(), 4);
         assert!(d[3].inset);
         assert_eq!(d[2].color.a, 0.28);
+        // And the signed-out palettes draw with them.
+        assert_eq!(elevation(&Palette::signed_out(false), Elevation::Raised).len(), 3);
+        for dark in [false, true] {
+            let p = Palette::signed_out(dark);
+            assert!(!p.web_cards);
+            assert_eq!(p.card_radius(), RADIUS_CARD);
+            assert_eq!(p.card_edge(), p.border);
+        }
     }
 
     #[test]
-    fn the_preview_cards_are_24px_with_the_webs_edge_and_shadow() {
-        let (l, d) = (Palette::preview_light(), Palette::preview_dark());
+    fn the_light_dark_choice_picks_the_web_set() {
+        same(&Palette::for_pref(ThemePref::Light), &PWA_LIGHT);
+        same(&Palette::for_pref(ThemePref::Dark), &PWA_DARK);
+        // Auto arrives resolved; unresolved it falls back to light.
+        same(&Palette::for_pref(ThemePref::System), &PWA_LIGHT);
+    }
+
+    #[test]
+    fn the_cards_are_24px_with_the_webs_edge_and_shadow() {
+        let (l, d) = (Palette::light(), Palette::dark());
         assert_eq!((l.card_radius(), d.card_radius()), (24.0, 24.0));
         assert_eq!(CARD_RADIUS, 24.0);
         // Light: a transparent edge. Dark: the web's inset hairline, drawn as a 1px edge.
@@ -377,20 +350,13 @@ mod tests {
         assert_eq!(s[0].color, hexa(0x0E3A30, 0.45));
         let s = elevation(&d, Elevation::Lifted);
         assert_eq!(s[0].color, hexa(0x000000, 0.95));
-        // Menus and popovers keep today's numbers.
+        // Menus and popovers keep the clean look's numbers.
         assert_eq!(Elevation::Floating.layers_for(true, true), Elevation::Floating.layers_for(false, false));
     }
 
     #[test]
-    fn the_figure_cards_and_header_follow_the_preview_only_when_it_is_on() {
-        for p in [Palette::light(), Palette::dark()] {
-            let f = p.figure();
-            assert_eq!((f.edge, f.soft), (p.border, p.text));
-            assert_eq!(p.hero().mark, p.text);
-        }
-        assert_eq!(Palette::light().hero().glass_edge, hex(0xE6E6E3));
-        assert_eq!(Palette::dark().hero().glass_edge, hex(0x2C3035));
-        let (l, d) = (Palette::preview_light(), Palette::preview_dark());
+    fn the_figure_cards_and_header_take_the_webs_colors() {
+        let (l, d) = (Palette::light(), Palette::dark());
         assert_eq!((l.figure().edge, d.figure().edge), (l.card_edge(), d.card_edge()));
         // --soft-pos (clean.css:33, :73) and --mark-bg (:25, :65).
         assert_eq!((l.figure().soft, d.figure().soft), (hex(0x1D5C47), hex(0x9FD3BB)));
@@ -400,23 +366,11 @@ mod tests {
 
     #[test]
     fn the_open_section_pill_reads_in_every_look() {
-        for p in [Palette::light(), Palette::dark(), Palette::preview_light(), Palette::preview_dark()] {
+        for p in [Palette::light(), Palette::dark(), Palette::signed_out(false), Palette::signed_out(true)] {
             let h = p.hero();
             let c = contrast(h.pill_ink, h.pill);
-            assert!(c >= 4.5, "pill words ({}, preview {}): {c:.2}", if p.dark { "dark" } else { "light" }, p.preview);
+            assert!(c >= 4.5, "pill words ({}, web {}): {c:.2}", if p.dark { "dark" } else { "light" }, p.web_cards);
         }
-        // Today's pill is unchanged: ink fill, the mark's ink on it.
-        let (l, d) = (Palette::light().hero(), Palette::dark().hero());
-        assert_eq!([l.pill, l.pill_ink, d.pill, d.pill_ink], [hex(0x1C1E21), hex(0xFFFFFF), hex(0xECEEF0), hex(0x15181B)]);
-    }
-
-    #[test]
-    fn the_switch_is_off_unless_it_says_preview() {
-        assert!(!from_env_value(None));
-        for other in ["", "0", "1", "on", "true", "Preview", "PREVIEW", "preview ", "off"] {
-            assert!(!from_env_value(Some(other)), "{other:?}");
-        }
-        assert!(from_env_value(Some("preview")));
     }
 
     /// WCAG relative luminance contrast between two opaque colors.
@@ -431,9 +385,9 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_words_read_on_every_ground_and_surface_they_sit_on() {
+    fn the_words_read_on_every_ground_and_surface_they_sit_on() {
         let mut low = Vec::new();
-        for p in [Palette::preview_light(), Palette::preview_dark()] {
+        for p in [Palette::light(), Palette::dark()] {
             let mode = if p.dark { "dark" } else { "light" };
             let words = [
                 ("text", p.text),

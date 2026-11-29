@@ -1,4 +1,4 @@
-//! The native Payments page (debug preview only): the web's Payments
+//! The native Payments page: the web's Payments
 //! (Acervus-PWA-app src/screens/payments.tsx, payments-days.tsx). The title
 //! with the count and total, search, the filter, All payments / To confirm,
 //! then one card per day with that day's payments as feed rows, each with

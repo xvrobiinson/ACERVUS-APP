@@ -1,5 +1,4 @@
-//! The web app's frame and Overview colors for the native Overview prototype
-//! (debug preview only, like the rest of `preview.rs`). Every value is the
+//! The web app's frame and Overview colors (with `web.rs`). Every value is the
 //! web's, read from the files named on each set (Acervus-PWA-app at bc2c1d4).
 
 use super::*;
@@ -289,14 +288,14 @@ mod tests {
 
     #[test]
     fn the_rail_follows_the_web() {
-        let l = Palette::preview_light().side();
-        let d = Palette::preview_dark().side();
+        let l = Palette::light().side();
+        let d = Palette::dark().side();
         assert_eq!([l.bg, d.bg, l.on_bg, l.ink], [hex(0x0F3329), hex(0x0D2A22), hex(0xA3E9C9), hex(0xB7CDC5)]);
     }
 
     #[test]
     fn rail_icons_read_on_the_rail() {
-        for p in [Palette::preview_light(), Palette::preview_dark()] {
+        for p in [Palette::light(), Palette::dark()] {
             let s = p.side();
             assert!(contrast(s.ink, s.bg) >= 4.5, "rail icons");
             assert!(contrast(s.on_ink, s.on_bg) >= 4.5, "open section");
@@ -305,7 +304,7 @@ mod tests {
 
     #[test]
     fn feed_amounts_read_on_their_rows() {
-        for p in [Palette::preview_light(), Palette::preview_dark()] {
+        for p in [Palette::light(), Palette::dark()] {
             let (inflow, outflow) = p.feed_money();
             assert!(contrast(inflow, p.raised) >= 4.5);
             assert!(contrast(outflow, p.raised) >= 4.5);

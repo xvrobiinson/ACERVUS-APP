@@ -11,13 +11,13 @@ use crate::app::{CompanyField, VzApp};
 use crate::domain::loans::{Frequency, RATE_PRESETS};
 use crate::domain::money::{NumberStyle, Rate};
 use crate::i18n::{Lang, t};
-use crate::services::settings::{ChartRange, Paper, ReceiptFormat, ReceiptShow, ThemePref};
+use crate::services::settings::{Paper, ReceiptFormat, ReceiptShow};
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{icon, kbd, page_header, sel};
+use crate::ui::components::{icon, kbd, sel};
 use crate::ui::forms::sheet;
-use crate::ui::kit::{Button, Card, Dropdown, DropdownItem, ListRow, Segmented};
-use crate::ui::theme::{Elevation, Palette, RADIUS_CARD, RADIUS_CONTROL, Typeset as _, Width, elevation, palette, space, tabular, text};
+use crate::ui::kit::{Button, Dropdown, DropdownItem, ListRow, Segmented};
+use crate::ui::theme::{Elevation, Palette, RADIUS_CONTROL, Typeset as _, Width, elevation, palette, space, tabular, text};
 use crate::utils::dates::DateStyle;
 
 /// A client detail that can be printed on receipts.
@@ -37,9 +37,6 @@ enum CompanyPart {
     Phone,
 }
 
-/// A popup reads as a form; past this width lines get too long to scan.
-const PANEL_MAX: f32 = 760.0;
-
 /// A group of settings that opens in a popup from its row on the Settings
 /// page. Cloud sync stays on the page itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,14 +45,13 @@ pub(crate) enum SettingsPanel {
     Receipts,
     WhatsApp,
     Team,
-    Appearance,
     Formats,
     Lending,
     Data,
     Privacy,
     Keyboard,
     About,
-    /// The native page's Account row (S-2): only listed in the preview.
+    /// The Settings page's Account row (S-2).
     Account,
 }
 
@@ -66,7 +62,6 @@ impl SettingsPanel {
             Self::Receipts => t("Receipts", "Recibos"),
             Self::WhatsApp => t("WhatsApp messages", "Mensajes de WhatsApp"),
             Self::Team => t("Team", "Equipo"),
-            Self::Appearance => t("Appearance", "Apariencia"),
             Self::Formats => t("Language and formats", "Idioma y formatos"),
             Self::Lending => t("Lending defaults", "Valores de préstamos"),
             Self::Data => t("Data and backups", "Datos y copias"),
@@ -83,7 +78,6 @@ impl SettingsPanel {
             Self::Receipts => t("What prints, when to print, wording", "Qué se imprime, cuándo y con qué texto"),
             Self::WhatsApp => t("What reminders and receipts say", "Qué dicen los recordatorios y recibos"),
             Self::Team => t("People, roles, invitations, what collectors see", "Personas, roles, invitaciones, qué ven los cobradores"),
-            Self::Appearance => t("Light or dark, dashboard chart", "Claro u oscuro, gráfico del panel"),
             Self::Formats => t("Language, currency, numbers and dates", "Idioma, moneda, números y fechas"),
             Self::Lending => t("Rate, payments and late fees for new loans", "Tasa, pagos y mora para préstamos nuevos"),
             Self::Data => t("Backups, Google Drive, exports, diagnostics", "Copias, Google Drive, exportar, diagnóstico"),
@@ -102,7 +96,6 @@ impl SettingsPanel {
             Self::Receipts => IconName::ReceiptText,
             Self::WhatsApp => IconName::MessageCircle,
             Self::Team => IconName::Users,
-            Self::Appearance => IconName::Palette,
             Self::Formats => IconName::Globe,
             Self::Lending => IconName::HandCoins,
             Self::Data => IconName::DatabaseBackup,
@@ -117,7 +110,7 @@ impl SettingsPanel {
     fn hue(self, p: &Palette) -> (Hsla, Hsla) {
         match self {
             Self::Business | Self::Receipts | Self::Lending => (p.accent_text, p.accent_tint),
-            Self::Appearance | Self::Data | Self::Account => (p.info, p.info_tint),
+            Self::Data | Self::Account => (p.info, p.info_tint),
             Self::Formats | Self::Privacy | Self::Team | Self::WhatsApp => (p.positive, p.positive_tint),
             Self::Keyboard | Self::About => (p.muted, p.neutral_tint),
         }
@@ -166,31 +159,17 @@ fn icon_square(name: IconName, (color, fill): (Hsla, Hsla), size: f32) -> Div {
 /// A heading inside a popup, over a group of rows. In the native redesign
 /// it is the web's card title (`.settings-panel .card` head), in words as written.
 fn subhead(p: &Palette, title: &str) -> Div {
-    if p.preview {
-        return div().pt(px(space::S)).typeset(text::HEADING).text_color(p.text).child(title.to_string());
-    }
-    div().pt(px(space::S)).typeset(text::CAPTION).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title.to_uppercase())
+    div().pt(px(space::S)).typeset(text::HEADING).text_color(p.text).child(title.to_string())
 }
 /// Narrowest a setting's name column gets before its control moves to the
 /// next line.
 const LABEL_MIN: f32 = 240.0;
-/// Width of text fields and the currency select.
-const FIELD_W: f32 = 260.0;
-
-/// One group of settings: a card with its title, a line on what the group
-/// covers, then its rows.
-fn section(p: &Palette, title: &str, description: &str, body: impl IntoElement) -> Card {
-    Card::new()
-        .title(title.to_string())
-        .child(div().px(px(space::XL)).typeset(text::CAPTION).text_color(p.muted).child(description.to_string()))
-        .child(div().p(px(space::XL)).pt(px(space::L)).child(body))
-}
 
 /// A setting: name and hint on the left, its control on the right. When
 /// the card is too narrow for both, the control drops below the name. The
 /// web's settings rows (switches, buttons) are laid out the same way.
 fn row(p: &Palette, title: &str, hint: Option<&str>, control: impl IntoElement) -> Div {
-    let strong = if p.preview { text::ACTION } else { text::BODY_STRONG };
+    let strong = text::ACTION;
     h_flex()
         .flex_wrap()
         .justify_between()
@@ -211,9 +190,6 @@ fn row(p: &Palette, title: &str, hint: Option<&str>, control: impl IntoElement) 
 /// field, its label above and its hint under (`Field`); the usual [`row`]
 /// otherwise.
 fn entry_row(p: &Palette, title: &str, hint: Option<&str>, control: impl IntoElement) -> Div {
-    if !p.preview {
-        return row(p, title, hint, control);
-    }
     v_flex()
         .min_w_0()
         .gap(px(6.))
@@ -224,14 +200,14 @@ fn entry_row(p: &Palette, title: &str, hint: Option<&str>, control: impl IntoEle
 
 /// Fields side by side in two columns, like the web's `.form-grid.two`, in
 /// the native redesign; one after another otherwise.
-fn entry_grid(p: &Palette) -> Div {
-    if p.preview { div().grid().grid_cols(2).gap_x(px(space::L)).gap_y(px(14.)) } else { v_flex().gap(px(space::L)) }
+fn entry_grid(_p: &Palette) -> Div {
+    div().grid().grid_cols(2).gap_x(px(space::L)).gap_y(px(14.))
 }
 
 /// The box a text field or list sits in: a fixed width beside a row's name,
 /// or its column's width in the native redesign.
-fn field_box(p: &Palette) -> Div {
-    if p.preview { div().flex_1().min_w_0() } else { div().w(px(FIELD_W)) }
+fn field_box(_p: &Palette) -> Div {
+    div().flex_1().min_w_0()
 }
 
 /// A select over app settings, for option sets with too many or too long
@@ -245,7 +221,7 @@ fn select<K: Copy + PartialEq + 'static>(
 ) -> Dropdown {
     let current = options.iter().find(|(k, _)| *k == selected).map(|(_, l)| l.to_string()).unwrap_or_default();
     // A field's height in the native redesign.
-    let size = if palette(cx).preview { crate::ui::kit::ButtonSize::Large } else { crate::ui::kit::ButtonSize::Medium };
+    let size = crate::ui::kit::ButtonSize::Large;
     Dropdown::new(SharedString::from(id.to_string())).label(current).size(size).align_end().items(options.iter().map(|(k, label)| {
         let (k, on_select) = (*k, on_select.clone());
         DropdownItem::new(label.to_string(), cx.listener(move |this, _, w, cx| on_select(this, k, w, cx))).selected(k == selected)
@@ -380,74 +356,7 @@ impl VzApp {
     ) -> AnyElement {
         let vp = window.viewport_size();
         let (vw, vh) = (f32::from(vp.width), f32::from(vp.height));
-        if p.preview {
-            return self.settings_sheet(p, which, page, body, vw, vh, cx);
-        }
-        div()
-            .id("settings-veil")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(p.overlay)
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(px(56.))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_settings_panel(cx)))
-            .child(crate::ui::kit::motion::rise(
-                v_flex()
-                    .id("settings-popup")
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .w(px((vw - 48.).clamp(320., PANEL_MAX)))
-                    .max_h(px((vh - 104.).max(240.)))
-                    .bg(crate::ui::kit::face(p))
-                    .rounded(px(RADIUS_CARD + 2.))
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow(elevation(p, Elevation::Floating))
-                    .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap(px(space::M))
-                            .px(px(space::XL))
-                            .py(px(space::L))
-                            .border_b_1()
-                            .border_color(p.rule)
-                            .map(|d| match page.clone() {
-                                Some(title) => d
-                                    .child(
-                                        Button::new("settings-back")
-                                            .ghost()
-                                            .small()
-                                            .icon(IconName::ArrowLeft)
-                                            .tooltip({
-                                                let parent = which.title();
-                                                tr!("Back to {parent}", "Volver a {parent}")
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.settings_back(cx);
-                                            })),
-                                    )
-                                    .child(div().flex_1().min_w_0().truncate().typeset(text::HEADING).text_size(px(17.)).child(title)),
-                                None => d
-                                    .child(icon_square(which.icon(), which.hue(p), 34.))
-                                    .child(div().flex_1().min_w_0().typeset(text::HEADING).text_size(px(17.)).child(which.title())),
-                            })
-                            .child(
-                                Button::new("settings-close")
-                                    .ghost()
-                                    .small()
-                                    .icon(IconName::Close)
-                                    .tooltip(t("Close  Esc", "Cerrar  Esc"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_settings_panel(cx))),
-                            ),
-                    )
-                    .child(div().id("settings-popup-body").flex_1().min_h_0().overflow_y_scroll().p(px(space::XL)).child(body)),
-                SharedString::from(format!("settings-popup-{which:?}")),
-                std::time::Duration::ZERO,
-            ))
-            .into_any_element()
+        self.settings_sheet(p, which, page, body, vw, vh, cx)
     }
 
     /// The panel in the native redesign: the web's wide sheet (`Sheet wide`
@@ -655,8 +564,6 @@ impl VzApp {
         if !reinvest_opts.iter().any(|(v, _)| *v == s.default_reinvest) {
             reinvest_opts.insert(4, (s.default_reinvest, other_split.as_str()));
         }
-        let range_opts: Vec<(ChartRange, &str)> = ChartRange::ALL.iter().map(|r| (*r, r.label())).collect();
-        let theme_opts = [(ThemePref::Light, t("Light", "Claro")), (ThemePref::Dark, t("Dark", "Oscuro"))];
         let paper_opts: Vec<(Paper, &str)> = Paper::ALL.iter().map(|p| (*p, p.label())).collect();
         let name_changed = self.receipt_name_input.read(cx).value().trim() != s.receipt_name;
         let address_changed = self.company_address_input.read(cx).value().trim() != s.company_address;
@@ -1058,7 +965,9 @@ impl VzApp {
                 sheet::beside_field(Button::new("edit-wording"), &p)
                     .icon(IconName::Pencil)
                     .label(t("Edit wording", "Editar texto"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_receipt_text_form(w, cx))),
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.open_receipt_text_form(w, cx);
+                    })),
             ))
             .child(row(
                 &p,
@@ -1152,34 +1061,6 @@ impl VzApp {
                         this.open_path(receipts_dir.clone(), false, w, cx);
                     }),
                 ),
-            ));
-
-        let dashboard = v_flex()
-            .gap(px(space::L))
-            .child(row(
-                &p,
-                t("Default chart range", "Rango del gráfico"),
-                None,
-                Segmented::pick("range-set", range_opts.iter().copied(), s.chart_range, cx, |app, v, w, cx| {
-                    app.update_settings(|s| s.chart_range = v, w, cx)
-                }),
-            ))
-            .child(row(
-                &p,
-                t("Show capital invested line", "Mostrar línea de capital invertido"),
-                Some(t("A dashed reference line on portfolio charts", "Una línea punteada de referencia en los gráficos")),
-                Switch::new("show-ref").checked(s.show_interest_line).on_click(cx.listener(|this, checked: &bool, w, cx| {
-                    let v = *checked;
-                    this.update_settings(|s| s.show_interest_line = v, w, cx)
-                })),
-            ))
-            .child(row(
-                &p,
-                t("Theme", "Tema"),
-                None,
-                Segmented::pick("theme", theme_opts.iter().copied(), s.theme, cx, |app, v, w, cx| {
-                    app.update_settings(|s| s.theme = v, w, cx)
-                }),
             ));
 
         let path_text = db_path.display().to_string();
@@ -1557,23 +1438,8 @@ impl VzApp {
                 .child(kbd(&p, k))
         }));
 
-        // Cloud sync on the page; everything else behind a row that opens
-        // it in a popup.
-        let today_panels = [
-            SettingsPanel::Business,
-            SettingsPanel::Receipts,
-            SettingsPanel::WhatsApp,
-            SettingsPanel::Team,
-            SettingsPanel::Appearance,
-            SettingsPanel::Formats,
-            SettingsPanel::Lending,
-            SettingsPanel::Data,
-            SettingsPanel::Privacy,
-            SettingsPanel::Keyboard,
-            SettingsPanel::About,
-        ];
         // The native page: the web's rows with Account, Appearance on top (S-1 to S-3).
-        let panels: Vec<SettingsPanel> = if p.preview { super::settings_next::PANELS } else { today_panels }
+        let panels: Vec<SettingsPanel> = super::settings_next::PANELS
             .into_iter()
             // Lending defaults are the business's: the Owner and Admins. Everyone keeps
             // Regional formats for this PC's language.
@@ -1594,7 +1460,7 @@ impl VzApp {
             self.team_view = Some(cx.new(|cx| crate::ui::screens::team::TeamView::new(app, business, me, wanted, window, cx)));
         }
         let team = self.team_view.clone();
-        let account = (p.preview && self.settings_panel == Some(SettingsPanel::Account)).then(|| self.account_panel_next(&p, cx));
+        let account = (self.settings_panel == Some(SettingsPanel::Account)).then(|| self.account_panel_next(&p, cx));
         // Which way the popup's content slides: deeper pages come in from
         // the right, going back from the left.
         let shown = self.settings_panel.filter(|x| panels.contains(x)).map(|which| {
@@ -1621,7 +1487,6 @@ impl VzApp {
                     Some(SettingsPage::ReceiptParts) => receipt_parts.into_any_element(),
                     None => receipts.into_any_element(),
                 },
-                SettingsPanel::Appearance => dashboard.into_any_element(),
                 SettingsPanel::Formats => general.into_any_element(),
                 SettingsPanel::Lending => lending.into_any_element(),
                 SettingsPanel::WhatsApp => whatsapp.into_any_element(),
@@ -1643,30 +1508,6 @@ impl VzApp {
             let body = crate::ui::kit::motion::slide(body, SharedString::from(format!("settings-body-{slide_key}")), dir);
             self.settings_popup(&p, which, page, body, window, cx)
         });
-        if p.preview {
-            return (self.settings_page_next(&p, &panels, sync, w, cx), popup);
-        }
-        let page = v_flex()
-            .w_full()
-            .gap(px(w.gap()))
-            .child(
-                page_header(
-                    &p,
-                    t("Settings", "Configuración"),
-                    Some(t("Changes are saved right away.", "Los cambios se guardan al instante.").into_any_element()),
-                    vec![],
-                )
-                .pb_0(),
-            )
-            .child(section(
-                &p,
-                t("Cloud sync", "Sincronización en la nube"),
-                t("Your business on this PC and the phone app", "Tu negocio en esta PC y en la app del teléfono"),
-                sync,
-            ))
-            .child(subhead(&p, t("Preferences and configuration", "Preferencias y configuración")))
-            .child(self.category_rows(&p, &panels, w, cx))
-            .into_any_element();
-        (page, popup)
+        (self.settings_page_next(&p, &panels, sync, w, cx), popup)
     }
 }

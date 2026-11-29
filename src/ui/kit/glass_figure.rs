@@ -117,7 +117,7 @@ impl RenderOnce for GlassFigure {
             .rounded(px(p.card_radius()))
             .bg(h.fill)
             // The clean look: flat cards with a thin edge, no shadow.
-            .when(!self.compact || p.preview, |d| d.shadow(elevation(&p, Elevation::Raised)))
+            .shadow(elevation(&p, Elevation::Raised))
             .border_1()
             .border_color(h.edge)
             .text_color(h.ink)
@@ -189,12 +189,7 @@ impl RenderOnce for GlassFigure {
                 let t = t.0.clamp(0., 1.);
                 let card = card.when(link, |c| c.child(opens_arrow(arrow, t, 12., 10.)));
                 if compact {
-                    d.relative().top(px(-3. * t)).child(card.shadow(elevation_between(
-                        &p,
-                        if p.preview { Elevation::Raised } else { Elevation::Flat },
-                        Elevation::Lifted,
-                        t,
-                    )))
+                    d.relative().top(px(-3. * t)).child(card.shadow(elevation_between(&p, Elevation::Raised, Elevation::Lifted, t)))
                 } else {
                     d.child(card)
                 }

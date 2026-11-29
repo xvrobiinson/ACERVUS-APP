@@ -1,4 +1,4 @@
-//! The native Portfolio page (debug preview only): the web's Portfolio
+//! The native Portfolio page: the web's Portfolio
 //! (Acervus-PWA-app src/screens/reports.tsx, portfolio-charts.tsx,
 //! portfolio-page.css). The return and five figures in one card, money in
 //! and out by month, where the return came from beside loans by status

@@ -22,7 +22,7 @@ pub enum OverlayAlign {
     Start,
     End,
     /// To the right of the anchor, bottoms lined up (the account menu at the
-    /// rail's foot in the native Overview prototype).
+    /// rail's foot).
     Beside,
 }
 
@@ -34,7 +34,7 @@ pub struct Overlay {
     id: ElementId,
     align: OverlayAlign,
     min_width: f32,
-    /// The web's look for a menu (preview): a set width, corners and room.
+    /// The web's look for a menu: a set width, corners and room.
     look: Option<(f32, f32, f32)>,
     focus: Option<FocusHandle>,
     on_key: Option<KeyHandler>,

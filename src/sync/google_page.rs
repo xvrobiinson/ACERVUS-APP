@@ -18,8 +18,8 @@ const STYLE: &str = r#"
 :root{--ground:#edf0ec;--card:#ffffff;--ink:#0d1f19;--muted:#4a5b54;--ok:#1f7a5c;--ok-tint:#e1f2ea;--warn:#8a5300;--warn-tint:#fbf0dc;--tile:#0f3329;--mark:#f5f5f0;
 --bg:radial-gradient(70% 80% at 0% 10%,#d9e8e0 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#f6efe7 0%,transparent 70%),linear-gradient(110deg,#e0ebe5 0%,#ebf0ec 38%,#f2f3ef 62%,#f5efe8 100%);
 --lift:0 30px 60px -30px rgba(14,58,48,.45),0 1px 2px rgba(14,58,48,.05);color-scheme:light}
-:root[data-theme="dark"]{--ground:#0a0c0b;--card:#141716;--ink:#f5f5f0;--muted:#a3aba7;--ok:#a3e9c9;--ok-tint:rgba(163,233,201,.14);--warn:#fbbf24;--warn-tint:rgba(251,191,36,.14);--tile:#1b4a3d;
---bg:radial-gradient(70% 80% at 0% 10%,#0e211b 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#15120f 0%,transparent 70%),linear-gradient(110deg,#0c1311 0%,#0a0c0b 50%,#0c0b0a 100%);
+:root[data-theme="dark"]{--ground:#0e1012;--card:#141716;--ink:#f5f5f0;--muted:#a3aba7;--ok:#a3e9c9;--ok-tint:rgba(163,233,201,.14);--warn:#fbbf24;--warn-tint:rgba(251,191,36,.14);--tile:#1b4a3d;
+--bg:radial-gradient(70% 80% at 0% 10%,#0e211b 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#15120f 0%,transparent 70%),linear-gradient(110deg,#0c1311 0%,#0e1012 50%,#0c0b0a 100%);
 --lift:inset 0 0 0 1px rgba(255,255,255,.05),0 30px 60px -24px rgba(0,0,0,.85);color-scheme:dark}
 body{margin:0;min-height:100vh;display:grid;grid-template-rows:auto 1fr;font:15px/22px "Segoe UI",system-ui,sans-serif;background:var(--bg),var(--ground);color:var(--ink)}
 header{display:flex;align-items:center;gap:10px;padding:16px clamp(16px,2.2vw,36px);font-weight:600;font-size:16px}
@@ -103,7 +103,7 @@ mod tests {
         assert!(page(Tone::Done, "T", "X", true).contains("data-theme=\"dark\""));
         // Both looks are the web sign-in's: the sage ground and its dark twin.
         let html = page(Tone::Done, "T", "X", false);
-        assert!(html.contains("#edf0ec") && html.contains("#0a0c0b"));
+        assert!(html.contains("#edf0ec") && html.contains("#0e1012"));
     }
 
     #[test]

@@ -39,8 +39,7 @@ pub struct DateField {
     view: View,
     /// The first year on the years page.
     years_from: i32,
-    /// At the form sheet's 46px (the native redesign's look; only in the
-    /// preview).
+    /// At the form sheet's 46px (the web's look).
     pub tall: bool,
     _subs: Vec<Subscription>,
 }
@@ -279,7 +278,7 @@ impl DateField {
 impl Render for DateField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let tall = self.tall && p.preview;
+        let tall = self.tall;
         let row = if tall { super::sheet::FIELD_H } else { 32. };
         let toggle = div()
             .id("cal-toggle")

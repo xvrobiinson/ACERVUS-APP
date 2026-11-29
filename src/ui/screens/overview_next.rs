@@ -1,4 +1,4 @@
-//! The native Overview prototype (debug preview only): the web's Overview
+//! The native Overview: the web's Overview
 //! (Acervus-PWA-app at bc2c1d4: src/screens/overview-header.tsx,
 //! calendar-strip.tsx, status-rotator.tsx, attention-card.tsx,
 //! payments-feed.tsx; overview.css, overview-cards.css) drawn in GPUI. The
@@ -43,7 +43,7 @@ struct Status {
 }
 
 impl VzApp {
-    /// The Overview in the native prototype. Arranging keeps today's editor.
+    /// The Overview. Arranging keeps the older editor (`render_overview`).
     pub(crate) fn render_overview_next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.customizing {
             let figures = self.hero_figures(window, cx);
@@ -336,7 +336,7 @@ impl VzApp {
         let p = palette(cx);
         let hc = p.head();
         let s = self.summary_now();
-        let (title, switchable, menu) = self.brand_switcher(&p, cx);
+        let (title, switchable, menu) = self.brand_switcher(cx);
         let letters: String = title.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
         let seal = match &self.logo {
             Some(logo) => div()

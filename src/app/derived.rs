@@ -20,7 +20,7 @@ pub(crate) struct Derived {
     history: RefCell<Vec<(ChartRange, Rc<Vec<HistoryPoint>>)>>,
     /// The sync status, read once per frame (it asks the database).
     sync: Cell<Option<Option<SyncStatus>>>,
-    /// The Overview prototype's lists (debug preview), worked out once per
+    /// The Overview's lists, worked out once per
     /// books and day, not on every animation frame.
     late: RefCell<Option<Rc<Vec<LateLoan>>>>,
     week: RefCell<Option<Rc<Vec<DueSoon>>>>,

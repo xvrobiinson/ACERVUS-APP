@@ -498,7 +498,7 @@ fn go_from_message(weak: WeakEntity<VzApp>, route: Route) -> impl Fn(&ClickEvent
     }
 }
 
-/// One message in the web's look (`.list.messages`, preview): its tinted
+/// One message in the web's look (`.list.messages`): its tinted
 /// icon, the words at reading size and when, under a rule; new ones tinted.
 fn message_row(
     p: &Palette,
@@ -551,7 +551,7 @@ impl Render for Bell {
         let ds = a.settings().date_style;
         let waiting: Vec<String> = a.cloud_copy().map(|s| s.waiting().map(|x| x.id.clone()).collect()).unwrap_or_default();
         let messages = a.messages().to_vec();
-        if messages.is_empty() && p.preview {
+        if messages.is_empty() {
             // The web's `Empty`: the bell, faint, over the words.
             return v_flex()
                 .items_center()
@@ -562,87 +562,43 @@ impl Render for Bell {
                 .child(div().typeset(text::BODY).text_color(p.muted).child(t("No messages.", "No hay mensajes.")))
                 .into_any_element();
         }
-        if messages.is_empty() {
-            return div().py(px(space::L)).text_color(p.muted).child(t("No messages.", "No hay mensajes.")).into_any_element();
-        }
-        let items: Vec<AnyElement> =
-            messages
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let words = message_text(m, a);
-                    let when = chrono::DateTime::from_timestamp_millis(m.created_at)
-                        .map(|d| {
-                            let d = d.with_timezone(&chrono::Local);
-                            format!("{} · {}", ds.format(d.date_naive()), d.format("%H:%M"))
-                        })
-                        .unwrap_or_default();
-                    let (tone, glyph) = match m.kind.as_str() {
-                        "due_unassigned" => (Tone::Warning, IconName::CalendarClock),
-                        "collected" => (Tone::Accent, IconName::Wallet),
-                        "confirmed" => (Tone::Positive, IconName::Check),
-                        "rejected" => (Tone::Negative, IconName::CircleX),
-                        _ => (Tone::Accent, IconName::Users),
-                    };
-                    let (bg, ink) = tone_colors(&p, tone);
-                    let action: Option<(&'static str, Route)> = match m.kind.as_str() {
-                        "due_unassigned" if manage => Some((t("Assign a collector", "Asignar cobrador"), Route::Clients)),
-                        "collected" if manage && m.pending_id.as_ref().is_some_and(|id| waiting.contains(id)) => {
-                            Some((t("Review and confirm", "Revisar y confirmar"), Route::Payments))
-                        }
-                        _ => None,
-                    };
-                    let weak = self.app.clone();
-                    if p.preview {
-                        let web = match m.kind.as_str() {
-                            "due_unassigned" => "clock",
-                            "collected" => "wallet",
-                            "confirmed" => "check",
-                            "rejected" => "close",
-                            _ => "users",
-                        };
-                        let button = action.map(|(label, route)| {
-                            let button = Button::new(("msg-go", i as u64)).size(crate::ui::kit::ButtonSize::Medium).label(label);
-                            let button = if route == Route::Clients { button.primary() } else { button };
-                            h_flex().pt(px(8.)).child(button.on_click(go_from_message(weak, route))).into_any_element()
-                        });
-                        return message_row(&p, i, self.fresh.contains(&m.id), (bg, ink, web), (words, when), button).into_any_element();
+        let items: Vec<AnyElement> = messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let words = message_text(m, a);
+                let when = chrono::DateTime::from_timestamp_millis(m.created_at)
+                    .map(|d| {
+                        let d = d.with_timezone(&chrono::Local);
+                        format!("{} · {}", ds.format(d.date_naive()), d.format("%H:%M"))
+                    })
+                    .unwrap_or_default();
+                let (tone, web) = match m.kind.as_str() {
+                    "due_unassigned" => (Tone::Warning, "clock"),
+                    "collected" => (Tone::Accent, "wallet"),
+                    "confirmed" => (Tone::Positive, "check"),
+                    "rejected" => (Tone::Negative, "close"),
+                    _ => (Tone::Accent, "users"),
+                };
+                let (bg, ink) = tone_colors(&p, tone);
+                let action: Option<(&'static str, Route)> = match m.kind.as_str() {
+                    "due_unassigned" if manage => Some((t("Assign a collector", "Asignar cobrador"), Route::Clients)),
+                    "collected" if manage && m.pending_id.as_ref().is_some_and(|id| waiting.contains(id)) => {
+                        Some((t("Review and confirm", "Revisar y confirmar"), Route::Payments))
                     }
-                    h_flex()
-                        .items_start()
-                        .gap(px(space::M))
-                        .p(px(space::M))
-                        .rounded(px(RADIUS_CONTROL))
-                        .when(self.fresh.contains(&m.id), |d| d.bg(p.accent_tint))
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .size(px(28.))
-                                .rounded(px(8.))
-                                .bg(bg)
-                                .justify_center()
-                                .items_center()
-                                .child(icon(glyph, ink, 14.)),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.))
-                                .child(div().typeset(text::BODY).child(sel(words)))
-                                .child(div().typeset(text::CAPTION).text_color(p.muted).child(when))
-                                .when_some(action, |d, (label, route)| {
-                                    d.child(div().pt(px(space::XS)).child(
-                                        Button::new(("msg-go", i as u64)).small().label(label).on_click(go_from_message(weak, route)),
-                                    ))
-                                }),
-                        )
-                        .into_any_element()
-                })
-                .collect();
+                    _ => None,
+                };
+                let weak = self.app.clone();
+                let button = action.map(|(label, route)| {
+                    let button = Button::new(("msg-go", i as u64)).size(crate::ui::kit::ButtonSize::Medium).label(label);
+                    let button = if route == Route::Clients { button.primary() } else { button };
+                    h_flex().pt(px(8.)).child(button.on_click(go_from_message(weak, route))).into_any_element()
+                });
+                message_row(&p, i, self.fresh.contains(&m.id), (bg, ink, web), (words, when), button).into_any_element()
+            })
+            .collect();
         v_flex()
             .id("bell-list")
-            .when(!p.preview, |d| d.gap(px(space::XS)))
             .max_h(px(520.))
             .overflow_y_scroll()
             .children(crate::ui::kit::motion::rise_rows("bell-in", items))

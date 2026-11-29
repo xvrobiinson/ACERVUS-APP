@@ -1,7 +1,7 @@
 //! A menu's rows, the web's `.menu-item` (src/styles.css): a 30px tile with
 //! an icon or letters, a title with a line under it, and a check on the one
 //! in use. The account menu, the business switcher and search's results use
-//! it in the native redesign (preview).
+//! it.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

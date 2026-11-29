@@ -1,4 +1,4 @@
-//! The native Clients list (debug preview only): the web's Clients
+//! The native Clients list: the web's Clients
 //! (Acervus-PWA-app src/screens/clients.tsx). The title with the count, a
 //! search pill, the filter and New client, then one table: Client (face,
 //! name, phone), Collector, Loans, Capital owed, Next payment, Status and

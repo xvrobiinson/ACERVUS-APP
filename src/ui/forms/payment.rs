@@ -401,16 +401,8 @@ impl PaymentForm {
 
     /// Cash, transfer, card, check or other: a list in the native
     /// redesign's look (the web's select), buttons otherwise.
-    fn paid_with_control(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        if p.preview {
-            return sheet::tall(Select::new(&self.paid_list), p).into_any_element();
-        }
-        let options = PaidWith::ALL.map(|w| (w, SharedString::from(w.label())));
-        Segmented::pick("paid-with", options, self.paid_with, cx, |this: &mut Self, w, _, cx| {
-            this.paid_with = w;
-            cx.notify();
-        })
-        .into_any_element()
+    fn paid_with_control(&self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
+        sheet::tall(Select::new(&self.paid_list), p).into_any_element()
     }
 
     /// Validates and saves; closes the dialog only on success. Bound to the
@@ -533,7 +525,7 @@ impl PaymentForm {
             let name = self.snap.loan(lid).map(|l| self.snap.client_name(l.client_id).to_string()).unwrap_or_default();
             let lid = self.snap.loan_no(lid);
             div()
-                .h(px(if p.preview { sheet::FIELD_H } else { 32. }))
+                .h(px(sheet::FIELD_H))
                 .px(px(space::M))
                 .flex()
                 .items_center()

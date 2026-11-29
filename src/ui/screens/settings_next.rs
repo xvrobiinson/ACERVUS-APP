@@ -1,4 +1,4 @@
-//! The native Settings page (debug preview only): the web's Settings
+//! The native Settings page: the web's Settings
 //! (Acervus-PWA-app src/screens/settings.tsx, ui/appearance.tsx,
 //! settings-page.css). Settings with Sign out by the title; the Appearance
 //! card (Dark mode, Theme with Auto, and Windows' two chart options); the

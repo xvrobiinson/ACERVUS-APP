@@ -13,13 +13,12 @@ use gpui_kit::*;
 use super::cloud::SyncStatus;
 use super::{Route, VzApp};
 use crate::i18n::t;
-use crate::services::settings::ThemePref;
 use crate::sync::wire::{Need, Role};
 use crate::tr;
-use crate::ui::components::{Tone, icon, pill};
-use crate::ui::kit::{Badge, BadgeTone, Button, MenuItem, MenuLead, Overlay, OverlayAlign, StatusAvatar, ThemePill, menu_heading};
+use crate::ui::components::icon;
+use crate::ui::kit::{Badge, BadgeTone, Button, MenuItem, MenuLead, Overlay, OverlayAlign, StatusAvatar, menu_heading};
 use crate::ui::screens::role_label;
-use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, text};
+use crate::ui::theme::{Palette, Typeset as _, palette, text};
 use crate::ui::web_icon::web_icon;
 
 /// How serious, most serious first: 3 act now, 2 have a look, 1 all good,
@@ -156,37 +155,6 @@ impl VzApp {
         self.messages().iter().filter(|m| m.read_at.is_none()).count()
     }
 
-    /// The bell and the account icon, on the hero's glass (the light/dark
-    /// switch is in the account panel, as on the web).
-    pub(crate) fn account_cluster(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let people = self.team_button(window, cx);
-        let p = palette(cx);
-        let bell = self.bell_button(cx);
-        let (sev, reasons) = self.app_status();
-        let role = self.role();
-        let why = if reasons.is_empty() {
-            self.headline(sev).to_string()
-        } else {
-            reasons.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join(" · ")
-        };
-        let who = role.map(role_label).unwrap_or_default();
-        let avatar = StatusAvatar::new("account", self.initials(), Self::ring_color(&p, sev), Self::role_badge(role))
-            .photo(self.own_photo())
-            .tooltip(format!("{who} · {why}"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.account_open = !this.account_open;
-                cx.notify();
-            }));
-        let panel = self.account_open.then(|| self.account_panel(&p, sev, reasons, cx));
-        h_flex()
-            .flex_none()
-            .gap(px(space::S))
-            .children(people)
-            .children(bell)
-            .child(div().relative().flex_none().child(avatar).children(panel))
-            .into_any_element()
-    }
-
     /// The bell: messages from the business, with a blue count of new ones.
     pub(crate) fn bell_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = palette(cx);
@@ -219,7 +187,7 @@ impl VzApp {
         })
     }
 
-    /// The account at the rail's foot (native Overview prototype): the same
+    /// The account at the rail's foot: the same
     /// face and menu, the menu opening beside the rail.
     pub(crate) fn rail_account(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
@@ -252,315 +220,12 @@ impl VzApp {
     }
 
     fn account_panel(&self, p: &Palette, sev: Severity, reasons: Vec<Reason>, cx: &mut Context<Self>) -> Overlay {
-        if p.preview {
-            return self.account_sheet(p, sev, reasons, cx);
-        }
-        let ring = Self::ring_color(p, sev);
-        let role = self.role();
-        let (name, email) = self.who();
-        let item = |id: &'static str, glyph: IconName, title: &str, sub: Option<String>, f: MenuAction, cx: &mut Context<Self>| {
-            h_flex()
-                .id(id)
-                .gap(px(11.))
-                .p(px(space::S))
-                .rounded(px(RADIUS_CONTROL))
-                .cursor_pointer()
-                .hover(|d| d.bg(p.hover))
-                .child(h_flex().flex_none().size(px(30.)).rounded(px(8.)).justify_center().bg(p.hover).child(icon(glyph, p.muted, 15.)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().typeset(text::BODY_STRONG).text_color(p.text).child(title.to_string()))
-                        .children(sub.map(|s| div().typeset(text::CAPTION).text_color(p.muted).truncate().child(s))),
-                )
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    this.account_open = false;
-                    f(this, w, cx);
-                    cx.notify();
-                }))
-        };
-        let status_rows: Vec<AnyElement> = if reasons.is_empty() {
-            vec![
-                div()
-                    .typeset(text::CAPTION)
-                    .text_color(p.muted)
-                    .child(if sev == 0 { t("Connecting", "Conectando") } else { t("Synced", "Sincronizado") })
-                    .into_any_element(),
-            ]
-        } else {
-            reasons
-                .into_iter()
-                .enumerate()
-                .map(|(i, r)| {
-                    h_flex()
-                        .gap(px(space::S))
-                        .child(div().flex_none().size(px(6.)).rounded_full().bg(Self::ring_color(p, r.sev)))
-                        .child(div().flex_1().min_w_0().typeset(text::CAPTION).text_color(p.muted).child(r.text))
-                        .children(r.fix.map(|(label, fix)| {
-                            Button::new(("acct-fix", i as u64))
-                                .small()
-                                .label(label)
-                                .on_click(cx.listener(move |this, _, w, cx| this.run_fix(fix, w, cx)))
-                        }))
-                        .into_any_element()
-                })
-                .collect()
-        };
-        let mut businesses: Vec<AnyElement> = Vec::new();
-        if let Some(c) = &self.cloud {
-            let open = c.linked.clone();
-            for (i, b) in c.businesses.iter().flatten().enumerate() {
-                let id = b.business_id.clone();
-                let on = open.as_deref() == Some(b.business_id.as_str());
-                let letters: String =
-                    b.name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
-                businesses.push(
-                    h_flex()
-                        .id(("acct-biz", i as u64))
-                        .gap(px(11.))
-                        .p(px(space::S))
-                        .rounded(px(RADIUS_CONTROL))
-                        .cursor_pointer()
-                        .hover(|d| d.bg(p.hover))
-                        .child(
-                            h_flex()
-                                .flex_none()
-                                .size(px(30.))
-                                .rounded(px(8.))
-                                .justify_center()
-                                .bg(p.hover)
-                                .typeset(text::MICRO)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.muted)
-                                .child(letters),
-                        )
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().typeset(text::BODY_STRONG).text_color(p.text).truncate().child(b.name.clone()))
-                                .child(div().typeset(text::CAPTION).text_color(p.muted).child(role_label(b.role))),
-                        )
-                        .children(on.then(|| icon(IconName::Check, p.accent_text, 15.)))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.account_open = false;
-                            if !on {
-                                this.link_business(&id, w, cx);
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                );
-            }
-            if c.online {
-                businesses.push(
-                    item(
-                        "acct-new-biz",
-                        IconName::Plus,
-                        t("New business", "Nuevo negocio"),
-                        None,
-                        Box::new(|this, w, cx| this.open_new_business(w, cx)),
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-        }
-        let backup_sub = match &self.settings().last_backup_at {
-            Some(when) => tr!("Last backup {when}", "Última copia {when}"),
-            None => t("Not backed up yet", "Sin copia de seguridad").to_string(),
-        };
-        let section = |label: Option<&str>| {
-            v_flex().px(px(space::S)).py(px(6.)).border_t_1().border_color(p.border).children(
-                label
-                    .map(|l| div().px(px(space::S)).pt(px(4.)).pb(px(2.)).typeset(text::MICRO).text_color(p.faint).child(l.to_uppercase())),
-            )
-        };
-        let close = cx.entity().downgrade();
-        Overlay::new("account-panel", move |_, cx| {
-            let _ = close.update(cx, |this, cx| {
-                this.account_open = false;
-                cx.notify();
-            });
-        })
-        .align(OverlayAlign::End)
-        .min_width(330.)
-        .child(
-            h_flex()
-                .gap(px(space::M))
-                .p(px(space::M))
-                .child(StatusAvatar::new("account-big", self.initials(), ring, Self::role_badge(role)).photo(self.own_photo()))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        // The name, with the email under it; without a name, the email alone.
-                        .child(div().typeset(text::BODY_STRONG).text_color(p.text).truncate().child(if name.is_empty() {
-                            email.clone()
-                        } else {
-                            name.clone()
-                        }))
-                        .when(!name.is_empty(), |d| {
-                            d.child(div().typeset(text::CAPTION).text_color(p.muted).truncate().child(email.clone()))
-                        })
-                        .child(
-                            div()
-                                .id("acct-edit-profile")
-                                .mt(px(4.))
-                                .typeset(text::CAPTION)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
-                                .cursor_pointer()
-                                .hover(|d| d.underline())
-                                .child(t("Edit profile", "Editar perfil"))
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.account_open = false;
-                                    this.open_profile(w, cx);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .children(role.map(|r| pill(p, role_label(r), Tone::Accent))),
-        )
-        .child(
-            v_flex()
-                .mx(px(space::S))
-                .mb(px(space::S))
-                .p(px(space::M))
-                .gap(px(6.))
-                .rounded(px(10.))
-                .bg(crate::ui::kit::interact::mix(p.surface, ring, 0.1))
-                .border_1()
-                .border_color(crate::ui::kit::interact::mix(p.border, ring, 0.35))
-                .child(
-                    h_flex()
-                        .gap(px(space::S))
-                        .child(div().size(px(9.)).rounded_full().bg(ring))
-                        .child(div().typeset(text::BODY_STRONG).text_color(p.text).child(self.headline(sev))),
-                )
-                .children(status_rows),
-        )
-        .child(section(Some(t("Business", "Negocio"))).children(businesses))
-        .child(
-            section(None)
-                // The native redesign opens Reports here, as the web does (WD-1).
-                .when(p.preview && self.can_report(), |d| {
-                    d.child(item(
-                        "acct-reports",
-                        IconName::ChartLine,
-                        t("Reports", "Reportes"),
-                        Some(
-                            t("A PDF page or an Excel file of your books", "Una página PDF o un archivo de Excel de tus libros")
-                                .to_string(),
-                        ),
-                        Box::new(|this, w, cx| this.open_reports(w, cx)),
-                        cx,
-                    ))
-                })
-                .child(item(
-                    "acct-help",
-                    IconName::BookOpen,
-                    t("Help", "Ayuda"),
-                    Some(t("How Acervus works, in plain words", "Cómo funciona Acervus, en palabras sencillas").to_string()),
-                    Box::new(|this, w, cx| this.open_help(w, cx)),
-                    cx,
-                ))
-                .child(item(
-                    "acct-tour",
-                    IconName::Compass,
-                    t("Take the tour", "Hacer el recorrido"),
-                    Some(t("A one-minute look at the essentials", "Un vistazo de un minuto a lo esencial").to_string()),
-                    Box::new(|this, w, cx| this.start_tour(w, cx)),
-                    cx,
-                )),
-        )
-        // The native redesign moves the switch to Settings › Appearance (V-4).
-        .when(!p.preview, |d| {
-            d.child(
-                section(None).child(
-                    h_flex()
-                        .gap(px(11.))
-                        .p(px(space::S))
-                        .child(h_flex().flex_none().size(px(30.)).rounded(px(8.)).justify_center().bg(p.hover).child(icon(
-                            IconName::Palette,
-                            p.muted,
-                            15.,
-                        )))
-                        .child(div().flex_1().typeset(text::BODY_STRONG).text_color(p.text).child(t("Appearance", "Apariencia")))
-                        .child({
-                            let dark = p.dark;
-                            ThemePill::new(
-                                "theme-pill",
-                                dark,
-                                if dark { t("Switch to light", "Cambiar a claro") } else { t("Switch to dark", "Cambiar a oscuro") },
-                                cx.listener(move |this, _, w, cx| {
-                                    this.update_settings(|s| s.theme = if dark { ThemePref::Light } else { ThemePref::Dark }, w, cx)
-                                }),
-                            )
-                        }),
-                ),
-            )
-        })
-        .child(
-            section(None)
-                .when(self.can(Need::Books), |d| {
-                    d.child(item(
-                        "acct-backup",
-                        IconName::DatabaseBackup,
-                        t("Back up database", "Copia de seguridad"),
-                        Some(backup_sub),
-                        Box::new(|this, w, cx| this.backup_now(&super::BackupNow, w, cx)),
-                        cx,
-                    ))
-                })
-                .child(item(
-                    "acct-sync",
-                    IconName::RefreshCw,
-                    t("Sync options", "Opciones de sincronización"),
-                    self.sync_look().map(|(_, label, _)| label),
-                    Box::new(|this, w, cx| this.navigate(Route::Settings, w, cx)),
-                    cx,
-                ))
-                .child(item(
-                    "acct-settings",
-                    IconName::Settings,
-                    t("Settings", "Configuración"),
-                    Some(t("Business, team, receipts, formats", "Negocio, equipo, recibos, formatos").to_string()),
-                    Box::new(|this, w, cx| this.navigate(Route::Settings, w, cx)),
-                    cx,
-                )),
-        )
-        .child(
-            h_flex()
-                .id("acct-sign-out")
-                .gap(px(11.))
-                .px(px(space::L))
-                .py(px(10.))
-                .border_t_1()
-                .border_color(p.border)
-                .cursor_pointer()
-                .hover(|d| d.bg(p.negative_tint))
-                .text_color(p.negative)
-                .typeset(text::BODY)
-                .child(icon(IconName::LogOut, p.negative, 15.))
-                .child(div().flex_1().child(t("Sign out", "Cerrar sesión")))
-                .child(div().typeset(text::CAPTION).text_color(p.faint).child(format!(
-                    "{} {}",
-                    t("Version", "Versión"),
-                    env!("CARGO_PKG_VERSION")
-                )))
-                .on_click(cx.listener(|this, _, w, cx| {
-                    this.account_open = false;
-                    this.sign_out(w, cx);
-                })),
-        )
+        self.account_sheet(p, sev, reasons, cx)
     }
 }
 
 /// The account menu in the web's look (`.acct-panel` beside the rail,
-/// src/ui/account.tsx; preview only): 360 wide, round corners, the person
+/// src/ui/account.tsx): 360 wide, round corners, the person
 /// with Close, the status card, then rows of the web's `.menu-item`. Windows
 /// keeps Back up database, Sync options and the version by Sign out; the
 /// light/dark switch lives in Settings › Appearance (V-4).

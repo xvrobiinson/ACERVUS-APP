@@ -5,9 +5,8 @@
 //! language setting.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{WindowExt as _, button::ButtonVariant, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -180,31 +179,28 @@ impl ReceiptTextForm {
     }
 
     /// Asks first, then puts back every built-in line and caption.
-    fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
-            let form = form.clone();
-            alert
-                .title(t("Restore the original wording?", "¿Restaurar el texto original?"))
-                .description(t(
-                    "Every heading, line, caption and closing line you changed goes back to the wording receipts came with. Your changes are lost.",
-                    "Cada título, línea, texto de firma y línea final que cambiaste vuelve al texto original de los recibos. Tus cambios se pierden.",
-                ))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t("Restore", "Restaurar"))
-                        .ok_variant(ButtonVariant::Danger)
-                        .cancel_text(t("Cancel", "Cancelar"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let _ = form.update(cx, |f, cx| {
-                        f.save(ReceiptText::default(), t("Original wording restored", "Texto original restaurado"), window, cx)
-                    });
-                    true
-                })
+        // The web's sheet for a yes or no question (the native redesign).
+        let form = form.clone();
+        let act: crate::app::ConfirmAct = std::rc::Rc::new(move |window, cx| {
+            let _ = form.update(cx, |f, cx| {
+                f.save(ReceiptText::default(), t("Original wording restored", "Texto original restaurado"), window, cx)
+            });
         });
+        crate::app::open_confirm(
+            window,
+            cx,
+            t("Restore the original wording?", "¿Restaurar el texto original?"),
+            t(
+                "Every heading, line, caption and closing line you changed goes back to the wording receipts came with. Your changes are lost.",
+                "Cada título, línea, texto de firma y línea final que cambiaste vuelve al texto original de los recibos. Tus cambios se pierden.",
+            )
+            .to_string(),
+            t("Restore", "Restaurar"),
+            true,
+            act,
+        );
     }
 }
 

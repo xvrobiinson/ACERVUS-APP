@@ -9,14 +9,9 @@ use gpui_kit::*;
 use crate::services::settings::ThemePref;
 
 mod frame;
-mod preview;
+mod web;
 
 pub use frame::{FabColors, HeadColors, PageColors, SideColors, SwitchColors};
-
-/// Whether the debug preview look is on (the native Overview prototype).
-pub fn look_preview() -> bool {
-    preview::is_on()
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -80,9 +75,10 @@ pub struct Palette {
     /// A soft two-color wash under the signed-out screens (from, to); none
     /// draws the plain ground.
     pub wash: Option<(Hsla, Hsla)>,
-    /// The W3a preview's card look (24px, the web's shadow); `false` is
-    /// today's.
-    pub preview: bool,
+    /// The web's card look (24px corners, its shadows, the green header
+    /// marks): every signed-in palette. `false` only for the signed-out
+    /// screens, which keep the clean look's shadows (V1, 0.16.2).
+    pub web_cards: bool,
     pub dark: bool,
 }
 
@@ -193,8 +189,8 @@ pub struct FigureColors {
     /// The big figure's cents.
     pub cents: Hsla,
     pub good: Hsla,
-    /// Available interest's amount: a quiet green in the preview, plain ink
-    /// otherwise.
+    /// Available interest's amount: a quiet green, plain ink on the
+    /// signed-out screens.
     pub soft: Hsla,
     pub bad: Hsla,
 }
@@ -222,7 +218,7 @@ impl Palette {
             ink: self.text,
             mute: self.muted,
             glass: self.surface,
-            glass_edge: match (self.preview, self.dark) {
+            glass_edge: match (self.web_cards, self.dark) {
                 (true, _) => self.border,
                 (false, true) => hex(0x2C3035),
                 (false, false) => hex(0xE6E6E3),
@@ -231,20 +227,22 @@ impl Palette {
             rule: self.border,
             bad: self.negative,
             good: self.positive,
-            mark: if self.preview { self.mark_tile() } else { self.text },
-            mark_ink: match (self.preview, self.dark) {
+            mark: if self.web_cards { self.mark_tile() } else { self.text },
+            mark_ink: match (self.web_cards, self.dark) {
                 (true, _) => hex(0xF5F5F0),
                 (false, true) => hex(0x15181B),
                 (false, false) => hex(0xFFFFFF),
             },
-            // Today: ink fill with the mark's ink. Preview: the accent and its
+            // Signed out: ink fill with the mark's ink. Signed in: the accent and its
             // own ink (the ink fill and F5F5F0 words were the same color in dark).
-            pill: if self.preview { self.accent } else { self.text },
-            pill_ink: if self.preview { self.on_accent } else { if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) } },
+            pill: if self.web_cards { self.accent } else { self.text },
+            pill_ink: if self.web_cards { self.on_accent } else { if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) } },
         }
     }
 
-    pub fn light() -> Self {
+    /// The clean look's light colors (2026-11-09): only the base of the
+    /// web's colors and of the signed-out screens now.
+    fn clean_light() -> Self {
         Self {
             // The clean look (2026-11-09): a warm light grey page, white cards.
             ground: hex(0xF2F2F0),
@@ -295,12 +293,13 @@ impl Palette {
             overlay: hexa(0x0B1020, 0.32),
             splash: SplashColors::light(),
             wash: None,
-            preview: false,
+            web_cards: false,
             dark: false,
         }
     }
 
-    pub fn dark() -> Self {
+    /// The clean look's dark colors: only a base now (see `clean_light`).
+    fn clean_dark() -> Self {
         Self {
             ground: hex(0x0E1012),
             surface: hex(0x17191C),
@@ -349,7 +348,7 @@ impl Palette {
             overlay: hexa(0x000000, 0.5),
             splash: SplashColors::dark(),
             wash: None,
-            preview: false,
+            web_cards: false,
             dark: true,
         }
     }
@@ -362,9 +361,10 @@ impl Palette {
     /// buttons (`Button::palette`) draw from this set.
     pub fn signed_out(dark: bool) -> Self {
         if dark {
-            let base = Self::dark();
+            let base = Self::clean_dark();
             Self {
-                ground: hex(0x0A0C0B),
+                // #0E1012 for every dark page, web and Windows (owner, W3-2).
+                ground: hex(0x0E1012),
                 surface: hex(0x141716),
                 surface_top: hex(0x141716),
                 raised: hex(0x1B1F1D),
@@ -387,7 +387,7 @@ impl Palette {
                 ..base
             }
         } else {
-            let base = Self::light();
+            let base = Self::clean_light();
             Self {
                 ground: hex(0xEDF0EC),
                 raised: hex(0xF2F5F3),
@@ -415,16 +415,10 @@ impl Palette {
     }
 
     pub fn for_pref(pref: ThemePref) -> Self {
-        Self::for_pref_with(pref, preview::is_on())
-    }
-
-    fn for_pref_with(pref: ThemePref, preview: bool) -> Self {
         // Auto is resolved before it gets here (`apply`); unresolved, it is light.
-        match (pref, preview) {
-            (ThemePref::Light | ThemePref::System, false) => Self::light(),
-            (ThemePref::Dark, false) => Self::dark(),
-            (ThemePref::Light | ThemePref::System, true) => Self::preview_light(),
-            (ThemePref::Dark, true) => Self::preview_dark(),
+        match pref {
+            ThemePref::Light | ThemePref::System => Self::light(),
+            ThemePref::Dark => Self::dark(),
         }
     }
 }
@@ -591,11 +585,11 @@ pub enum Elevation {
 
 impl Elevation {
     /// (y, blur, spread, alpha) for the contact, key and ambient layers.
-    fn layers_for(self, dark: bool, preview: bool) -> [(f32, f32, f32, f32); 3] {
+    fn layers_for(self, dark: bool, web: bool) -> [(f32, f32, f32, f32); 3] {
         // The web's card and lift shadows (clean.css:27-28, :47-48) with their
         // exact alphas (see `elevation_between`); menus and popovers keep
         // their own.
-        if preview {
+        if web {
             match (self, dark) {
                 (Self::Raised, false) => return [(14., 32., -22., 0.32), (1., 2., 0., 0.04), (0., 0., 0., 0.)],
                 (Self::Raised, true) => return [(14., 32., -22., 0.9), (0., 0., 0., 0.), (0., 0., 0., 0.)],
@@ -622,14 +616,14 @@ pub fn elevation(p: &Palette, level: Elevation) -> Vec<BoxShadow> {
 /// by springs, so it accepts slight overshoot.
 pub fn elevation_between(p: &Palette, from: Elevation, to: Elevation, t: f32) -> Vec<BoxShadow> {
     let lerp = |a: f32, b: f32| a + (b - a) * t;
-    let exact = p.preview && from != Elevation::Floating && to != Elevation::Floating;
+    let exact = p.web_cards && from != Elevation::Floating && to != Elevation::Floating;
     let mut out: Vec<BoxShadow> = from
-        .layers_for(p.dark, p.preview)
+        .layers_for(p.dark, p.web_cards)
         .iter()
-        .zip(to.layers_for(p.dark, p.preview).iter())
+        .zip(to.layers_for(p.dark, p.web_cards).iter())
         .map(|(a, b)| {
             let mut c = p.shadow_ink;
-            // The preview's card shadows carry their exact alpha; everything
+            // The web's card shadows carry their exact alpha; everything
             // else is scaled by the gain, as before.
             c.a = if exact { lerp(a.3, b.3) } else { (lerp(a.3, b.3) * p.shadow_gain).clamp(0.0, 0.6) };
             BoxShadow::new(px(0.), px(lerp(a.0, b.0)), c).blur_radius(px(lerp(a.1, b.1).max(0.))).spread_radius(px(lerp(a.2, b.2)))
@@ -837,7 +831,7 @@ mod tests {
         let d = Palette::signed_out(true);
         assert_eq!(
             [d.ground, d.surface, d.text, d.muted, d.faint, d.accent, d.on_accent, d.accent_text, d.accent_tint],
-            [0x0A0C0B, 0x141716, 0xF5F5F0, 0xA3ABA7, 0x8D9692, 0xA3E9C9, 0x0F3329, 0xA3E9C9, 0x1B2A24].map(hex)
+            [0x0E1012, 0x141716, 0xF5F5F0, 0xA3ABA7, 0x8D9692, 0xA3E9C9, 0x0F3329, 0xA3E9C9, 0x1B2A24].map(hex)
         );
         assert_eq!(
             [d.neutral_tint, d.border, d.control, d.splash.tile, d.splash.ring],
@@ -873,11 +867,13 @@ mod tests {
     }
 
     #[test]
-    fn the_signed_in_app_keeps_its_graphite_colors() {
-        // Only the signed-out screens are green until the app's own redesign.
+    fn the_signed_in_app_has_the_webs_colors_without_the_wash() {
+        // Since the switch-over (0.17.0) the app is the web's Deep Emerald;
+        // the launch splash keeps its black tile, and only the signed-out
+        // screens have the wash.
         let (l, d) = (Palette::light(), Palette::dark());
-        assert_eq!([l.accent, l.ground, l.splash.tile], [0x1C1E21, 0xF2F2F0, 0x000000].map(hex));
-        assert_eq!([d.accent, d.ground, d.splash.tile], [0xECEEF0, 0x0E1012, 0x000000].map(hex));
+        assert_eq!([l.accent, l.ground, l.splash.tile], [0x0F3329, 0xEDF0EC, 0x000000].map(hex));
+        assert_eq!([d.accent, d.ground, d.splash.tile], [0xA3E9C9, 0x0E1012, 0x000000].map(hex));
         assert_eq!((l.wash, d.wash), (None, None));
     }
 }

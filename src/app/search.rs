@@ -7,7 +7,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::{Route, VzApp};
@@ -16,7 +16,7 @@ use crate::i18n::t;
 use crate::tr;
 use crate::ui::components::icon;
 use crate::ui::lists::matches;
-use crate::ui::theme::{Elevation, Typeset as _, elevation, palette, space, text};
+use crate::ui::theme::{Elevation, Typeset as _, elevation, palette, text};
 
 /// One result.
 struct Hit {
@@ -27,10 +27,7 @@ struct Hit {
     client: bool,
 }
 
-/// How wide the box grows, and its results.
-const BOX_W: f32 = 320.;
-const RESULTS_W: f32 = 380.;
-/// The web's box and results (preview): 360 wide, the box 42 high.
+/// The web's box and results: 360 wide, the box 42 high.
 const SEARCH_W: f32 = 360.;
 const SEARCH_H: f32 = 42.;
 /// Results of each kind.
@@ -53,7 +50,7 @@ impl VzApp {
         cx.notify();
     }
 
-    fn search_hits(&self, query: &str, preview: bool) -> Vec<Hit> {
+    fn search_hits(&self, query: &str) -> Vec<Hit> {
         let q = query.trim();
         if q.is_empty() {
             return Vec::new();
@@ -79,12 +76,10 @@ impl VzApp {
                     sub: match n {
                         0 => c.phone.clone().unwrap_or_else(|| t("No loans", "Sin préstamos").to_string()),
                         // The web's line: the loans and what is still owed on them.
-                        n if preview => {
+                        n => {
                             let o = money.format(self.capital_owed(c.id));
                             tr!("{n} loan(s) · {o} owed", "{n} préstamo(s) · {o} adeudado")
                         }
-                        1 => t("1 loan", "1 préstamo").to_string(),
-                        n => tr!("{n} loans", "{n} préstamos"),
                     },
                     letters: c.full_name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect(),
                     client: true,
@@ -144,11 +139,11 @@ impl VzApp {
     }
 
     /// The open box in the web's look (`.search-pill` and `.search-results`,
-    /// src/ui/hero.tsx; preview): a 360px pill with the glass at its end, and
+    /// src/ui/hero.tsx): a 360px pill with the glass at its end, and
     /// under it the results as the web's menu rows, the lit one first.
     fn search_box(&mut self, query: &str, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let hits = self.search_hits(query, true);
+        let hits = self.search_hits(query);
         if self.search_at.0 != query {
             self.search_at = (query.to_string(), 0);
         }
@@ -226,7 +221,7 @@ impl VzApp {
                 }
                 "enter" => {
                     let q = this.global_search.read(cx).value().to_string();
-                    let hits = this.search_hits(&q, true);
+                    let hits = this.search_hits(&q);
                     // The lit one, kept inside the results as the render does.
                     let at = if this.search_at.0 == q { this.search_at.1.min(hits.len().saturating_sub(1)) } else { 0 };
                     if let Some(route) = hits.get(at).map(|x| x.route) {
@@ -236,7 +231,7 @@ impl VzApp {
                 }
                 key @ ("down" | "up") => {
                     let q = this.global_search.read(cx).value().to_string();
-                    let last = this.search_hits(&q, true).len().saturating_sub(1);
+                    let last = this.search_hits(&q).len().saturating_sub(1);
                     let at = &mut this.search_at.1;
                     *at = if key == "down" { (*at + 1).min(last) } else { at.saturating_sub(1) };
                     cx.stop_propagation();
@@ -285,114 +280,6 @@ impl VzApp {
                 .into_any_element();
         }
         let query = self.global_search.read(cx).value().to_string();
-        if p.preview {
-            return self.search_box(&query, cx);
-        }
-        let hits = self.search_hits(&query, false);
-        let results = (!query.trim().is_empty()).then(|| {
-            let group = |client: bool| {
-                let rows: Vec<_> = hits.iter().filter(|x| x.client == client).collect();
-                (!rows.is_empty()).then(|| {
-                    v_flex()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .px(px(space::M))
-                                .pt(px(space::S))
-                                .pb(px(4.))
-                                .typeset(text::CAPTION)
-                                .text_color(p.faint)
-                                .child(if client { t("Clients", "Clientes") } else { t("Loans", "Préstamos") }),
-                        )
-                        .children(rows.into_iter().map(|x| {
-                            let route = x.route;
-                            h_flex()
-                                .id(SharedString::from(format!("hit-{route:?}")))
-                                .gap(px(space::M))
-                                .px(px(space::M))
-                                .py(px(6.))
-                                .rounded(px(10.))
-                                .cursor_pointer()
-                                .hover(|d| d.bg(p.hover))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .size(px(30.))
-                                        .rounded_full()
-                                        .bg(p.neutral_tint)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .typeset(text::CAPTION)
-                                        .text_color(p.muted)
-                                        .child(x.letters.clone()),
-                                )
-                                .child(
-                                    v_flex()
-                                        .min_w_0()
-                                        .child(div().truncate().typeset(text::BODY_STRONG).text_color(p.text).child(x.title.clone()))
-                                        .child(div().truncate().typeset(text::CAPTION).text_color(p.muted).child(x.sub.clone())),
-                                )
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    this.close_search(w, cx);
-                                    this.navigate(route, w, cx);
-                                }))
-                        }))
-                })
-            };
-            let body: AnyElement = if hits.is_empty() {
-                let q = query.trim().to_string();
-                div()
-                    .p(px(space::M))
-                    .typeset(text::BODY)
-                    .text_color(p.muted)
-                    .child(tr!(
-                        "Nothing matches \"{q}\". Try a name, a phone number or a loan number.",
-                        "Nada coincide con \"{q}\". Prueba un nombre, un teléfono o un número de préstamo."
-                    ))
-                    .into_any_element()
-            } else {
-                v_flex().children(group(true)).children(group(false)).into_any_element()
-            };
-            div()
-                .absolute()
-                .top(px(48.))
-                .right_0()
-                .w(px(RESULTS_W))
-                .p(px(6.))
-                .rounded(px(14.))
-                .bg(p.surface)
-                .border_1()
-                .border_color(p.border)
-                .shadow(elevation(&p, Elevation::Floating))
-                .occlude()
-                .child(body)
-        });
-        div()
-            .id("hero-search-open")
-            .relative()
-            .flex_none()
-            .w(px(BOX_W))
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| match e.keystroke.key.as_str() {
-                "escape" => {
-                    this.close_search(w, cx);
-                    cx.stop_propagation();
-                }
-                "enter" => {
-                    let q = this.global_search.read(cx).value().to_string();
-                    if let Some(route) = this.search_hits(&q, false).first().map(|x| x.route) {
-                        this.close_search(w, cx);
-                        this.navigate(route, w, cx);
-                    }
-                }
-                _ => {}
-            }))
-            .child(Input::new(&self.global_search).prefix(icon(IconName::Search, p.faint, 15.)).with_animation(
-                "search-grow",
-                Animation::new(std::time::Duration::from_millis(260)),
-                |d, t| d.w(px(40. + (BOX_W - 40.) * crate::ui::kit::motion::ease_out(t))),
-            ))
-            .children(results)
-            .into_any_element()
+        self.search_box(&query, cx)
     }
 }

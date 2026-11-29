@@ -16,7 +16,6 @@ pub mod money_next;
 pub mod next_parts;
 pub mod overview;
 pub mod overview_next;
-pub mod payments;
 pub mod payments_next;
 pub mod portfolio_next;
 pub mod settings;
@@ -204,10 +203,9 @@ mod tests {
     use crate::domain::portfolio::CapitalKind;
     use crate::services::Store;
     use crate::ui::screens::clients::ClientColumn;
-    use crate::ui::screens::loans::LoanColumn;
 
-    /// Clients and Loans draw with a search and a sort applied, and the sort
-    /// flips on a second click.
+    /// Clients draws with a search and a sort applied, the sort flips on a
+    /// second click, and Loans draws with a search.
     #[gpui::test]
     fn lists_draw_searched_and_sorted(cx: &mut TestAppContext) {
         let today = crate::utils::dates::today();
@@ -230,12 +228,10 @@ mod tests {
         cx.update(|window, cx| {
             app.update(cx, |a, cx| {
                 a.loan_search.update(cx, |s, cx| s.set_value("ruiz", window, cx));
-                a.loan_sort = a.loan_sort.toggle(LoanColumn::Lent);
                 a.navigate(Route::Loans, window, cx);
             })
         });
         cx.run_until_parked();
-        let sort = cx.update(|_, cx| app.read(cx).loan_sort);
-        assert_eq!((sort.column, sort.descending), (Some(LoanColumn::Lent), false));
+        assert_eq!(cx.update(|_, cx| app.read(cx).route), Route::Loans);
     }
 }

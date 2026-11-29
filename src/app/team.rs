@@ -1,8 +1,8 @@
 //! The Team section (roadmap 58, approved by the owner 2026-11-11:
 //! https://claude.ai/artifact/JbAJr5H8wxLFWmujp8SQDe; the web's
-//! src/ui/team.tsx): in windows 1,600px and wider, a column on the right of
-//! every screen (it folds to a strip of faces, this PC's `team_folded`);
-//! narrower, a people button by the bell opens the same list. Each person
+//! src/ui/team.tsx): the people button by the bell opens the Team drawer at
+//! every window size (V-2; the old column on wide windows and its stored
+//! `team_folded` are no longer drawn). Each person
 //! shows their photo, role and whether they are online; a click opens what
 //! you can do with them. Only for businesses with more than one person.
 //! While the window is in front, the app says "I'm here" once a minute
@@ -131,25 +131,6 @@ impl VzApp {
         Some(team::order(&self.cloud.as_ref()?.team))
     }
 
-    /// Whether there is a team to show, without building and sorting the
-    /// list (asked on every frame by the page's width).
-    fn shows_team(&self) -> bool {
-        self.crew.demo.is_some() || self.cloud_copy().is_some_and(team::has_team)
-    }
-
-    /// The Team column's width: 0 when it doesn't show (narrow window, or
-    /// no team).
-    pub(crate) fn team_column_width(&self, window: &Window) -> f32 {
-        // The native Overview prototype has no column: Team is a button there.
-        if crate::ui::theme::look_preview() || f32::from(window.viewport_size().width) < team::COLUMN_FROM || !self.shows_team() {
-            0.
-        } else if self.settings().team_folded {
-            team::FOLDED_W
-        } else {
-            team::COLUMN_W
-        }
-    }
-
     /// "I'm here", while the window is in front, on a business with a team.
     pub(crate) fn team_beat(&self, window: &Window) {
         if super::demo::active() || !window.is_window_active() || self.crew.demo.is_some() {
@@ -190,90 +171,8 @@ impl VzApp {
         }
     }
 
-    /// The column on the right, in wide windows.
-    pub(crate) fn render_team_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let width = self.team_column_width(window);
-        if width == 0. {
-            return None;
-        }
-        let list = self.team_list()?;
-        self.team_photos(&list, window, cx);
-        let p = palette(cx);
-        let folded = self.settings().team_folded;
-        let fold = Button::new("team-fold")
-            .ghost()
-            .small()
-            .icon(if folded { IconName::ChevronLeft } else { IconName::ChevronRight })
-            .tooltip(if folded { t("Open the team", "Abrir el equipo") } else { t("Fold the team", "Plegar el equipo") })
-            .on_click(cx.listener(|this, _, w, cx| this.update_settings(|s| s.team_folded = !s.team_folded, w, cx)));
-        let head = h_flex()
-            .flex_none()
-            .gap(px(space::S))
-            .map(|d| if folded { d.justify_center().pt(px(12.)).pb(px(6.)) } else { d.pl(px(18.)).pr(px(12.)).pt(px(14.)).pb(px(8.)) })
-            .when(!folded, |d| d.child(self.team_title(&p, &list)).child(div().flex_1()))
-            .child(fold);
-        let body = if folded {
-            let faces = list.iter().enumerate().map(|(i, m)| {
-                let photo = m.photo_url.as_ref().and_then(|u| self.crew.photos.get(u).cloned());
-                let name = SharedString::from(m.name.clone());
-                div()
-                    .id(("team-strip", i))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .child(face(&p, m, photo, p.surface))
-                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-                    .on_click(cx.listener(|this, _, w, cx| this.update_settings(|s| s.team_folded = false, w, cx)))
-            });
-            div()
-                .id("team-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(v_flex().items_center().gap(px(10.)).pb(px(12.)).children(faces))
-        } else {
-            let rows = team_rows(self, &p, cx.entity().downgrade(), "col");
-            div().id("team-scroll").flex_1().min_h_0().overflow_y_scroll().child(v_flex().px(px(8.)).pb(px(12.)).children(rows))
-        };
-        Some(
-            div()
-                .flex_none()
-                .w(px(width))
-                .h_full()
-                .py(px(16.))
-                .pr(px(16.))
-                .child(
-                    v_flex()
-                        .size_full()
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(p.border)
-                        .rounded(px(20.))
-                        .overflow_hidden()
-                        .child(head)
-                        .child(body),
-                )
-                .into_any_element(),
-        )
-    }
-
-    /// "Team" and how many others are online.
-    fn team_title(&self, p: &Palette, list: &[TeamMember]) -> Div {
-        let n = online_count(list);
-        let live = self.crew.demo.is_some() || self.cloud.as_ref().is_some_and(|c| c.online);
-        v_flex().min_w_0().gap(px(2.)).child(div().typeset(text::HEADING).text_color(p.text).child(t("Team", "Equipo"))).when(live, |d| {
-            d.child(div().typeset(text::CAPTION).text_color(p.muted).child(if n == 0 {
-                t("Nobody else online", "Nadie más en línea").to_string()
-            } else {
-                tr!("{n} online", "{n} en línea")
-            }))
-        })
-    }
-
-    /// The people button by the bell, where the column doesn't show.
+    /// The people button by the bell: opens the Team drawer.
     pub(crate) fn team_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.team_column_width(window) > 0. {
-            return None;
-        }
         let list = self.team_list()?;
         self.team_photos(&list, window, cx);
         let p = palette(cx);
@@ -309,7 +208,7 @@ impl VzApp {
                     )
                 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(move |this, _, w, cx| if p.preview { this.open_team_drawer(w, cx) } else { this.open_team(w, cx) }))
+                .on_click(cx.listener(|this, _, w, cx| this.open_team_drawer(w, cx)))
                 .into_any_element(),
         )
     }

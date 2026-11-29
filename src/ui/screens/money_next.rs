@@ -1,4 +1,4 @@
-//! The native Money page (debug preview only; a page of its own, as on the
+//! The native Money page (a page of its own, as on the
 //! web, owner decision WD-4): Acervus-PWA-app src/screens/money.tsx and
 //! money-page.css. Cash on hand on a deep green card beside the two
 //! accounts, the money actions, All / In / Out, and every movement with its
