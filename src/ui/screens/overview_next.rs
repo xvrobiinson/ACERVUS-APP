@@ -132,6 +132,7 @@ impl VzApp {
                     Block::Money => self.allocation_card(p, &s, row.len() > 1, cx),
                     Block::Attention => self.attention_list(p, cx),
                     Block::Reminders => self.reminders_list(p, cx),
+                    Block::Mine => self.mine_card(p, cx),
                     Block::Status => self.status_card(p, cx),
                     Block::Figures => continue,
                 };
@@ -1094,7 +1095,7 @@ impl VzApp {
 /// and Clients, then where the money is and the rest.
 fn web_default_layout() -> crate::services::overview_layout::OverviewLayout {
     let mut l = crate::services::overview_layout::OverviewLayout::default();
-    let first = [Block::Figures, Block::Growth, Block::Today, Block::Recent, Block::Capital, Block::Clients, Block::Money];
+    let first = [Block::Figures, Block::Growth, Block::Today, Block::Recent, Block::Capital, Block::Clients, Block::Money, Block::Mine];
     let rest: Vec<Block> = l.blocks.iter().copied().filter(|b| !first.contains(b)).collect();
     l.blocks = first.into_iter().chain(rest).collect();
     l.half = vec![Block::Growth, Block::Today, Block::Recent, Block::Capital, Block::Clients, Block::Money];

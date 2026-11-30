@@ -28,10 +28,12 @@ pub enum Block {
     /// capital and Clients cards, a quarter of a row each.
     Capital,
     Clients,
+    /// A collector's own collected payments (the web's `mine`, 2026-11-29).
+    Mine,
 }
 
 impl Block {
-    pub const ALL: [Block; 10] = [
+    pub const ALL: [Block; 11] = [
         Block::Figures,
         Block::Growth,
         Block::Today,
@@ -42,6 +44,7 @@ impl Block {
         Block::Reminders,
         Block::Capital,
         Block::Clients,
+        Block::Mine,
     ];
 
     pub fn key(self) -> &'static str {
@@ -56,6 +59,7 @@ impl Block {
             Block::Status => "status",
             Block::Capital => "capital",
             Block::Clients => "clients",
+            Block::Mine => "mine",
         }
     }
 
@@ -71,6 +75,7 @@ impl Block {
             Block::Status => t("Loans by status", "Préstamos por estado"),
             Block::Capital => t("Loans and capital", "Préstamos y capital"),
             Block::Clients => t("Clients", "Clientes"),
+            Block::Mine => t("My recent payments", "Mis cobros recientes"),
         }
     }
 
@@ -322,6 +327,18 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_saved_before_my_recent_payments_gains_it_at_the_end() {
+        let saved = "blocks=recent,figures,growth,today,status,attention,money,reminders,capital,clients;hidden=money;half=growth;figures=;hidden_figures=";
+        let l = OverviewLayout::from_key(saved);
+        assert_eq!(l.blocks.last(), Some(&Mine));
+        assert_eq!(l.blocks[..2], [Recent, Figures]);
+        assert_eq!((l.hidden.clone(), l.half.clone()), (vec![Money], vec![Growth]));
+        // Saved again, it reads back the same, the new block included.
+        assert_eq!(OverviewLayout::from_key(&l.key()), l);
+        assert_eq!(Mine.key(), "mine");
+    }
+
+    #[test]
     fn default_rows_match_the_shipped_overview() {
         let l = OverviewLayout::default();
         assert_eq!(l.rows(&ALL), vec![vec![Figures], vec![Growth, Today], vec![Status, Recent], vec![Attention, Money], vec![Reminders]]);
@@ -342,7 +359,7 @@ mod tests {
         assert_eq!(OverviewLayout::from_key(""), OverviewLayout::default());
         // Unknown and repeated names are dropped; missing ones come back.
         let odd = OverviewLayout::from_key("blocks=recent,nope,recent;half=figures,money");
-        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders, Capital, Clients]);
+        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders, Capital, Clients, Mine]);
         assert_eq!(odd.half, vec![Money]);
     }
 
@@ -362,11 +379,11 @@ mod tests {
         let mut l = OverviewLayout::default();
         l.set_shown(Recent, false);
         l.nudge(Attention, -1, &ALL);
-        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders, Capital, Clients]);
+        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders, Capital, Clients, Mine]);
         let mut l = OverviewLayout::default();
         l.drop_onto(Figures, Money);
-        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders, Capital, Clients]);
+        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
         l.drop_onto(Recent, Growth);
-        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders, Capital, Clients]);
+        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
     }
 }

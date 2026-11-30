@@ -45,6 +45,51 @@ fn still_open(group: &[&Row], folding: &[String]) -> (Vec<String>, i64) {
     (open.iter().map(|r| r.pending.id.clone()).collect(), open.iter().map(|r| r.pending.amount).sum())
 }
 
+/// Whether this person gets Confirm, Reject and Confirm all: only those
+/// who may confirm, and only online. Collectors and accountants see the
+/// payments without them (the cloud refuses them anyway).
+fn decides(role: Role, online: bool) -> bool {
+    role.allows(Need::PaymentsConfirm) && online
+}
+
+/// A collector's latest collected payments, newest first.
+fn newest(mut list: Vec<Row>, n: usize) -> Vec<Row> {
+    list.sort_by_key(|r| std::cmp::Reverse(r.pending.created_at));
+    list.truncate(n);
+    list
+}
+
+/// What waits and its total, over To confirm.
+fn summary_line(p: &Palette, money: &crate::domain::money::MoneyFormat, open: &[&Row]) -> AnyElement {
+    let summary = if open.is_empty() {
+        t("Nothing waiting.", "Nada pendiente.").to_string()
+    } else {
+        let (total, n) = (money.format(open.iter().map(|r| r.pending.amount).sum()), open.len());
+        tr!("{total} in {n} payment(s)", "{total} en {n} pago(s)")
+    };
+    div()
+        .typeset(text::LABEL)
+        .font_weight(FontWeight::NORMAL)
+        .font_features(tabular())
+        .text_color(p.muted)
+        .child(sel(summary))
+        .into_any_element()
+}
+
+/// The web's info banner (`.banner`): accent tint, its own ink.
+fn info_banner(p: &Palette, words: &'static str) -> AnyElement {
+    h_flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(12.))
+        .py(px(10.))
+        .rounded(px(12.))
+        .bg(p.accent_tint)
+        .child(div().pt(px(2.)).child(crate::ui::web_icon::web_icon("info", p.accent_text, 15.)))
+        .child(div().flex_1().min_w_0().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.accent_text).child(words))
+        .into_any_element()
+}
+
 impl VzApp {
     /// What this person may see: a collector's switches, or everything.
     pub(crate) fn view(&self) -> View {
@@ -255,7 +300,10 @@ impl VzApp {
                                         .small()
                                         .icon(IconName::Printer)
                                         .tooltip(t("Receipt (pending confirmation)", "Recibo (pendiente de confirmación)"))
-                                        .on_click(cx.listener(move |this, _, w, cx| this.open_pending_receipt(&rid, w, cx))),
+                                        .on_click(cx.listener(move |this, _, w, cx| {
+                                            cx.stop_propagation();
+                                            this.open_pending_receipt(&rid, w, cx)
+                                        })),
                                 )
                                 .child(Button::new(("pend-reject", number as u64)).ghost().small().label(t("Reject", "Rechazar")).on_click(
                                     cx.listener(move |this, _, w, cx| this.open_reason_form(ReasonKind::RejectPending(number), w, cx)),
@@ -278,7 +326,10 @@ impl VzApp {
                                 .small()
                                 .icon(IconName::Printer)
                                 .tooltip(t("Receipt (pending confirmation)", "Recibo (pendiente de confirmación)"))
-                                .on_click(cx.listener(move |this, _, w, cx| this.open_pending_receipt(&rid, w, cx))),
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    cx.stop_propagation();
+                                    this.open_pending_receipt(&rid, w, cx)
+                                })),
                         )
                     }),
             )
@@ -295,56 +346,32 @@ impl VzApp {
         let p = palette(cx);
         let money = self.settings().money();
         if snap.me.role == Role::Collector {
-            let mut mine = rows(snap, |_| true);
-            mine.sort_by_key(|r| (r.pending.status != "waiting", std::cmp::Reverse(r.pending.created_at)));
-            if mine.is_empty() {
-                return None;
-            }
-            let list: Vec<_> =
-                mine.iter().take(20).enumerate().map(|(i, r)| self.pending_row(&p, r, false, i == 0, cx).into_any_element()).collect();
-            return Some(
-                card()
-                    .child(head(&p, t("My collected payments", "Mis cobros"), None))
-                    .child(div().px(px(20.)).pb(px(8.)).child(caption(
-                        &p,
-                        t(
-                            "They count once the office confirms the money reached them; until then the loan's balance doesn't change.",
-                            "Cuentan cuando la oficina confirme que el dinero le llegó; mientras tanto el saldo del préstamo no cambia.",
-                        ),
-                    )))
-                    .child(v_flex().pb(px(6.)).children(list))
-                    .into_any_element(),
-            );
+            return Some(self.my_confirm_view(snap, &p, cx));
         }
         // Just confirmed or rejected: still listed, folding away.
         let mut waiting = rows(snap, |x| x.status == "waiting" || folding.contains(&x.id));
         waiting.sort_by_key(|r| r.pending.created_at);
         let mut decided = rows(snap, |x| x.status != "waiting" && !folding.contains(&x.id));
         decided.sort_by_key(|r| std::cmp::Reverse(r.pending.decided_at.unwrap_or(0)));
-        let decide = self.can(Need::PaymentsConfirm) && self.cloud.as_ref().is_some_and(|c| c.online);
+        let decide = decides(snap.me.role, self.cloud.as_ref().is_some_and(|c| c.online));
         let open: Vec<&Row> = waiting.iter().filter(|r| r.pending.status == "waiting" && !folding.contains(&r.pending.id)).collect();
-        let summary = if open.is_empty() {
-            t("Nothing waiting.", "Nada pendiente.").to_string()
-        } else {
-            let (total, n) = (money.format(open.iter().map(|r| r.pending.amount).sum()), open.len());
-            tr!("{total} in {n} payment(s)", "{total} en {n} pago(s)")
-        };
         let mut parts: Vec<AnyElement> = vec![
-            div().typeset(text::LABEL).font_weight(FontWeight::NORMAL).font_features(tabular()).text_color(p.muted).child(sel(summary)).into_any_element(),
-            // The web's info banner (`.banner`): accent tint, its own ink.
-            h_flex()
-                .items_start()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(10.))
-                .rounded(px(12.))
-                .bg(p.accent_tint)
-                .child(div().pt(px(2.)).child(crate::ui::web_icon::web_icon("info", p.accent_text, 15.)))
-                .child(div().flex_1().min_w_0().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.accent_text).child(t(
-                    "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
-                    "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
-                )))
-                .into_any_element(),
+            summary_line(&p, &money, &open),
+            info_banner(
+                &p,
+                // Someone who only looks (an accountant) is not told to confirm.
+                if snap.me.role.allows(Need::PaymentsConfirm) {
+                    t(
+                        "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
+                        "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
+                    )
+                } else {
+                    t(
+                        "A collector's payment doesn't count until the office confirms the money reached it: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected.",
+                        "El pago de un cobrador no cuenta hasta que la oficina confirme que el dinero le llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró.",
+                    )
+                },
+            ),
         ];
         if waiting.is_empty() {
             parts.push(
@@ -390,17 +417,100 @@ impl VzApp {
                 group.into_iter().enumerate().map(|(i, r)| self.pending_row_in(&p, r, decide, i, &folding, cx)).collect();
             parts.push(card().child(head(&p, title, all)).child(v_flex().pb(px(6.)).children(list)).into_any_element());
         }
-        if !decided.is_empty() {
-            let list: Vec<AnyElement> =
-                decided.iter().enumerate().map(|(i, r)| self.pending_row(&p, r, false, i == 0, cx).into_any_element()).collect();
-            parts.push(
-                card()
-                    .child(head(&p, t("Decided in the last 30 days", "Decididos en los últimos 30 días"), None))
-                    .child(v_flex().pb(px(6.)).children(list))
-                    .into_any_element(),
-            );
-        }
+        parts.extend(self.decided_card(&p, &decided, cx));
         Some(v_flex().gap(px(14.)).children(parts).into_any_element())
+    }
+
+    /// A collector's part of Payments › To confirm: their own collected
+    /// payments (the cloud sends them no one else's), what still waits for
+    /// the office and what it decided lately. No Confirm or Reject: only the
+    /// status, and the receipt of one that waits.
+    fn my_confirm_view(&self, snap: &Snapshot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        use super::next_parts::{card, empty_line, head};
+        let money = self.settings().money();
+        let mut waiting = rows(snap, |x| x.status == "waiting");
+        waiting.sort_by_key(|r| r.pending.created_at);
+        let mut decided = rows(snap, |x| x.status != "waiting");
+        decided.sort_by_key(|r| std::cmp::Reverse(r.pending.decided_at.unwrap_or(0)));
+        let open: Vec<&Row> = waiting.iter().collect();
+        let list = if waiting.is_empty() {
+            empty_line(p, "check", t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.").into())
+        } else {
+            let items: Vec<AnyElement> =
+                waiting.iter().enumerate().map(|(i, r)| self.pending_row(p, r, false, i == 0, cx).into_any_element()).collect();
+            v_flex().pb(px(6.)).children(items).into_any_element()
+        };
+        let mut parts: Vec<AnyElement> = vec![
+            summary_line(p, &money, &open),
+            info_banner(
+                p,
+                t(
+                    "They count once the office confirms the money reached them; until then the loan's balance doesn't change.",
+                    "Cuentan cuando la oficina confirme que el dinero le llegó; mientras tanto el saldo del préstamo no cambia.",
+                ),
+            ),
+            card().child(head(p, t("My collected payments", "Mis cobros"), None)).child(list).into_any_element(),
+        ];
+        parts.extend(self.decided_card(p, &decided, cx));
+        v_flex().gap(px(14.)).children(parts).into_any_element()
+    }
+
+    /// "Decided in the last 30 days": the payments confirmed or rejected
+    /// lately, with their status (nothing left to decide).
+    fn decided_card(&self, p: &Palette, decided: &[Row], cx: &mut Context<Self>) -> Option<AnyElement> {
+        use super::next_parts::{card, head};
+        if decided.is_empty() {
+            return None;
+        }
+        let items: Vec<AnyElement> =
+            decided.iter().enumerate().map(|(i, r)| self.pending_row(p, r, false, i == 0, cx).into_any_element()).collect();
+        Some(
+            card()
+                .child(head(p, t("Decided in the last 30 days", "Decididos en los últimos 30 días"), None))
+                .child(v_flex().pb(px(6.)).children(items))
+                .into_any_element(),
+        )
+    }
+
+    /// How many waiting payments the lists show (a payment whose loan or
+    /// client isn't in the copy is left out of both the list and the count).
+    pub(crate) fn waiting_shown(&self) -> usize {
+        self.cloud_copy().map_or(0, |s| rows(s, |x| x.status == "waiting").len())
+    }
+
+    /// Overview › My recent payments (overview.tsx `mineList`): a
+    /// collector's latest six collected payments, waiting or decided, each
+    /// opening its loan.
+    pub(crate) fn mine_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        use super::next_parts::{card, empty_line, head};
+        let list = self.cloud_copy().map(|s| newest(rows(s, |_| true), 6)).unwrap_or_default();
+        let body = if list.is_empty() {
+            empty_line(
+                p,
+                "receipt",
+                t(
+                    "Payments you collect show here until the office confirms them.",
+                    "Los cobros que hagas aparecen aquí hasta que la oficina los confirme.",
+                )
+                .into(),
+            )
+        } else {
+            let hover = p.hover;
+            let items: Vec<AnyElement> = list
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let loan = r.loan;
+                    self.pending_row(p, r, false, i == 0, cx)
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(hover))
+                        .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(loan), w, cx)))
+                        .into_any_element()
+                })
+                .collect();
+            v_flex().pb(px(6.)).children(items).into_any_element()
+        };
+        card().child(head(p, t("My recent payments", "Mis cobros recientes"), None)).child(body).into_any_element()
     }
 
     /// The loan page: its collected payments still waiting for an admin.
@@ -413,7 +523,7 @@ impl VzApp {
             return None;
         }
         let p = palette(cx);
-        let decide = self.can(Need::PaymentsConfirm) && self.cloud.as_ref().is_some_and(|c| c.online);
+        let decide = decides(snap.me.role, self.cloud.as_ref().is_some_and(|c| c.online));
         let items: Vec<_> = list.iter().enumerate().map(|(i, r)| self.pending_row_in(&p, r, decide, i, &folding, cx)).collect();
         Some(
             v_flex()
@@ -432,18 +542,24 @@ impl VzApp {
     /// Overview: payments that wait for someone, with the way to them.
     pub(crate) fn pending_banner(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snap = self.cloud_copy()?;
-        let waiting: Vec<&Pending> = snap.waiting().collect();
+        let waiting = rows(snap, |x| x.status == "waiting");
         if waiting.is_empty() {
             return None;
         }
         let money = self.settings().money();
-        let sum = money.format(waiting.iter().map(|x| x.amount).sum());
+        let sum = money.format(waiting.iter().map(|r| r.pending.amount).sum());
         let n = waiting.len();
         let collector = snap.me.role == Role::Collector;
+        let looks = !collector && !snap.me.role.allows(Need::PaymentsConfirm);
         let line = if collector {
             tr!(
                 "{n} of your payments, {sum}, wait for the office to confirm them.",
                 "{n} de tus cobros, {sum}, esperan que la oficina los confirme."
+            )
+        } else if looks {
+            tr!(
+                "{n} collected payment(s), {sum}, wait for the office to confirm them.",
+                "{n} pago(s) cobrado(s), {sum}, esperan que la oficina los confirme."
             )
         } else {
             tr!(
@@ -464,8 +580,11 @@ impl VzApp {
                 .child(
                     Button::new("pending-review")
                         .small()
-                        .label(if collector { t("See them", "Verlos") } else { t("Review", "Revisar") })
-                        .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Payments, w, cx))),
+                        .label(if collector || looks { t("See them", "Verlos") } else { t("Review", "Revisar") })
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.show_confirm_tab = true;
+                            this.navigate(Route::Payments, w, cx)
+                        })),
                 )
                 .into_any_element(),
         )
@@ -681,6 +800,30 @@ mod tests {
         }))
         .unwrap();
         Row { pending, loan: 1, client: 1 }
+    }
+
+    #[test]
+    fn only_those_who_may_confirm_get_the_buttons_and_only_online() {
+        for (role, yes) in
+            [(Role::Owner, true), (Role::Admin, true), (Role::Manager, true), (Role::Accountant, false), (Role::Collector, false)]
+        {
+            assert_eq!(decides(role, true), yes, "{role:?}");
+            assert!(!decides(role, false), "{role:?} offline");
+        }
+    }
+
+    #[test]
+    fn my_recent_payments_are_the_newest_six() {
+        let list: Vec<Row> = (0..8)
+            .map(|i| {
+                let mut r = row(&format!("p{i}"), 100);
+                r.pending.created_at = [5, 1, 7, 3, 8, 2, 6, 4][i];
+                r
+            })
+            .collect();
+        let ids: Vec<String> = newest(list, 6).into_iter().map(|r| r.pending.id).collect();
+        assert_eq!(ids, ["p4", "p2", "p6", "p0", "p7", "p3"]);
+        assert!(newest(Vec::new(), 6).is_empty());
     }
 
     #[test]

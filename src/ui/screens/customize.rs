@@ -82,6 +82,8 @@ impl VzApp {
                 Block::Growth | Block::Money => manage,
                 // Sending needs the client's details: admins and collectors.
                 Block::Reminders => record,
+                // A collector's own collected payments (the web shows it to them only).
+                Block::Mine => self.role() == Some(crate::sync::wire::Role::Collector),
                 _ => true,
             })
             .collect()

@@ -230,7 +230,7 @@ pub struct VzApp {
     /// Debug start screens only: the "+" button starts open.
     pub(crate) add_open_at_start: bool,
     /// Debug start screens only: Payments opens on To confirm.
-    pub(crate) confirm_tab_at_start: bool,
+    pub(crate) show_confirm_tab: bool,
     /// Messages showing at the bottom of the window.
     toasts: Rc<RefCell<Toasts>>,
     /// The last try at the daily copy in the backups folder.
@@ -417,7 +417,7 @@ impl VzApp {
             prefs_known: false,
             brand_open: false,
             add_open_at_start: false,
-            confirm_tab_at_start: false,
+            show_confirm_tab: false,
             toasts: Default::default(),
             local_backup_tried: None,
             updates: Default::default(),
@@ -562,7 +562,7 @@ impl VzApp {
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
                         "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" | "bell-demo" | "bell-empty"
-                        | "confirm-demo" => {
+                        | "confirm-demo" | "collector-demo" | "accountant-demo" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -629,15 +629,32 @@ impl VzApp {
                                 if start == "bell-empty" {
                                     app.open_messages(window, cx);
                                 }
-                                // Payments › To confirm with made-up collected payments.
-                                if start == "confirm-demo" && demo::active() {
+                                // Made-up collected payments, seen as the office
+                                // (on Payments › To confirm), a collector or an
+                                // accountant (on the Overview; add +confirm-tab).
+                                let seen_as = match start {
+                                    "confirm-demo" => Some(Role::Admin),
+                                    "collector-demo" => Some(Role::Collector),
+                                    "accountant-demo" => Some(Role::Accountant),
+                                    _ => None,
+                                };
+                                if let Some(role) = seen_as.filter(|_| demo::active()) {
                                     if let Some(c) = &mut app.cloud {
-                                        c.show_demo_copy(demo_confirm_snapshot());
+                                        c.show_demo_copy(demo_confirm_snapshot(role));
                                     }
-                                    app.confirm_tab_at_start = true;
-                                    app.navigate(Route::Payments, window, cx);
+                                    if start == "confirm-demo" {
+                                        app.show_confirm_tab = true;
+                                        app.navigate(Route::Payments, window, cx);
+                                    }
                                 }
                             }
+                        }
+                        // The page scrolled to its end (the blocks under the fold).
+                        "scroll-end" => app.page_scroll.set_offset(point(px(0.), px(-4000.))),
+                        // Payments opened on To confirm.
+                        "confirm-tab" => {
+                            app.show_confirm_tab = true;
+                            app.navigate(Route::Payments, window, cx);
                         }
                         // A form with a message and an error over it.
                         "toasts" => {
@@ -1518,9 +1535,12 @@ fn demo_messages() -> Vec<crate::sync::wire::Message> {
 }
 
 /// A made-up copy of the business from the cloud for Payments › To confirm
-/// in screenshots (debug start confirm-demo): two collectors' waiting
-/// payments on the demo database's clients and loans, and two decided ones.
-fn demo_confirm_snapshot() -> crate::sync::wire::Snapshot {
+/// in screenshots (debug starts confirm-demo, collector-demo,
+/// accountant-demo): two collectors' waiting payments on the demo
+/// database's clients and loans, and two decided ones, as `role` gets them
+/// (a collector only their own, as the cloud sends them).
+fn demo_confirm_snapshot(role: crate::sync::wire::Role) -> crate::sync::wire::Snapshot {
+    use crate::sync::wire::Role;
     let today = chrono::Local::now().date_naive();
     let day = |ago: u64| (today - chrono::Days::new(ago)).format("%Y-%m-%d").to_string();
     let now = chrono::Local::now().timestamp_millis();
@@ -1540,20 +1560,28 @@ fn demo_confirm_snapshot() -> crate::sync::wire::Snapshot {
             "createdAt": now - ago as i64 * 3_600_000, "decidedAt": if status == "waiting" { serde_json::Value::Null } else { serde_json::json!(now - 1_800_000) } })
     };
     let (ana, ramon) = (("u-ana", "Ana Martis"), ("u-ramon", "Ramon Pieters"));
+    let pending = vec![
+        pending("p1", 901, (2, 2), 300_000, ana, "waiting", 1),
+        pending("p2", 902, (5, 5), 147_000, ana, "waiting", 0),
+        pending("p3", 903, (3, 3), 250_000, ramon, "waiting", 2),
+        pending("p4", 904, (1, 1), 420_000, ana, "confirmed", 3),
+        pending("p5", 905, (3, 3), 150_000, ramon, "rejected", 4),
+        pending("p6", 906, (1, 1), 95_000, ana, "rejected", 5),
+    ];
+    let (me, name, key) = match role {
+        Role::Collector => (ana.0, ana.1, "collector"),
+        Role::Accountant => ("u-demo", "Demo", "accountant"),
+        _ => ("u-demo", "Demo", "admin"),
+    };
+    let pending: Vec<_> = pending.into_iter().filter(|x| role != Role::Collector || x["collectedBy"] == me).collect();
     serde_json::from_value(serde_json::json!({
         "business": { "_id": "b1", "name": "Préstamos Aurora", "timezone": "America/Santo_Domingo" },
-        "me": { "userId": "u-demo", "role": "admin", "name": "Demo" },
+        "me": { "userId": me, "role": key, "name": name },
         "today": day(0), "settings": null,
         "clients": [client(1, "Marta Quiroga"), client(2, "Daniel Okafor"), client(3, "Priya Raman"), client(5, "Grace Lindqvist")],
         "loans": [loan(1, 1), loan(2, 2), loan(3, 3), loan(5, 5)],
         "payments": [], "lateFees": [], "capital": [], "entries": [], "statusEvents": [],
-        "pending": [
-            pending("p1", 901, (2, 2), 300_000, ana, "waiting", 1),
-            pending("p2", 902, (5, 5), 147_000, ana, "waiting", 0),
-            pending("p3", 903, (3, 3), 250_000, ramon, "waiting", 2),
-            pending("p4", 904, (1, 1), 420_000, ana, "confirmed", 3),
-            pending("p5", 905, (3, 3), 150_000, ramon, "rejected", 4),
-        ],
+        "pending": pending,
         "people": [
             { "userId": "u-demo", "name": "Demo", "role": "admin" },
             { "userId": "u-ana", "name": "Ana Martis", "role": "collector" },
@@ -1567,11 +1595,19 @@ fn demo_confirm_snapshot() -> crate::sync::wire::Snapshot {
 mod demo_copy_tests {
     use core::prelude::v1::test;
 
+    use crate::sync::wire::Role;
+
     #[test]
     fn the_made_up_copy_for_screenshots_reads_as_the_clouds() {
-        let snap = super::demo_confirm_snapshot();
+        let snap = super::demo_confirm_snapshot(Role::Admin);
         assert_eq!(snap.waiting().count(), 3);
-        assert_eq!(snap.pending.len(), 5);
+        assert_eq!(snap.pending.len(), 6);
         assert!(snap.has_collectors());
+        // A collector gets only their own, as from the cloud.
+        let own = super::demo_confirm_snapshot(Role::Collector);
+        assert_eq!(own.me.role, Role::Collector);
+        assert!(own.pending.iter().all(|p| p.collected_by == own.me.user_id));
+        assert_eq!((own.pending.len(), own.waiting().count()), (4, 2));
+        assert_eq!(super::demo_confirm_snapshot(Role::Accountant).me.role, Role::Accountant);
     }
 }

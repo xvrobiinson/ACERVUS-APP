@@ -100,6 +100,7 @@ impl VzApp {
                 Block::Status => this.status_card(&p, cx),
                 // Only the native redesign shows these (overview_blocks).
                 Block::Capital | Block::Clients => div().into_any_element(),
+                Block::Mine => this.mine_card(&p, cx),
             };
             if editing { this.block_frame(&p, b, el, cx) } else { el }
         };
@@ -386,152 +387,83 @@ impl VzApp {
         let inner = ((row_w - gap * (per_row - 1.)) / per_row - 38.).max(80.);
         // Inter's figures are about 0.6em wide: the size that fits the card.
         let fit = |text: &str| (inner / (text.chars().count().max(1) as f32 * 0.62)).clamp(14., 22.);
-        let toned = |v: Cents| match v.signum() {
-            1 => p.positive,
-            -1 => p.negative,
-            _ => h.mute,
-        };
         // A card (the clean look): the label with its icon at the top right,
         // the amount, then up to two caption lines.
-        let card = |id: &str,
-                    glyph: IconName,
-                    chip: (Hsla, Hsla),
-                    label: &str,
-                    value: Cents,
-                    value_color: Hsla,
-                    lines: Vec<(String, Hsla)>,
-                    action: Option<AnyElement>| {
-            let size = fit(&money.format(value));
-            GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
-                v_flex()
-                    // The card grows with its lines (web: the title row two
-                    // lines tall, amounts lined up), never overlapping.
-                    .min_h(px(104.))
-                    .gap(px(10.))
-                    .child(
-                        h_flex()
-                            .gap(px(6.))
-                            .min_h(px(34.))
-                            .items_start()
-                            .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).text_color(h.mute).child(label.to_string()))
-                            .child({
-                                let hint = six_hint(id);
-                                div()
-                                    .id(SharedString::from(format!("six-info-{id}")))
-                                    .flex_none()
-                                    .size(px(15.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(h.mute)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(h.mute)
-                                    .cursor_default()
-                                    .child("i")
-                                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
-                            })
-                            .child(div().flex_1())
-                            .children(action)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(28.))
-                                    .rounded(px(9.))
-                                    .bg(chip.1)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(glyph, chip.0, 15.)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .typeset(text::FIGURE)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(size))
-                            .font_features(tabular())
-                            .whitespace_nowrap()
-                            .text_color(value_color)
-                            .child({
-                                let money = money.clone();
-                                CountUp::new(
-                                    SharedString::from(format!("hero-six-n-{id}-{covering}")),
-                                    if covering { 0 } else { value },
-                                    move |c| money.format(c),
-                                )
-                                .color(value_color)
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            // Room for the arrow of a card that opens something.
-                            .pr(px(18.))
-                            .typeset(text::CAPTION)
-                            .font_features(tabular())
-                            .children(lines.into_iter().map(|(l, c)| div().text_color(c).child(sel(l)))),
-                    ),
-            )
-        };
-        let mute = h.mute;
-        // 1. Total portfolio value: the gain on what was invested.
-        let (gain, invested) = (s.gain(), s.net_invested());
-        let portfolio_lines = if invested > 0 {
-            let pct = percent_label(gain, invested).unwrap_or_default();
-            let inv = money.format(invested);
-            vec![
-                (format!("{} ({}{pct})", money.format_signed(gain), if gain > 0 { "+" } else { "" }), toned(gain)),
-                (tr!("on {inv} invested", "sobre {inv} invertido"), mute),
-            ]
-        } else {
-            vec![(t("No capital recorded yet", "Aún no hay capital registrado").to_string(), mute)]
-        };
-        // 2. Available capital: its share of the portfolio.
-        let pv = s.portfolio_value;
-        let cash_line = match percent_label(s.available_capital, pv) {
-            Some(pct) if pv > 0 => tr!("{pct} of portfolio", "{pct} de la cartera"),
-            _ => t("Ready to lend", "Listo para prestar").to_string(),
-        };
-        // 3. Available interest: what expenses took from it.
-        let interest_line = if s.expenses() > 0 {
-            let spent = money.format(s.expenses());
-            tr!("{spent} spent in expenses", "{spent} usado en gastos")
-        } else {
-            t("Interest and fees on hand", "Interés y cargos en mano").to_string()
-        };
-        // 4. Overdue amount: how many loans are behind.
+        let card =
+            |id: &str, glyph: IconName, chip: (Hsla, Hsla), label: &str, value: Cents, value_color: Hsla, action: Option<AnyElement>| {
+                let size = fit(&money.format(value));
+                GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
+                    v_flex()
+                        .gap(px(10.))
+                        .child(
+                            h_flex()
+                                .gap(px(6.))
+                                .min_h(px(34.))
+                                .items_start()
+                                .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).text_color(h.mute).child(label.to_string()))
+                                .child({
+                                    let hint = six_hint(id);
+                                    div()
+                                        .id(SharedString::from(format!("six-info-{id}")))
+                                        .flex_none()
+                                        .size(px(15.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(h.mute)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(h.mute)
+                                        .cursor_default()
+                                        .child("i")
+                                        .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
+                                })
+                                .child(div().flex_1())
+                                .children(action)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(28.))
+                                        .rounded(px(9.))
+                                        .bg(chip.1)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(glyph, chip.0, 15.)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .typeset(text::FIGURE)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(size))
+                                .font_features(tabular())
+                                .whitespace_nowrap()
+                                .text_color(value_color)
+                                .child({
+                                    let money = money.clone();
+                                    CountUp::new(
+                                        SharedString::from(format!("hero-six-n-{id}-{covering}")),
+                                        if covering { 0 } else { value },
+                                        move |c| money.format(c),
+                                    )
+                                    .color(value_color)
+                                }),
+                        ),
+                )
+            };
+        // The amounts alone (owner, 2026-11-29): the lines under them made
+        // the Overview too busy; each card still opens what explains it.
         let late = s.overdue_amount > 0;
-        let overdue_line = match s.overdue_loans {
-            0 => t("Nothing past due", "Nada vencido").to_string(),
-            1 => t("1 loan behind", "1 préstamo atrasado").to_string(),
-            n => tr!("{n} loans behind", "{n} préstamos atrasados"),
-        };
-        // 5. Capital lent out: across how many loans.
-        let lent_line = {
-            let n = count(s.active_loans, "active loan", "active loans", "préstamo activo", "préstamos activos");
-            tr!("across {n}", "en {n}")
-        };
-        // 6. Interest earned in the chosen period, against the one before.
+        let pv = s.portfolio_value;
+        // Interest earned in the chosen period.
         let period = self.settings().interest_period;
         let paid = || self.snap.payments.iter().filter(|x| x.reversed_at.is_none()).map(|x| (x.paid_on, x.interest));
-        let (earned, earned_lines) = match period.spans(self.today) {
-            None => (s.interest_collected, vec![(t("Received, all time", "Cobrado en total").to_string(), mute)]),
-            Some((now, before)) => {
-                let (a, b) = (interest_in(paid(), now), interest_in(paid(), before));
-                let diff = a - b;
-                let pct = (b > 0)
-                    .then(|| percent_label(diff, b).unwrap_or_default())
-                    .map(|x| format!(" ({}{x})", if diff > 0 { "+" } else { "" }));
-                let versus = match period {
-                    Period::Day => t("vs yesterday", "vs ayer"),
-                    Period::Week => t("vs last week", "vs la semana pasada"),
-                    Period::Month => t("vs last month", "vs el mes pasado"),
-                    _ => t("vs last year", "vs el año pasado"),
-                };
-                (a, vec![(format!("{}{}", money.format_signed(diff), pct.unwrap_or_default()), toned(diff)), (versus.to_string(), mute)])
-            }
+        let earned = match period.spans(self.today) {
+            None => s.interest_collected,
+            Some((now, _)) => interest_in(paid(), now),
         };
         let cards = vec![
             card(
@@ -541,7 +473,6 @@ impl VzApp {
                 t("Total portfolio value", "Valor total de la cartera"),
                 pv,
                 h.ink,
-                portfolio_lines,
                 None,
             ),
             card(
@@ -551,7 +482,6 @@ impl VzApp {
                 t("Available capital", "Capital disponible"),
                 s.available_capital,
                 h.ink,
-                vec![(cash_line, mute)],
                 None,
             ),
             card(
@@ -561,7 +491,6 @@ impl VzApp {
                 t("Capital lent out", "Capital prestado"),
                 s.outstanding_principal,
                 h.ink,
-                vec![(lent_line, mute)],
                 None,
             ),
             card(
@@ -571,7 +500,6 @@ impl VzApp {
                 t("Available interest", "Interés disponible"),
                 s.available_interest,
                 h.soft,
-                vec![(interest_line, mute)],
                 None,
             ),
             card(
@@ -581,7 +509,6 @@ impl VzApp {
                 t("Interest earned", "Interés cobrado"),
                 earned,
                 h.ink,
-                earned_lines,
                 Some(self.period_pick(cx).into_any_element()),
             ),
             card(
@@ -591,7 +518,6 @@ impl VzApp {
                 t("Overdue amount", "Monto atrasado"),
                 s.overdue_amount,
                 if late { h.bad } else { h.ink },
-                vec![(overdue_line, if late { h.bad } else { mute })],
                 None,
             ),
         ];
@@ -1523,7 +1449,7 @@ fn figure_link(f: HeroFig, period: Period) -> CardLink {
         HeroFig::CollectedMonth => CardLink::Payments(Period::Month),
         HeroFig::ExpectedInterest => CardLink::Calendar(crate::ui::screens::calendar::CalendarView::Month),
         HeroFig::DueNext7 => CardLink::Calendar(crate::ui::screens::calendar::CalendarView::Week),
-        HeroFig::ToConfirm => CardLink::Route(Route::Payments),
+        HeroFig::ToConfirm => CardLink::ToConfirm,
     }
 }
 
@@ -1575,6 +1501,6 @@ mod tests {
         assert_eq!(go(HeroFig::CollectedMonth), CardLink::Payments(Period::Month));
         assert_eq!(go(HeroFig::ExpectedInterest), CardLink::Calendar(CalendarView::Month));
         assert_eq!(go(HeroFig::DueNext7), CardLink::Calendar(CalendarView::Week));
-        assert_eq!(go(HeroFig::ToConfirm), CardLink::Route(Route::Payments));
+        assert_eq!(go(HeroFig::ToConfirm), CardLink::ToConfirm);
     }
 }

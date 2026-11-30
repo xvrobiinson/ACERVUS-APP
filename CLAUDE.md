@@ -218,7 +218,11 @@ phone teams see (Copy number, WhatsApp) and "Show my team when I'm online".
 The web's twin is src/ui/team.tsx. Debug starts: `team` (made-up people),
 `team-open`, `team-drawer`, `team-drawer-open`; `confirm-demo` (Payments › To
 confirm with made-up collected payments; with `+settings-team`, Settings ›
-Team with made-up people; both only in the isolated demo).
+Team with made-up people; both only in the isolated demo); `collector-demo` and
+`accountant-demo` (the same payments as that role gets them, on the Overview;
+add `+confirm-tab` for Payments › To confirm); `scroll-end` (the page scrolled to
+its end). To confirm is for everyone on a
+cloud business; only those who may confirm get Confirm, Reject, Confirm all.
 
 Platform administrators (roadmap 46, the owner approved all six decisions
 2026-11-11: https://claude.ai/artifact/6vSuRTf7kHk6C6cPiLX33Q): VZ Labs'

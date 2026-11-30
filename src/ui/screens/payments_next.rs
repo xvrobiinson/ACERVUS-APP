@@ -59,11 +59,17 @@ impl VzApp {
         rows.sort_by_key(|x| std::cmp::Reverse((x.paid_on, x.id)));
         let total: i64 = rows.iter().filter(|x| !x.is_reversed()).map(|x| x.amount).sum();
 
-        let may_confirm = self.can(Need::PaymentsConfirm);
-        let waiting = self.waiting_to_confirm();
-        let first = self.confirm_tab_at_start;
-        let tab = window.use_keyed_state("pay-next-tab", cx, move |_, _| first);
-        let confirming = may_confirm && *tab.read(cx);
+        // To confirm is for everyone on a cloud business: a collector sees
+        // their own payments, an accountant every one; only those who may
+        // confirm get the buttons (confirm_card).
+        let sees = self.cloud_copy().is_some();
+        let waiting = self.waiting_shown();
+        let tab = window.use_keyed_state("pay-next-tab", cx, |_, _| false);
+        // The Overview's banner (See them, Review) opens this tab.
+        if std::mem::take(&mut self.show_confirm_tab) {
+            tab.update(cx, |t, _| *t = true);
+        }
+        let confirming = sees && *tab.read(cx);
         let n = count(rows.len(), "payment", "payments", "pago", "pagos");
         let sub = (!confirming && self.can(Need::Books)).then(|| {
             let total = money.format(total);
@@ -82,7 +88,7 @@ impl VzApp {
                 })
             })
         };
-        let tabs = may_confirm.then(|| {
+        let tabs = sees.then(|| {
             tabs_pill(&p)
                 .child(next_tab(&p, "pay-tab-all", t("All payments", "Todos los pagos"), None, !confirming).on_click(pick(false)))
                 .child(next_tab(&p, "pay-tab-confirm", t("To confirm", "Por confirmar"), Some(waiting), confirming).on_click(pick(true)))
