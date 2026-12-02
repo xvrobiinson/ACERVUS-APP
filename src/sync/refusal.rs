@@ -137,6 +137,14 @@ pub fn not_linked() -> &'static str {
     )
 }
 
+/// Books linked to a cloud business offered for a Move (Q15).
+pub fn already_linked() -> &'static str {
+    t(
+        "These books are already linked to a cloud business, so they can't be moved again. Nothing was sent.",
+        "Estos registros ya están vinculados a un negocio en la nube, así que no se pueden mover de nuevo. No se envió nada.",
+    )
+}
+
 /// A backup file that can't be read or checked.
 pub fn unreadable_backup(e: &anyhow::Error) -> String {
     crate::tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}")

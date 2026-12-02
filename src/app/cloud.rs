@@ -437,7 +437,8 @@ impl VzApp {
     }
 
     /// Once per sign-in: offers to move books kept only on this PC into a
-    /// new cloud business, unless they were moved or the person said never.
+    /// new cloud business, unless they were moved, the person said never,
+    /// or they are linked to a cloud business already (Q15).
     fn offer_move(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = &mut self.cloud else { return };
         if c.move_offered || !self.sign_in.required {
@@ -445,7 +446,8 @@ impl VzApp {
         }
         c.move_offered = true;
         let answered = self.local_books().ok().and_then(|s| s.pref(MOVED).ok().flatten()).is_some();
-        if !answered && crate::sync::import::has_records(&self.local_path) {
+        let unlinked = matches!(crate::sync::replica::file_link(&self.local_path), Ok(None));
+        if !answered && unlinked && crate::sync::import::has_records(&self.local_path) {
             self.open_move_books(window, cx);
         }
     }
@@ -2287,5 +2289,189 @@ mod tests {
         assert_eq!(refused.len(), 1);
         assert_eq!((refused[0].op_id.as_str(), &refused[0].error), (q.op_id.as_str(), &serde_json::json!({ "code": "unknown" })));
         assert_eq!(cloud.count("loans:create"), 1, "recorded once in the cloud");
+    }
+
+    // ----- W7 (Q15): Move -------------------------------------------------
+
+    /// Books with one capital entry at `path`, linked to `link` if given.
+    fn books_at(path: &std::path::Path, link: Option<&str>) {
+        let mut s = Store::open(path.to_path_buf()).unwrap();
+        s.add_capital(
+            crate::domain::portfolio::CapitalKind::Contribution,
+            500_000,
+            crate::utils::dates::today(),
+            "",
+            crate::utils::dates::today(),
+        )
+        .unwrap();
+        drop(s);
+        if let Some(business) = link {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .execute(
+                    "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, ?1, 'Cobros del Este', 'America/Santo_Domingo', 'u1', 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                    [business],
+                )
+                .unwrap();
+        }
+    }
+
+    /// Signed in to "biz1", its worker a stand-in, with the Move form open
+    /// on the books at `source` and Move pressed.
+    fn moving<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        source: &std::path::Path,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn, gpui::Entity<crate::ui::forms::move_books::MoveBooksForm>) {
+        let (app, cx) = signed_in(cx, dir, &["biz1"], "biz1");
+        let (handed, form) = cx.update(|window, cx| {
+            let (worker, handed) = Worker::stand_in();
+            app.update(cx, |app, _| app.cloud.as_mut().unwrap().worker = worker);
+            let weak = app.downgrade();
+            let source = source.to_path_buf();
+            let form = cx.new(|_| crate::ui::forms::move_books::MoveBooksForm::new(weak, source));
+            form.update(cx, |f, cx| f.submit(window, cx));
+            (handed, form)
+        });
+        cx.run_until_parked();
+        (app, cx, handed, form)
+    }
+
+    /// What the form says, whether the books here were marked as moved, and
+    /// the business open.
+    fn after_move(
+        app: &gpui::Entity<VzApp>,
+        form: &gpui::Entity<crate::ui::forms::move_books::MoveBooksForm>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> (Option<String>, bool, Option<String>) {
+        cx.update(|_, cx| {
+            let a = app.read(cx);
+            let moved = a.local_books().unwrap().pref(MOVED).unwrap();
+            (form.read(cx).error_text(), moved.is_some(), a.cloud.as_ref().unwrap().linked.clone())
+        })
+    }
+
+    /// Books kept only on this PC, also ones older than cloud sync, say they
+    /// belong to no business (`bookBusinessId: null`), so the cloud can tell
+    /// them from a build that says nothing. When the cloud refuses (another
+    /// business's books), nothing changes here.
+    #[gpui::test]
+    fn a_move_says_its_books_belong_to_no_business_and_a_refusal_changes_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("books.db");
+        books_at(&source, None);
+        let before = std::fs::read(&source).unwrap();
+        let (app, cx, mut handed, form) = moving(cx, dir.path(), &source);
+        let call = handed.next_call().expect("the Move is sent");
+        assert_eq!(call.mutation, "imports:desktopBook");
+        assert_eq!(call.args.get("bookBusinessId"), Some(&serde_json::Value::Null));
+        assert_eq!(call.args["bookFormat"], 2);
+        let _ = call
+            .reply
+            .send(Outcome::Refused(serde_json::json!({ "code": "invalid", "field": "bookBusinessId", "reason": "other_business" })));
+        cx.run_until_parked();
+        let (said, moved, linked) = after_move(&app, &form, cx);
+        assert!(said.as_deref().is_some_and(|s| s.contains("another cloud business")), "{said:?}");
+        assert!(!moved, "not marked as moved");
+        assert_eq!(linked.as_deref(), Some("biz1"), "no other business opened");
+        assert_eq!(std::fs::read(&source).unwrap(), before, "the books here are untouched");
+    }
+
+    #[gpui::test]
+    fn books_older_than_cloud_sync_say_they_belong_to_no_business(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("old.db");
+        books_at(&source, None);
+        rusqlite::Connection::open(&source).unwrap().execute_batch("DROP TABLE sync_state").unwrap();
+        let (_, _, mut handed, _) = moving(cx, dir.path(), &source);
+        let call = handed.next_call().expect("the Move is sent");
+        assert_eq!(call.args.get("bookBusinessId"), Some(&serde_json::Value::Null));
+    }
+
+    /// Q15: books already linked to a cloud business are never moved into a
+    /// new one; nothing is sent and the books are untouched.
+    #[gpui::test]
+    fn books_already_linked_to_a_business_are_never_moved(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("linked.db");
+        books_at(&source, Some("b9"));
+        let before = std::fs::read(&source).unwrap();
+        let (app, cx, mut handed, form) = moving(cx, dir.path(), &source);
+        assert!(handed.next_call().is_none(), "nothing sent");
+        let (said, moved, linked) = after_move(&app, &form, cx);
+        assert!(said.as_deref().is_some_and(|s| s.contains("already linked")), "{said:?}");
+        assert!(!moved);
+        assert_eq!(linked.as_deref(), Some("biz1"));
+        assert!(!cx.update(|_, cx| form.read(cx).is_busy()));
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+    }
+
+    /// A link that can't be read stops the Move before anything is sent,
+    /// and the offer isn't made: never moved as if it belonged to no one.
+    #[gpui::test]
+    fn books_whose_link_cant_be_read_are_never_moved(cx: &mut gpui::TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("pc.db");
+        books_at(&source, Some("b9"));
+        // Damaged on disk: the file's own check would refuse it.
+        let damage = rusqlite::Connection::open(&source).unwrap();
+        damage.execute_batch("PRAGMA ignore_check_constraints = ON; UPDATE sync_state SET today = 'someday';").unwrap();
+        drop(damage);
+        assert!(crate::sync::replica::file_link(&source).is_err());
+        let before = std::fs::read(&source).unwrap();
+        let (app, cx, mut handed, form) = moving(cx, dir.path(), &source);
+        assert!(handed.next_call().is_none(), "nothing sent");
+        let (said, moved, _) = after_move(&app, &form, cx);
+        assert!(said.is_some());
+        assert!(!moved);
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            app.update(cx, |app, cx| {
+                app.cloud.as_mut().unwrap().move_offered = false;
+                app.offer_move(window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "no offer");
+    }
+
+    /// The answer is lost (the connection dropped): nothing is marked as
+    /// moved, no business opens, and Move can be tried again.
+    #[gpui::test]
+    fn a_move_whose_answer_is_lost_changes_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("books.db");
+        books_at(&source, None);
+        let (app, cx, mut handed, form) = moving(cx, dir.path(), &source);
+        drop(handed.next_call().expect("the Move is sent"));
+        cx.run_until_parked();
+        let (said, moved, linked) = after_move(&app, &form, cx);
+        assert!(said.is_some());
+        assert!(!moved);
+        assert_eq!(linked.as_deref(), Some("biz1"));
+        assert!(!cx.update(|_, cx| form.read(cx).is_busy()), "it can be tried again");
+    }
+
+    /// The offer to move this PC's books is made only for books linked to no
+    /// business.
+    #[gpui::test]
+    fn the_move_offer_is_made_only_for_books_linked_to_no_business(cx: &mut gpui::TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        for (link, offered) in [(None, true), (Some("b9"), false)] {
+            let dir = tempfile::tempdir().unwrap();
+            books_at(&dir.path().join("pc.db"), link);
+            let (app, cx) = signed_in(cx, dir.path(), &["biz1"], "biz1");
+            cx.update(|window, cx| {
+                window.close_dialog(cx);
+                app.update(cx, |app, cx| {
+                    app.cloud.as_mut().unwrap().move_offered = false;
+                    app.offer_move(window, cx);
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.update(|window, cx| window.has_active_dialog(cx)), offered, "{link:?}");
+        }
     }
 }

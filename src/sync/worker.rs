@@ -240,6 +240,17 @@ impl StandIn {
             }
         }
     }
+
+    /// The next call (a Move, a restore) handed over since the last look,
+    /// if any; anything else meanwhile is answered "not sent".
+    pub(crate) fn next_call(&mut self) -> Option<Handed> {
+        loop {
+            match self.0.try_recv().ok()? {
+                Command::Call { mutation, args, reply } => return Some(Handed { business: String::new(), mutation, args, reply }),
+                other => not_sent(other),
+            }
+        }
+    }
 }
 
 impl Drop for Worker {

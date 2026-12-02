@@ -20,8 +20,11 @@ use crate::services::Store;
 
 /// What goes to the cloud, and what follows once the business exists.
 pub struct Prepared {
-    /// `imports:desktopBook`'s arguments: `{ book, expected, bookFormat }`
-    /// (a restore adds its own).
+    /// `imports:desktopBook`'s arguments: `{ book, expected, bookFormat,
+    /// bookBusinessId }` (a restore adds its own). `bookBusinessId` is the
+    /// cloud business the books are linked to, read from the same copy as
+    /// the book; null when none, which the cloud tells from a build that
+    /// sends nothing.
     pub args: Value,
     /// ID photos: (the client's number here, image type, bytes).
     pub photos: Vec<(i64, String, Vec<u8>)>,
@@ -30,6 +33,13 @@ pub struct Prepared {
     pub clients: usize,
     pub loans: usize,
     pub payments: usize,
+}
+
+impl Prepared {
+    /// The cloud business these books are linked to, if any.
+    pub fn link(&self) -> Option<&str> {
+        self.args["bookBusinessId"].as_str()
+    }
 }
 
 /// How much the books hold, for the offer to move them.
@@ -317,9 +327,10 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
     let logo = db
         .query_row("SELECT mime, data FROM app_assets WHERE key = 'logo'", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))
         .ok();
+    let link = crate::sync::replica::link_if_any(db)?.map(|l| l.business_id);
     let counts = (count(&book, "clients"), count(&book, "loans"), count(&book, "payments"));
     Ok(Prepared {
-        args: json!({ "book": book, "expected": expected, "bookFormat": BOOK_FORMAT }),
+        args: json!({ "book": book, "expected": expected, "bookFormat": BOOK_FORMAT, "bookBusinessId": link }),
         photos,
         logo,
         clients: counts.0,

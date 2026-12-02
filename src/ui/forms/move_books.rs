@@ -45,6 +45,16 @@ impl MoveBooksForm {
         let prepared = cx.background_spawn(async move { import::prepare(&source, &timezone, today) });
         cx.spawn_in(window, async move |this, cx| {
             let prepared = match prepared.await {
+                // Q15: books linked to a cloud business are in the cloud
+                // already; they never become another one.
+                Ok(p) if p.link().is_some() => {
+                    let _ = this.update(cx, |form, cx| {
+                        form.busy = false;
+                        form.error = Some(crate::sync::refusal::already_linked().into());
+                        cx.notify();
+                    });
+                    return;
+                }
                 Ok(p) => p,
                 Err(e) => {
                     log::error!("books not prepared for the cloud: {e:#}");
@@ -92,6 +102,16 @@ impl MoveBooksForm {
         let _ = self.app.update(cx, |app, cx| {
             app.books_moved(&business, &client_ids, prepared, window, cx);
         });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn error_text(&self) -> Option<String> {
+        self.error.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy
     }
 
     /// Never offer again on this PC.
