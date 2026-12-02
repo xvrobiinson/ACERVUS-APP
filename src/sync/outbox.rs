@@ -17,6 +17,13 @@
 //! can't recognise again is never sent twice after a restart.
 //!
 //! Nothing is dropped without a person deciding.
+//!
+//! The restore counter (B3 W11): new clients and cash work carry the counter
+//! of the books they were made on (`change::COUNTED`). Refused because a
+//! restore replaced those books, they are put aside like any refusal; a
+//! person sending one again sends the current counter with the same id. A
+//! repeat the cloud answers as replaced by a restore is put aside too, never
+//! counted as synced, and can only be removed.
 
 use std::hash::{BuildHasher, Hasher};
 
@@ -24,7 +31,7 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use super::change::{Change, OFFLINE, Op};
+use super::change::{COUNTED, Change, OFFLINE, Op};
 use crate::database::now_timestamp;
 
 /// A change waiting to be sent.
@@ -43,6 +50,36 @@ pub struct Refused {
     /// The cloud's answer (`{ "code": ... }`), or `{ "code": "unknown" }`
     /// when the answer was lost.
     pub error: Value,
+}
+
+impl Refused {
+    /// Whether a person can send it again: not a change the cloud already
+    /// recorded and a restore then removed, which would come back the same.
+    pub fn can_send_again(&self) -> bool {
+        self.error != replaced_notice()
+    }
+}
+
+/// Kept in place of a repeat's result when a restore has since replaced the
+/// books it was recorded in (`replacedByRestore`), as the PWA does.
+pub fn replaced_notice() -> Value {
+    serde_json::json!({ "code": "stale", "reason": "replaced" })
+}
+
+/// The cloud's answer as the app takes it: a repeat whose first result a
+/// restore has since removed (`replacedByRestore`) is not a success. Read
+/// before anything else looks at the result (a receipt, Undo, a photo).
+pub fn unless_replaced(outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Accepted(result) if result["replacedByRestore"] == true => Outcome::Refused(replaced_notice()),
+        other => other,
+    }
+}
+
+/// Refused because a restore replaced the books it was made on, or with a
+/// counter the cloud never gave: a person sends it again with the current one.
+fn restore_refusal(error: &Value) -> bool {
+    (error["code"] == "stale" && error["reason"] == "restored") || (error["code"] == "invalid" && error["field"] == "seenEpoch")
 }
 
 /// What the cloud answered.
@@ -177,6 +214,7 @@ pub fn refused(conn: &Connection) -> Result<Vec<Refused>> {
 /// changed (and so the books on screen should be worked out again).
 pub fn finish(conn: &Connection, q: &Queued, outcome: &Outcome) -> Result<bool> {
     match outcome {
+        Outcome::Accepted(result) if result["replacedByRestore"] == true => put_aside(conn, &q.op_id, &replaced_notice()),
         Outcome::Accepted(result) => {
             conn.execute("DELETE FROM outbox WHERE op_id = ?1", [&q.op_id])?;
             if q.op.mutation == "payments:record" {
@@ -217,11 +255,32 @@ fn rebase_loan_version(conn: &Connection, q: &Queued, result: &Value) -> Result<
 }
 
 /// Sends a refused change again, as it was or with new arguments (same
-/// operation id: it was never recorded).
+/// operation id: it was never recorded). Only a person does this. Refused
+/// because of a restore, it goes with the counter of the books open now (none
+/// while the cloud gives none); after any other refusal, as it was made.
 pub fn retry(conn: &Connection, op_id: &str, args: Option<&Value>) -> Result<()> {
-    let current: Option<String> = conn.query_row("SELECT args FROM outbox WHERE op_id = ?1", [op_id], |r| r.get(0)).optional()?;
-    let Some(current) = current else { return Ok(()) };
-    let args = args.map(Value::to_string).unwrap_or(current);
+    let row: Option<(String, String, String)> = conn
+        .query_row("SELECT kind, args, error FROM outbox WHERE op_id = ?1", [op_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let Some((kind, current, error)) = row else { return Ok(()) };
+    let error: Value = serde_json::from_str(&error).unwrap_or(Value::Null);
+    // Recorded earlier and removed by a restore: it would only come back the same.
+    if error == replaced_notice() {
+        anyhow::bail!("change {op_id} was recorded earlier and removed by a restore; it can only be discarded");
+    }
+    let args = match args {
+        Some(a) => a.to_string(),
+        None if COUNTED.contains(&kind.as_str()) && restore_refusal(&error) => {
+            let mut a: Value = serde_json::from_str(&current)?;
+            let Some(o) = a.as_object_mut() else { anyhow::bail!("change {op_id} can't be read") };
+            match super::replica::restore_epoch(conn)? {
+                Some(epoch) => o.insert("seenEpoch".into(), epoch.into()),
+                None => o.remove("seenEpoch"),
+            };
+            a.to_string()
+        }
+        None => current,
+    };
     conn.execute("UPDATE outbox SET refused_at = NULL, error = '', sent_at = NULL, args = ?1 WHERE op_id = ?2", params![args, op_id])?;
     Ok(())
 }

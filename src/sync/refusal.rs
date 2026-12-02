@@ -58,9 +58,11 @@ pub fn describe(e: &Value, s: &Settings) -> String {
             "Los registros cambiaron después de revisar esta restauración, así que nada cambió. Revísala de nuevo.",
         ),
         // The restore counter (Q7): the books were replaced after this was made.
-        "stale" if reason == "restored" => t(
-            "The books were restored after this was entered. Check it against the restored books, then send it again or discard it.",
-            "Los registros se restauraron después de anotar esto. Revísalo con los registros restaurados y luego envíalo de nuevo o descártalo.",
+        "stale" if reason == "restored" => restored(),
+        // Recorded earlier (same id), then a restore removed it (`outbox::replaced_notice`).
+        "stale" if reason == "replaced" => t(
+            "This was recorded earlier, but a restore later removed it from the books. The cloud keeps it in its copy from before the restore. Nothing more will be sent.",
+            "Esto se registró antes, pero una restauración lo quitó después de los registros. La nube lo guarda en su copia de antes de la restauración. No se enviará nada más.",
         ),
         "stale" => t(
             "The loan changed after this payment was entered (another payment may have been recorded). Review the loan, then send it again or discard it.",
@@ -163,7 +165,19 @@ pub fn cloud_backup_here() -> &'static str {
     )
 }
 
+/// The books were restored after this was made (`stale`, `restored`).
+fn restored() -> &'static str {
+    t(
+        "The books were restored after this was entered. Check it against the restored books, then send it again or discard it.",
+        "Los registros se restauraron después de anotar esto. Revísalo con los registros restaurados y luego envíalo de nuevo o descártalo.",
+    )
+}
+
 fn invalid(e: &Value) -> String {
+    // A restore counter the cloud never gave: sent again by a person, like a restore's refusal.
+    if e["field"] == "seenEpoch" {
+        return restored().to_string();
+    }
     let text = match e["reason"].as_str().unwrap_or_default() {
         "required" => t("Fill in the required fields", "Completa los campos obligatorios"),
         "too_long" => t("That text is too long", "El texto es muy largo"),

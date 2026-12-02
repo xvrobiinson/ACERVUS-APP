@@ -182,11 +182,14 @@ impl VzApp {
                 ListRow::new(SharedString::from(format!("sync-refused-{}", r.op_id)))
                     .title(change_label(r.op.mutation))
                     .subtitle(why)
-                    .trailing(
-                        Button::new(SharedString::from(format!("sync-retry-{}", r.op_id)))
-                            .label(t("Send again", "Enviar de nuevo"))
-                            .on_click(cx.listener(move |this, _, w, cx| this.retry_refused(&retry, w, cx))),
-                    )
+                    // Recorded earlier, then removed by a restore: sending it again would come back the same.
+                    .when(r.can_send_again(), |row| {
+                        row.trailing(
+                            Button::new(SharedString::from(format!("sync-retry-{}", r.op_id)))
+                                .label(t("Send again", "Enviar de nuevo"))
+                                .on_click(cx.listener(move |this, _, w, cx| this.retry_refused(&retry, w, cx))),
+                        )
+                    })
                     .trailing(
                         Button::new(SharedString::from(format!("sync-discard-{}", r.op_id)))
                             .danger_ghost()

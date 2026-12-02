@@ -338,7 +338,8 @@ async fn send_change(mut client: ConvexClient, mutation: &str, mut args: serde_j
     let photo = args.as_object_mut().and_then(|a| a.remove("photo"));
     let remove_photo = args.as_object_mut().and_then(|a| a.remove("removePhoto")).is_some();
     let business = args["businessId"].clone();
-    let outcome = call(&mut client, mutation, args.clone()).await;
+    // A repeat a restore has since replaced is no success: no photo follows it (B3 W11).
+    let outcome = super::outbox::unless_replaced(call(&mut client, mutation, args.clone()).await);
     let Outcome::Accepted(mut result) = outcome else { return outcome };
     if photo.is_some() || remove_photo {
         let client_id = args.get("clientId").or(result.get("clientId")).cloned().unwrap_or_default();

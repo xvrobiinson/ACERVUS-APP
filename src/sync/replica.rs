@@ -124,6 +124,12 @@ fn state_value<T: rusqlite::types::FromSql + Default>(conn: &Connection, column:
     Ok(conn.query_row(&format!("SELECT {column} FROM sync_state WHERE id = 1"), [], |r| r.get(0)).optional()?.unwrap_or_default())
 }
 
+/// The restore counter of the last copy (B3 W11): what new clients and cash
+/// work are made against. None until a copy with the counter arrives.
+pub(crate) fn restore_epoch(conn: &Connection) -> Result<Option<i64>> {
+    state_value(conn, "restore_epoch")
+}
+
 pub(crate) fn settings_version(conn: &Connection) -> Result<i64> {
     state_value(conn, "settings_version")
 }
@@ -469,11 +475,12 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
     }
 
     tx.execute(
-        "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at)
-         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at, restore_epoch)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET business_name = excluded.business_name, timezone = excluded.timezone,
              user_id = excluded.user_id, role = excluded.role, today = excluded.today,
-             settings_version = excluded.settings_version, language = excluded.language, applied_at = excluded.applied_at",
+             settings_version = excluded.settings_version, language = excluded.language, applied_at = excluded.applied_at,
+             restore_epoch = excluded.restore_epoch",
         params![
             snap.business.id,
             snap.business.name,
@@ -483,7 +490,9 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
             snap.today,
             snap.settings.as_ref().map_or(0, |s| s.version),
             snap.settings.as_ref().map_or("es", |s| s.language.as_str()),
-            now_timestamp()
+            now_timestamp(),
+            // A copy without the counter clears it: that server wouldn't know `seenEpoch` (B3 W11).
+            snap.business.restore_epoch
         ],
     )?;
     tx.commit()?;

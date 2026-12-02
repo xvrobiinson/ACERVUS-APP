@@ -1029,15 +1029,18 @@ impl VzApp {
                 Ok(false) => {}
                 Err(e) => log::warn!("undo: outbox not read: {e:#}"),
             }
-            if self.store.outbox_refused().is_ok_and(|r| r.iter().any(|x| x.op_id == op)) {
-                self.notify_error(
+            if let Some(r) = self.store.outbox_refused().ok().and_then(|r| r.into_iter().find(|x| x.op_id == op)) {
+                // Recorded earlier and removed by a restore (B3 W11): said as it is.
+                let why = if r.can_send_again() {
                     t(
                         "The cloud didn't accept this payment, so there is nothing to undo. Review it from your account menu.",
                         "La nube no aceptó este pago, así que no hay nada que deshacer. Revísalo desde el menú de tu cuenta.",
-                    ),
-                    window,
-                    cx,
-                );
+                    )
+                    .to_string()
+                } else {
+                    crate::sync::refusal::describe(&r.error, self.settings())
+                };
+                self.notify_error(why, window, cx);
                 return;
             }
         }
@@ -1438,13 +1441,29 @@ impl VzApp {
                     gone.into_iter().map(|w: Waiting| w.then).collect()
                 });
                 if here {
-                    self.notify_error(tr!("The cloud didn't accept a change: {why}", "La nube no aceptó un cambio: {why}"), window, cx);
+                    // Recorded earlier and removed by a restore (B3 W11): said as it is, not as a refusal.
+                    let why = if *e == crate::sync::outbox::replaced_notice() {
+                        why
+                    } else {
+                        tr!("The cloud didn't accept a change: {why}", "La nube no aceptó un cambio: {why}")
+                    };
+                    self.notify_error(why, window, cx);
                     // A page showing the refused record goes back to its list.
                     for then in gone {
                         if let Then::Reopen(route) = then {
                             self.replace_route(route, route.section());
                         }
                     }
+                } else if *e == crate::sync::outbox::replaced_notice() {
+                    log::warn!("change {} ({}) replaced by a restore, kept in the books that sent it", q.op_id, q.op.mutation);
+                    self.notify_error(
+                        tr!(
+                            "About a change made in another business, kept with that business's books: {why}",
+                            "Sobre un cambio hecho en otro negocio, guardado con los registros de ese negocio: {why}"
+                        ),
+                        window,
+                        cx,
+                    );
                 } else {
                     self.refused_elsewhere(q, why, window, cx);
                 }

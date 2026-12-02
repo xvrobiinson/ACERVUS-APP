@@ -28,5 +28,8 @@ pub mod vault;
 pub mod wire;
 pub mod worker;
 
+#[cfg(test)]
+mod tests_restore_epoch;
+
 /// This build's version, which the cloud checks before syncing.
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");

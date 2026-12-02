@@ -180,6 +180,13 @@ pub struct Op {
 /// however often it is sent, so they can wait in the outbox while offline.
 pub const OFFLINE: [&str; 3] = ["clients:create", "payments:record", "money:addEntry"];
 
+/// Mutations that make a record without naming one, so a restore can't turn
+/// them away by a missing id: they carry the restore counter of the books
+/// the person saw (`seenEpoch`, B3 W11), taken when the change is made and
+/// sent as stored. The cloud refuses them once a restore has replaced those
+/// books (`stale`, `restored`). Never on any other call.
+pub const COUNTED: [&str; 4] = ["clients:create", "money:addEntry", "money:addCapital", "money:adjustBalances"];
+
 impl Op {
     pub fn works_offline(&self) -> bool {
         OFFLINE.contains(&self.mutation)
@@ -433,6 +440,13 @@ impl Change {
             Logo(None) => ("settings:setLogo", json!({ "storageId": null })),
             Settings(s) => ("settings:update", settings(conn, s)?),
         };
+        let mut args = args;
+        // Only while the cloud gives one: an older server refuses an argument it doesn't know.
+        if COUNTED.contains(&mutation)
+            && let Some(epoch) = replica::restore_epoch(conn)?
+        {
+            args["seenEpoch"] = json!(epoch);
+        }
         Ok(Op { mutation, args })
     }
 
