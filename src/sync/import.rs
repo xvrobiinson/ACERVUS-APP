@@ -20,7 +20,8 @@ use crate::services::Store;
 
 /// What goes to the cloud, and what follows once the business exists.
 pub struct Prepared {
-    /// `imports:desktopBook`'s arguments: `{ book, expected }`.
+    /// `imports:desktopBook`'s arguments: `{ book, expected, bookFormat }`
+    /// (a restore adds its own).
     pub args: Value,
     /// ID photos: (the client's number here, image type, bytes).
     pub photos: Vec<(i64, String, Vec<u8>)>,
@@ -61,7 +62,10 @@ pub fn has_records(path: &Path) -> bool {
 /// Reads the books at `source` for a new business in `timezone`, with the
 /// figures as of `today` (the cloud checks the import on the same day).
 pub fn prepare(source: &Path, timezone: &str, today: NaiveDate) -> Result<Prepared> {
-    let copy = std::env::temp_dir().join(format!("acervus-move-{}.db", std::process::id()));
+    // Its own working copy, also when a Move and a restore overlap.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = std::env::temp_dir().join(format!("acervus-move-{}-{n}.db", std::process::id()));
     let _ = std::fs::remove_file(&copy);
     let result = prepare_copy(source, &copy, timezone, today);
     for end in ["", "-wal", "-shm"] {
@@ -179,6 +183,7 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
         .iter()
         .map(|l| {
             let id = l.get("id").and_then(Value::as_i64).unwrap_or_default();
+            let (fee_mode, reinvest) = choices(l)?;
             let schedule: Vec<Value> = schedules
                 .get(&id)
                 .map(|xs| {
@@ -187,16 +192,16 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
                         .collect()
                 })
                 .unwrap_or_default();
-            json!({
+            Ok(json!({
                 "no": id, "clientNo": get(l, "client_id"), "principal": get(l, "principal"), "rate": get(l, "period_rate"),
                 "interestPeriod": get(l, "interest_period"), "frequency": get(l, "frequency"), "method": get(l, "method"),
                 "installments": get(l, "installments"), "scheduleEdited": l.get("schedule_edited").and_then(Value::as_i64) == Some(1),
                 "schedule": schedule, "lateFeeRate": get(l, "late_fee_rate"), "startDate": get(l, "start_date"),
                 "status": get(l, "status"), "statusDate": get(l, "status_date"), "notes": get(l, "notes"),
-                "createdAt": ms(&get(l, "created_at")),
-            })
+                "createdAt": ms(&get(l, "created_at")), "lateFeeMode": fee_mode, "reinvest": reinvest,
+            }))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let status_events: Vec<Value> = rows(db, "SELECT * FROM loan_status_events ORDER BY id")?
         .iter()
         .map(|e| {
@@ -314,13 +319,47 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
         .ok();
     let counts = (count(&book, "clients"), count(&book, "loans"), count(&book, "payments"));
     Ok(Prepared {
-        args: json!({ "book": book, "expected": expected }),
+        args: json!({ "book": book, "expected": expected, "bookFormat": BOOK_FORMAT }),
         photos,
         logo,
         clients: counts.0,
         loans: counts.1,
         payments: counts.2,
     })
+}
+
+/// The cloud's format 2: every loan carries its late-fee way and reinvest
+/// choices (C6). A book without it can't be restored.
+const BOOK_FORMAT: u8 = 2;
+
+/// A loan's late-fee way and reinvest choices, as the cloud takes them. One
+/// that doesn't read back exactly as stored is refused: sending the first
+/// way or "no reinvesting" instead would change the loan quietly. So is a
+/// list the cloud would turn away (dates out of order or out of range), with
+/// this message instead of the cloud's general one.
+fn choices(l: &Map<String, Value>) -> Result<(&'static str, Value)> {
+    use crate::database::repositories::loans::{decode_reinvest, encode_reinvest};
+    use crate::domain::installments::FeeMode;
+    let damaged = || {
+        anyhow::anyhow!(
+            "{}",
+            crate::i18n::t(
+                "a loan's late-fee or reinvest choice is damaged. Nothing was sent; contact Acervus support.",
+                "la forma de mora o de reinversión de un préstamo está dañada. No se envió nada; contacta al soporte de Acervus.",
+            )
+        )
+    };
+    let mode = l.get("late_fee_mode").and_then(Value::as_str).unwrap_or_default();
+    let mode = FeeMode::ALL.into_iter().find(|m| m.key() == mode).ok_or_else(damaged)?;
+    let stored = l.get("reinvest").and_then(Value::as_str).unwrap_or_default();
+    let reinvest = decode_reinvest(stored);
+    let in_range = |d: NaiveDate| (1900..=2200).contains(&chrono::Datelike::year(&d));
+    let in_order = reinvest.windows(2).all(|w| w[0].from < w[1].from);
+    if encode_reinvest(&reinvest) != stored || !in_order || !reinvest.iter().all(|c| in_range(c.from)) {
+        return Err(damaged());
+    }
+    let reinvest = reinvest.iter().map(|c| json!({ "from": c.from.format("%Y-%m-%d").to_string(), "percent": c.percent })).collect();
+    Ok((mode.key(), reinvest))
 }
 
 /// How many rows of `key` the book holds.
@@ -352,5 +391,81 @@ mod tests {
         assert_eq!(p.args["book"]["business"]["timezone"], "America/Santo_Domingo");
         assert_eq!(p.args["expected"]["asOf"], today().to_string());
         assert_eq!(std::fs::read(&path).unwrap(), before, "the PC's own file is never changed");
+    }
+
+    /// Books with two loans: one left as the app starts them, one with its
+    /// own late-fee way and two reinvest choices.
+    fn two_loans(path: &Path) -> (i64, i64) {
+        use crate::domain::installments::FeeMode;
+        use crate::domain::loans::{Frequency, LoanTerms, Method};
+        use crate::domain::money::Rate;
+        use crate::domain::portfolio::Reinvest;
+        let on = today();
+        let mut s = Store::open(path.to_path_buf()).unwrap();
+        let client = s
+            .create_client(&crate::database::repositories::clients::ClientInput { full_name: "Ana Ruiz".into(), ..Default::default() })
+            .unwrap();
+        s.add_capital(CapitalKind::Contribution, 5_000_000, on, "", on).unwrap();
+        let terms = LoanTerms {
+            principal: 1_000_000,
+            rate: Rate(100_000),
+            interest_period: Frequency::Monthly,
+            frequency: Frequency::Monthly,
+            start_date: on,
+            method: Method::Declining,
+            installments: Some(5),
+            late_fee_rate: Rate(50_000),
+        };
+        let plain = s.create_loan(client, &terms, "", on).unwrap();
+        let chosen = s.create_loan(client, &terms, "", on).unwrap();
+        let later = on + chrono::Days::new(30);
+        s.set_loan_choices(chosen, FeeMode::Monthly, &[Reinvest { from: on, percent: 60 }, Reinvest { from: later, percent: 25 }]).unwrap();
+        (plain, chosen)
+    }
+
+    /// C6 (W6): format 2 promises both choices on every loan, so a Move or
+    /// a restore never resets them to the cloud's defaults.
+    #[test]
+    fn every_loan_carries_its_late_fee_way_and_reinvest_choices_in_format_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("books.db");
+        let (plain, chosen) = two_loans(&path);
+        let p = prepare(&path, "America/Santo_Domingo", today()).unwrap();
+        assert_eq!(p.args["bookFormat"], 2);
+        let loans = p.args["book"]["loans"].as_array().unwrap();
+        let loan = |id: i64| loans.iter().find(|l| l["no"] == id).unwrap();
+        assert_eq!(loan(plain)["lateFeeMode"], "installment");
+        assert_eq!(loan(plain)["reinvest"], json!([]));
+        assert_eq!(loan(chosen)["lateFeeMode"], "monthly");
+        let later = (today() + chrono::Days::new(30)).to_string();
+        assert_eq!(loan(chosen)["reinvest"], json!([{ "from": today().to_string(), "percent": 60 }, { "from": later, "percent": 25 }]));
+    }
+
+    /// A choice that can't be read in full is refused, never sent as "no
+    /// reinvesting" or the first way: that would change the loan quietly.
+    #[test]
+    fn a_damaged_choice_stops_the_move_and_nothing_is_prepared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("books.db");
+        let (_, chosen) = two_loans(&path);
+        let good: String = rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT reinvest FROM loans WHERE id = ?1", [chosen], |r| r.get(0))
+            .unwrap();
+        let unordered = ["2026-11-02:50;2026-11-01:60", "2026-11-01:50;2026-11-01:60", "9999-01-01:50", "1899-12-31:50"];
+        for bad in ["2026-11-01:150", "soon:60", &format!("{good};2026-13-01:25"), "2026-11-01"].into_iter().chain(unordered) {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute("UPDATE loans SET reinvest = ?1 WHERE id = ?2", rusqlite::params![bad, chosen]).unwrap();
+            drop(c);
+            let refused = prepare(&path, "UTC", today()).err().unwrap_or_else(|| panic!("{bad} was sent"));
+            assert!(refused.to_string().contains("damaged"), "{bad}: {refused:#}");
+        }
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute("UPDATE loans SET reinvest = ?1 WHERE id = ?2", rusqlite::params![good, chosen]).unwrap();
+        c.execute_batch("PRAGMA ignore_check_constraints = ON").unwrap();
+        c.execute("UPDATE loans SET late_fee_mode = 'weekly' WHERE id = ?1", [chosen]).unwrap();
+        drop(c);
+        let refused = prepare(&path, "UTC", today()).err().expect("an unknown late-fee way is refused");
+        assert!(refused.to_string().contains("damaged"), "{refused:#}");
     }
 }
