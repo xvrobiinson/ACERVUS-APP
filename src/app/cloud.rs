@@ -1512,6 +1512,7 @@ mod tests {
     use super::*;
     use crate::sync::change::Op;
     use crate::sync::outbox::{self, Queued};
+    use crate::sync::worker::{Handed, StandIn};
 
     fn member(id: &str) -> Membership {
         Membership { business_id: id.into(), name: format!("Business {id}"), role: Role::Owner, timezone: "America/Santo_Domingo".into() }
@@ -2072,5 +2073,219 @@ mod tests {
         // This worker never sends: it waits with the same id.
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| app.read(cx).store.outbox_waiting().unwrap()), queued);
+    }
+
+    // ----- All four together: C8, B1, W1 and C3 ------------------------------
+
+    /// The cloud, as far as this test needs it: it records each change it
+    /// gets, except a repeat of an `opId` it already has, which it answers
+    /// with the first result (`priorOperation`).
+    #[derive(Default)]
+    struct FakeCloud {
+        recorded: Vec<(&'static str, serde_json::Value)>,
+        first: std::collections::HashMap<String, serde_json::Value>,
+    }
+
+    impl FakeCloud {
+        fn take(&mut self, h: &Handed) -> Outcome {
+            let op_id = h.args["opId"].as_str().map(str::to_string);
+            if let Some(first) = op_id.as_ref().and_then(|id| self.first.get(id)) {
+                return Outcome::Accepted(first.clone());
+            }
+            self.recorded.push((h.mutation, h.args.clone()));
+            let n = self.recorded.len();
+            let result = match h.mutation {
+                "payments:record" => serde_json::json!({ "paymentId": format!("p{n}") }),
+                _ => serde_json::json!({ "loanId": format!("l{n}") }),
+            };
+            if let Some(id) = op_id {
+                self.first.insert(id, result.clone());
+            }
+            Outcome::Accepted(result)
+        }
+
+        fn count(&self, mutation: &str) -> usize {
+            self.recorded.iter().filter(|(m, _)| *m == mutation).count()
+        }
+    }
+
+    /// Signed in to "biz1" on linked books in `dir`, its worker a stand-in.
+    fn linked_app<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn) {
+        let (app, cx) = signed_in(cx, dir, &["biz1"], "biz1");
+        let handed = cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                app.store.apply_cloud(&crate::sync::replica::tests::snap(crate::sync::replica::tests::book())).unwrap();
+                let (worker, handed) = Worker::stand_in();
+                app.cloud.as_mut().unwrap().worker = worker;
+                handed
+            })
+        });
+        (app, cx, handed)
+    }
+
+    /// The app stops and starts again on the same books: the worker, every
+    /// answer still on its way and everything kept in memory are gone.
+    fn restart(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext, dir: &std::path::Path) -> StandIn {
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.cloud = None;
+                app.store = Store::open(dir.join("pc.db")).unwrap();
+                app.demo_gate(list(&["biz1"]), Vec::new(), window, cx);
+                let c = app.cloud.as_mut().unwrap();
+                c.linked = Some("biz1".into());
+                let (worker, handed) = Worker::stand_in();
+                c.worker = worker;
+                handed
+            })
+        })
+    }
+
+    fn save_change(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext, change: Change) {
+        cx.update(|window, cx| app.update(cx, |app, cx| app.save(change, window, cx).map(|_| ()))).unwrap();
+    }
+
+    fn a_payment() -> Change {
+        let on = chrono::NaiveDate::from_ymd_opt(2026, 3, 9).unwrap();
+        Change::NewPayment {
+            loan_id: 3,
+            amount: 100,
+            fee: 0,
+            on,
+            notes: String::new(),
+            instruction: Some(crate::domain::installments::Instruction::Auto),
+            paid_with: None,
+        }
+    }
+
+    fn a_loan(client_id: i64) -> Change {
+        use crate::domain::loans::{Frequency, LoanTerms, Method};
+        use crate::domain::money::Rate;
+        let on = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        let terms = LoanTerms {
+            principal: 1_000_000,
+            rate: Rate(100_000),
+            interest_period: Frequency::Monthly,
+            frequency: Frequency::Monthly,
+            start_date: on,
+            method: Method::Declining,
+            installments: Some(5),
+            late_fee_rate: Rate(50_000),
+        };
+        let choices = crate::sync::change::LoanChoices { add_capital: 1_000_000, ..Default::default() };
+        Change::NewLoan { client_id, terms, schedule: None, notes: String::new(), choices }
+    }
+
+    fn counts(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> (usize, usize) {
+        cx.update(|_, cx| {
+            let snap = app.read(cx).store.snapshot().unwrap();
+            (snap.loans.len(), snap.payments.len())
+        })
+    }
+
+    /// One change through all four: saved here with its queue entry in one
+    /// write (C8); marked, sent and turned away for too many at once (W1);
+    /// the connection lost and back, sent again only once the cloud took
+    /// this build (C3); taken by the cloud, but the app stops before the
+    /// answer is written (B1). Returns the books after the restart, the
+    /// stand-in worker there, and what was first handed over.
+    fn through_all_four<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        cloud: &mut FakeCloud,
+        change: impl FnOnce(&Store) -> Change,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn, Queued) {
+        let (app, cx, mut handed) = linked_app(cx, dir);
+        let before = counts(&app, cx);
+        let change = cx.update(|_, cx| change(&app.read(cx).store));
+        save_change(&app, cx, change);
+        // C8: kept here and queued, together.
+        let queued = cx.update(|_, cx| app.read(cx).store.outbox_waiting().unwrap());
+        assert_eq!(queued.len(), 1);
+        let q = queued[0].clone();
+        let after = counts(&app, cx);
+        assert_eq!(after.0 + after.1, before.0 + before.1 + 1, "saved here once");
+
+        // B1: marked before it leaves.
+        let first = handed.next().expect("sent at once");
+        assert_eq!((first.business.as_str(), first.mutation), ("biz1", q.op.mutation));
+        assert!(cx.update(|_, cx| marked(&app.read(cx).store, &q.op_id)));
+        // W1: too many at once. Nothing recorded; it waits as it was.
+        first.reply.send(Outcome::Refused(serde_json::json!({ "code": "rate_limited" }))).unwrap();
+        cx.run_until_parked();
+        let (still_marked, waiting, refused) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (marked(&a.store, &q.op_id), a.store.outbox_waiting().unwrap(), a.store.outbox_refused().unwrap())
+        });
+        assert!(!still_marked && refused.is_empty());
+        assert_eq!(waiting, vec![q.clone()]);
+        assert!(handed.next().is_none(), "not sent again at once");
+
+        // C3: the cloud says this build is too old: nothing goes, even online.
+        told(&app, cx, Event::UpdateRequired { min_version: "0.99.0".into() });
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(handed.next().is_none(), "nothing sent while too old");
+        // The connection drops; back, the worker reports online only once
+        // the cloud took this build again, which lifts the notice.
+        told(&app, cx, Event::Online(false));
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(handed.next().is_none(), "nothing sent while offline");
+        told(&app, cx, Event::Online(true));
+        assert_eq!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().update_required.clone()), None);
+        let again = handed.next().expect("sent again once back");
+        assert_eq!(again.args, first.args, "the same change, with the same operation id");
+        // The cloud records it, but the app stops before the answer is written.
+        let _ = cloud.take(&again);
+        std::mem::forget(again.reply);
+        assert!(cx.update(|_, cx| marked(&app.read(cx).store, &q.op_id)), "still marked on disk");
+
+        let handed = restart(&app, cx, dir);
+        assert_eq!(counts(&app, cx), after, "the books kept it");
+        (app, cx, handed, q)
+    }
+
+    #[gpui::test]
+    fn all_four_together_a_payment_ends_recorded_once_under_its_first_operation_id(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cloud = FakeCloud::default();
+        let (app, cx, mut handed, q) = through_all_four(cx, dir.path(), &mut cloud, |_| a_payment());
+        assert_eq!(cloud.count("payments:record"), 1);
+        // After the restart it goes again, with its first operation id.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        let resent = handed.next().expect("sent again after the restart");
+        assert_eq!(resent.args["opId"].as_str(), Some(q.op_id.as_str()));
+        let answer = cloud.take(&resent);
+        resent.reply.send(answer).unwrap();
+        cx.run_until_parked();
+        let (waiting, refused) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (a.store.outbox_waiting().unwrap(), a.store.outbox_refused().unwrap())
+        });
+        assert_eq!(cloud.count("payments:record"), 1, "recorded once in the cloud");
+        assert!(waiting.is_empty() && refused.is_empty(), "done, nothing left to review");
+        assert!(handed.next().is_none(), "and never sent again");
+    }
+
+    #[gpui::test]
+    fn all_four_together_a_loan_is_never_sent_twice_and_is_kept_for_review(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cloud = FakeCloud::default();
+        let client = |s: &Store| a_loan(s.snapshot().unwrap().clients[0].id);
+        let (app, cx, mut handed, q) = through_all_four(cx, dir.path(), &mut cloud, client);
+        assert_eq!(cloud.count("loans:create"), 1);
+        // After the restart it is not sent again: the cloud may have it.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        cx.run_until_parked();
+        assert!(handed.next().is_none(), "never sent again by itself");
+        let (waiting, refused) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (a.store.outbox_waiting().unwrap(), a.store.outbox_refused().unwrap())
+        });
+        assert!(waiting.is_empty());
+        assert_eq!(refused.len(), 1);
+        assert_eq!((refused[0].op_id.as_str(), &refused[0].error), (q.op_id.as_str(), &serde_json::json!({ "code": "unknown" })));
+        assert_eq!(cloud.count("loans:create"), 1, "recorded once in the cloud");
     }
 }

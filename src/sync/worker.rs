@@ -143,6 +143,14 @@ impl Worker {
         (Self { commands, thread: None }, event_rx)
     }
 
+    /// A worker with no thread whose changes the test answers itself, as the
+    /// cloud would (`StandIn`).
+    #[cfg(test)]
+    pub(crate) fn stand_in() -> (Self, StandIn) {
+        let (commands, handed) = mpsc::unbounded_channel();
+        (Self { commands, thread: None }, StandIn(handed))
+    }
+
     /// Follows one business's books (`Event::Snapshot`).
     pub fn open(&self, business_id: &str) {
         let _ = self.commands.send(Command::Open(business_id.to_string()));
@@ -202,6 +210,34 @@ impl Worker {
         let _ = self.commands.send(Command::Stop);
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+    }
+}
+
+/// What a stand-in worker was given, for the test to answer.
+#[cfg(test)]
+pub(crate) struct StandIn(mpsc::UnboundedReceiver<Command>);
+
+/// A change handed to the cloud by a stand-in worker.
+#[cfg(test)]
+pub(crate) struct Handed {
+    pub business: String,
+    pub mutation: &'static str,
+    pub args: serde_json::Value,
+    pub reply: oneshot::Sender<Outcome>,
+}
+
+#[cfg(test)]
+impl StandIn {
+    /// The next change handed over since the last look, if any. Anything
+    /// else the app asked meanwhile (its profile, preferences…) is answered
+    /// "not sent".
+    pub(crate) fn next(&mut self) -> Option<Handed> {
+        loop {
+            match self.0.try_recv().ok()? {
+                Command::Send { business, mutation, args, reply } => return Some(Handed { business, mutation, args, reply }),
+                other => not_sent(other),
+            }
         }
     }
 }
