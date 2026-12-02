@@ -31,6 +31,10 @@ use crate::sync::wire::{Membership, Need, Role, Snapshot};
 use crate::sync::worker::{Config, Event, Worker};
 use crate::tr;
 
+/// What signing in with Google asks for on top of signing in: nothing. The
+/// Drive permission is asked for when the Owner turns Drive backups on (W9).
+const SIGN_IN_SCOPES: &[&str] = &[];
+
 /// The business this PC follows, kept in the PC's own books.
 const LINKED: &str = "cloud_business";
 /// The PC's own books went to the cloud ("done"), or the person said
@@ -684,7 +688,7 @@ impl VzApp {
             // The wait can take minutes, so it gets its own thread rather than
             // one of the app's shared ones.
             let spawned = std::thread::Builder::new().name("google-sign-in".into()).spawn(move || {
-                let result = auth::start_google(&ep2, &[crate::sync::drive::SCOPE]).and_then(|g| {
+                let result = auth::start_google(&ep2, SIGN_IN_SCOPES).and_then(|g| {
                     let opened = crate::shell::browse(&g.url).recv().unwrap_or_else(|_| Err("stopped".into()));
                     if let Err(why) = opened {
                         log::warn!("browser not opened: {why}");
@@ -2669,5 +2673,95 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(cx.update(|window, cx| window.has_active_dialog(cx)), offered, "{link:?}");
         }
+    }
+
+    // W9 (U1): Drive backups hold the whole books, so they are the Owner's,
+    // and only once the Owner turns them on.
+
+    /// Linked to biz1 as `role`, with the Google connection's Drive
+    /// permission as `connected` and these books' choice as `chosen`.
+    fn drive_app<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        role: &str,
+        connected: Option<bool>,
+        chosen: Option<&str>,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext) {
+        let (app, cx, _) = linked_app(cx, dir);
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                let mut b = replica::tests::book();
+                b["me"]["role"] = serde_json::json!(role);
+                app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+                app.store.set_pref("drive_backups", chosen).unwrap();
+                app.cloud.as_mut().unwrap().drive.connected = connected;
+            })
+        });
+        (app, cx)
+    }
+
+    /// The role, whether backups go to Drive, and whether the Drive card
+    /// says they no longer start by themselves.
+    fn drive_state(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> (Option<Role>, bool, bool) {
+        cx.update(|_, cx| {
+            let a = app.read(cx);
+            (a.role(), a.drive_on(), a.drive_was_automatic())
+        })
+    }
+
+    #[gpui::test]
+    fn drive_backups_wait_for_the_owner_to_turn_them_on(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        // On by themselves before: Google connected, never chosen.
+        let (app, cx) = drive_app(cx, dir.path(), "owner", Some(true), None);
+        assert_eq!(drive_state(&app, cx), (Some(Role::Owner), false, true));
+        for (chosen, on) in [(Some("on"), true), (Some("off"), false)] {
+            cx.update(|_, cx| app.update(cx, |app, _| app.store.set_pref("drive_backups", chosen).unwrap()));
+            assert_eq!(drive_state(&app, cx), (Some(Role::Owner), on, false), "{chosen:?}");
+        }
+        // Never connected and never chosen: off, with nothing to explain.
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                app.store.set_pref("drive_backups", None).unwrap();
+                app.cloud.as_mut().unwrap().drive.connected = Some(false);
+            })
+        });
+        assert_eq!(drive_state(&app, cx), (Some(Role::Owner), false, false));
+    }
+
+    #[gpui::test]
+    fn only_the_owner_backs_up_to_drive(cx: &mut gpui::TestAppContext) {
+        let roles = [("admin", Role::Admin), ("manager", Role::Manager), ("accountant", Role::Accountant), ("collector", Role::Collector)];
+        for (role, read) in roles {
+            let dir = tempfile::tempdir().unwrap();
+            // Turned on on this PC before, with Google connected.
+            let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("on"));
+            assert_eq!(drive_state(&app, cx), (Some(read), false, false), "{role}");
+        }
+    }
+
+    #[gpui::test]
+    fn only_the_owner_can_turn_drive_backups_on(cx: &mut gpui::TestAppContext) {
+        for (role, turned_on) in [("owner", true), ("admin", false), ("collector", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("off"));
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    // Stops before the upload itself: there is no Google here.
+                    app.cloud.as_mut().unwrap().drive.uploading = true;
+                    app.turn_on_drive(window, cx);
+                })
+            });
+            let chosen = cx.update(|_, cx| app.read(cx).store.pref("drive_backups").unwrap());
+            assert_eq!(chosen.as_deref(), Some(if turned_on { "on" } else { "off" }), "{role}");
+        }
+    }
+
+    /// Signing in with Google asks for nothing on top of signing in; the
+    /// Drive permission is asked for when the Owner turns Drive backups on.
+    #[test]
+    fn google_sign_in_asks_for_no_drive_permission() {
+        assert!(!SIGN_IN_SCOPES.contains(&crate::sync::drive::SCOPE));
+        assert!(SIGN_IN_SCOPES.is_empty());
     }
 }

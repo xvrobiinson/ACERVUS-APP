@@ -1,11 +1,11 @@
 //! Backups to the person's Google Drive, the "cloud backup" (the Drive work
-//! itself is in `sync::drive`). On by themselves for an account whose Google
-//! connection has the `drive.file` permission: signing in with Google asks
-//! for it on the same Google page. Anyone else (an emailed-code account, or
-//! someone who unticked it) can "Connect Google Drive", which adds it in the
-//! browser. A backup goes up right away, every day after that, and after
-//! each "Back up database". Turning it off, and the last upload, are kept
-//! in the books open on this PC.
+//! itself is in `sync::drive`). A backup holds the whole books, so only the
+//! business's Owner makes them (W9, U1), and only once they turn them on for
+//! that business's books on this PC: "Turn on" asks Google for the
+//! `drive.file` permission then (signing in doesn't). A backup goes up right
+//! away, every day after that, and after each "Back up database". The
+//! choice, and the last upload, are kept in the books open on this PC (one
+//! file per business). The server's own check is S13's token gate.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,10 +18,11 @@ use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
 use crate::sync::drive::{self, DriveError, Uploaded};
 use crate::sync::vault;
+use crate::sync::wire::Need;
 use crate::tr;
 
-/// "on" or "off" once the person chose for these books; unset follows the
-/// Google connection.
+/// "on" or "off" once the Owner chose for these books; unset is off (before
+/// W9 it followed the Google connection).
 const ON: &str = "drive_backups";
 /// The backups folder's Drive id.
 const FOLDER: &str = "drive_folder";
@@ -48,14 +49,25 @@ pub(crate) struct Drive {
 }
 
 impl VzApp {
-    /// Whether backups go to Drive: as chosen for these books, or else
-    /// whenever the Google connection has the Drive permission.
+    /// Whether this person may back the books up to Drive: the business's
+    /// Owner only, as the cloud tells this PC.
+    pub(crate) fn drive_allowed(&self) -> bool {
+        self.role().is_some_and(|r| r.allows(Need::Owner))
+    }
+
+    /// Whether backups go to Drive: for the Owner, once turned on for these
+    /// books.
     pub(crate) fn drive_on(&self) -> bool {
-        match self.store.pref(ON).ok().flatten().as_deref() {
-            Some("on") => true,
-            Some(_) => false,
-            None => self.cloud.as_ref().is_some_and(|c| c.drive.connected == Some(true)),
-        }
+        self.drive_allowed() && self.store.pref(ON).ok().flatten().as_deref() == Some("on")
+    }
+
+    /// An Owner whose backups went up by themselves before W9 (Google
+    /// connected, never chosen): the Drive card says they now wait to be
+    /// turned on, until the Owner chooses.
+    pub(crate) fn drive_was_automatic(&self) -> bool {
+        self.drive_allowed()
+            && self.store.pref(ON).ok().flatten().is_none()
+            && self.cloud.as_ref().is_some_and(|c| c.drive.connected == Some(true))
     }
 
     /// Asks the cloud whether the Google connection has the Drive permission.
@@ -100,6 +112,9 @@ impl VzApp {
     /// Turns Drive backups on: the browser asks Google for the permission,
     /// then the first backup goes up.
     pub(crate) fn turn_on_drive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drive_allowed() {
+            return;
+        }
         let Some(c) = &mut self.cloud else { return };
         if c.drive.linking.is_some() {
             return;
@@ -148,11 +163,16 @@ impl VzApp {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
+                // Still the Owner after the wait in the browser.
+                let allowed = app.drive_allowed();
                 let Some(c) = &mut app.cloud else { return };
                 c.drive.linking = None;
                 match result {
                     Ok(()) => {
                         c.drive.connected = Some(true);
+                        if !allowed {
+                            return cx.notify();
+                        }
                         if let Err(e) = app.store.set_pref(ON, Some("on")) {
                             log::error!("Drive backups not turned on: {e:#}");
                         }
@@ -188,6 +208,10 @@ impl VzApp {
 
     /// The daily backup, when it's due (called every minute).
     pub(crate) fn maybe_drive_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Others never ask the cloud for a Google token.
+        if !self.drive_allowed() {
+            return;
+        }
         let Some(c) = &self.cloud else { return };
         if c.online && c.drive.connected.is_none() {
             return self.check_drive(window, cx);
@@ -209,6 +233,9 @@ impl VzApp {
     /// Sends a backup of the books open on this PC to Drive now. `quiet`
     /// (the daily one) shows no message unless it fails.
     pub(crate) fn drive_backup(&mut self, quiet: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drive_allowed() {
+            return;
+        }
         let name = self.default_backup_name();
         let Some(c) = &mut self.cloud else { return };
         if c.drive.uploading {

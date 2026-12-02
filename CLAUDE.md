@@ -45,9 +45,10 @@ open, the business welcome (`ui/screens/welcome.rs`) lets the person create
 one, accept an invitation or choose; the business name in the header switches businesses. Books
 kept only on a PC are offered once per sign-in to move into a new business
 (`sync::import`, the same mapping as the PWA's import script). Backups: Google
-Drive copies (the "cloud backup", `app::drive`) are on for an account whose
-Google connection has `drive.file` (Google sign-in asks for it), unless
-turned off for those books; others "Connect Google Drive". A daily copy also
+Drive copies (the "cloud backup", `app::drive`) are the business's Owner's
+only (`Need::Owner`, B3 W9) and off until the Owner turns them on for that
+business's books on that PC; "Turn on" asks Google for `drive.file` (Google
+sign-in no longer does). Others see that only the Owner backs up to Drive. A daily copy also
 goes to the backups folder (`acervus-daily-<business>-…`, newest 7 kept).
 Updates: signed in and online, the app asks the Acervus site
 (`/download/windows/info`) for the newest version every 6 hours

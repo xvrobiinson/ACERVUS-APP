@@ -299,9 +299,9 @@ impl VzApp {
             .into_any_element()
     }
 
-    /// Backups to Google Drive: off with a "Turn on" button, waiting for the
-    /// browser, or on with the last upload and "Back up now". The long
-    /// explanation shows only while Drive isn't connected.
+    /// Backups to Google Drive: the Owner's only; off with a "Turn on"
+    /// button, waiting for the browser, or on with the last upload and "Back
+    /// up now". The long explanation shows only while Drive isn't connected.
     fn drive_settings(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(c) = &self.cloud else { return div().into_any_element() };
         let d = &c.drive;
@@ -309,7 +309,15 @@ impl VzApp {
         let error = d.error.clone().map(|e| div().typeset(text::CAPTION).text_color(p.negative).child(e));
         let small = |s: String| div().typeset(text::CAPTION).text_color(p.muted).child(s);
         let card = Self::sync_card(p).child(title);
-        let card = if d.linking.is_some() {
+        let card = if !self.drive_allowed() {
+            card.child(small(
+                t(
+                    "Only the business's Owner can back up to Google Drive.",
+                    "Solo el dueño del negocio puede hacer copias en Google Drive.",
+                )
+                .to_string(),
+            ))
+        } else if d.linking.is_some() {
             card.child(small(
                 t(
                     "Finish in your browser: choose your Google account and allow access to the files this app creates.",
@@ -333,7 +341,15 @@ impl VzApp {
             )
         } else if !self.drive_on() {
             let connected = d.connected == Some(true);
-            let (words, label) = if connected {
+            let (words, label) = if self.drive_was_automatic() {
+                (
+                    t(
+                        "Drive backups are now off until you turn them on. Turn them on to keep a copy of these books in your Google Drive every day.",
+                        "Las copias en Google Drive ahora están desactivadas hasta que las actives. Actívalas para guardar una copia de estos registros en tu Google Drive cada día.",
+                    ),
+                    t("Turn on", "Activar"),
+                )
+            } else if connected {
                 (
                     t(
                         "Off for these books. Turn it on to keep a copy in your Google Drive every day.",
