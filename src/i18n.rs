@@ -227,7 +227,10 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, files);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs") {
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    && !path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s == "tests" || s.starts_with("tests_"))
+                {
+                    // Test modules kept in their own files (`tests.rs`, `tests_….rs`) aren't the app.
                     files.push(path);
                 }
             }
@@ -237,8 +240,7 @@ mod tests {
         let (mut missing, mut empty) = (Vec::new(), Vec::new());
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            let source = source.split("#[cfg(test)]").next().unwrap();
-            for (en, es) in texts_in(source) {
+            for (en, es) in texts_in(app_part(&source)) {
                 if en.trim().is_empty() || es.trim().is_empty() {
                     empty.push(en.clone());
                 }
@@ -419,6 +421,29 @@ mod tests {
         None
     }
 
+    /// The part of a file the app is built from: everything before its
+    /// test module (`#[cfg(test)]`, then `mod … {`), which comes last. A
+    /// test-only helper or a `mod tests_…;` kept in its own file is read on.
+    fn app_part(source: &str) -> &str {
+        for (at, attribute) in source.match_indices("#[cfg(test)]") {
+            let mut rest = source[at + attribute.len()..].trim_start();
+            // Other attributes on the same item.
+            while rest.starts_with("#[") {
+                let Some(end) = rest.find(']') else { break };
+                rest = rest[end + 1..].trim_start();
+            }
+            for visibility in ["pub(crate) ", "pub(super) ", "pub "] {
+                rest = rest.strip_prefix(visibility).unwrap_or(rest);
+            }
+            let Some(name) = rest.strip_prefix("mod ") else { continue };
+            let after = name.trim_start().trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
+            if after.trim_start().starts_with('{') {
+                return &source[..at];
+            }
+        }
+        source
+    }
+
     fn english(source: &str) -> Vec<String> {
         let mut found: Vec<String> = texts_in(source).into_iter().map(|(en, _)| en).collect();
         found.sort();
@@ -467,6 +492,35 @@ mod tests {
         assert_eq!(english(source), ["Joined here", "Say \"yes\"", "Two\nlines", "row", "rows"]);
         let spanish: Vec<String> = texts_in(source).into_iter().map(|(_, es)| es).collect();
         assert!(spanish.contains(&"Di \"sí\"".to_string()) && spanish.contains(&"Unido aquí".to_string()), "{spanish:?}");
+    }
+
+    /// A test-only helper in the middle of a file, or a test module kept in
+    /// its own file, doesn't hide the texts after it; a test module's own
+    /// texts aren't the app's.
+    #[test]
+    fn the_scan_reads_past_test_only_items() {
+        let source = r#"
+            t("Before", "Antes");
+            #[cfg(test)]
+            pub(crate) fn error_text(&self) -> Option<String> { None }
+            t("After a helper", "Tras una ayuda");
+            #[cfg(test)]
+            impl StandIn {
+                fn next(&mut self) {}
+            }
+            t("After an impl", "Tras un impl");
+            #[cfg(test)]
+            mod tests_clients;
+            t("After a module file", "Tras un archivo");
+            #[cfg(test)]
+            pub(crate) mod tests {
+                t("Test only", "Solo prueba");
+            }
+        "#;
+        assert_eq!(english(app_part(source)), ["After a helper", "After a module file", "After an impl", "Before"]);
+        // The test module is the file's last item: whatever follows it is cut too.
+        let attributes = "t(\"Kept\", \"Queda\");\n#[cfg(test)]\n#[allow(dead_code)]\nmod tests {\n t(\"Gone\", \"Fuera\");\n}\nt(\"After the tests\", \"Tras las pruebas\");\n";
+        assert_eq!(english(app_part(attributes)), ["Kept"]);
     }
 
     #[test]
