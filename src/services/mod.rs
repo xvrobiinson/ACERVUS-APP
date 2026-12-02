@@ -459,6 +459,14 @@ impl Store {
         outbox::finish(&self.conn, q, outcome)
     }
 
+    pub fn outbox_mark_sent(&mut self, op_id: &str) -> Result<()> {
+        outbox::mark_sent(&self.conn, op_id)
+    }
+
+    pub fn outbox_recover(&mut self) -> Result<bool> {
+        outbox::recover(&self.conn)
+    }
+
     pub fn outbox_retry(&mut self, op_id: &str, args: Option<&serde_json::Value>) -> Result<()> {
         outbox::retry(&self.conn, op_id, args)
     }

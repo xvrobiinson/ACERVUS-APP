@@ -200,11 +200,16 @@ fn record_answer(
     if now == Some(sent_for) {
         return current.outbox_finish(q, outcome).map(Recorded::Here);
     }
-    // Never sent: nothing to write, so the other books aren't opened.
-    if *outcome == Outcome::NotSent {
-        return Ok(Recorded::Elsewhere(false));
-    }
+    // Every answer is written, "not sent" too: it clears the change's mark
+    // there, so it isn't taken for lost later.
     books_of(sent_for)?.outbox_finish(q, outcome).map(Recorded::Elsewhere)
+}
+
+/// The worker's answer to a sent change. A reply that never came means the
+/// worker stopped, maybe with the change already on its way: a lost answer,
+/// never "not sent" (only the worker says that, when it didn't send).
+fn arrived(answer: Result<Outcome, futures::channel::oneshot::Canceled>) -> Outcome {
+    answer.unwrap_or(Outcome::NoAnswer)
 }
 
 /// What a new list of businesses means for this PC. A removal is worked
@@ -1287,12 +1292,31 @@ impl VzApp {
         if !self.settle_unwritten(&business) {
             return;
         }
-        let Some(c) = &mut self.cloud else { return };
+        // Nothing is on its way, so a change still marked as sent lost its
+        // answer when the app stopped (B1): sent again only when the cloud
+        // records it once, otherwise kept for a person.
+        match self.store.outbox_recover() {
+            Ok(put_aside) => {
+                if put_aside {
+                    cx.notify();
+                }
+            }
+            Err(e) => {
+                log::error!("changes on their way when the app stopped weren't checked: {e:#}");
+                return;
+            }
+        }
         let Some(q) = self.store.outbox_waiting().ok().and_then(|w| w.into_iter().next()) else { return };
+        // Marked in its own books before it leaves.
+        if let Err(e) = self.store.outbox_mark_sent(&q.op_id) {
+            log::error!("change {} ({}) not sent: {e:#}", q.op_id, q.op.mutation);
+            return;
+        }
+        let Some(c) = &mut self.cloud else { return };
         c.sending = true;
         let answer = c.worker.send(&business, &q);
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = answer.await.unwrap_or(Outcome::NotSent);
+            let outcome = arrived(answer.await);
             let _ = this.update_in(cx, |app, window, cx| {
                 app.answer_arrived(&business, &q, outcome, |id| replica::path_for(id).and_then(Store::open), window, cx);
             });
@@ -1822,5 +1846,104 @@ mod tests {
         assert_eq!(undo_lookup(&answered, "op1", Some("b")), Lookup::Elsewhere);
         assert_eq!(undo_lookup(&answered, "op1", None), Lookup::Elsewhere);
         assert_eq!(undo_lookup(&answered, "op9", Some("b")), Lookup::NotYet);
+    }
+
+    // ----- B1: a change marked as sent survives a restart -------------------
+
+    fn marked(store: &Store, op_id: &str) -> bool {
+        store.conn().query_row("SELECT sent_at IS NOT NULL FROM outbox WHERE op_id = ?1", [op_id], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_not_sent_answer_for_another_business_clears_its_mark_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (b, _) = books_with_a_payment(dir.path(), "b");
+        Store::open(a.clone()).unwrap().outbox_mark_sent(&sent.op_id).unwrap();
+        let mut open_now = Store::open(b).unwrap();
+        let opened = |id: &str| Store::open(dir.path().join(format!("{id}.db")));
+        record_answer(&mut open_now, Some("b"), "a", &sent, &Outcome::NotSent, opened).unwrap();
+        assert!(!marked(&Store::open(a.clone()).unwrap(), &sent.op_id), "it never left, so it isn't taken for lost");
+        assert_eq!(waiting(&a), [sent.op_id]);
+    }
+
+    #[test]
+    fn a_reply_that_never_came_is_taken_as_lost_not_as_never_sent() {
+        assert_eq!(arrived(Err(futures::channel::oneshot::Canceled)), Outcome::NoAnswer);
+        assert_eq!(arrived(Ok(Outcome::NotSent)), Outcome::NotSent);
+    }
+
+    /// Signed in with business "b" open on the books in `dir`, with these
+    /// changes queued there.
+    fn queued_in_b<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        kinds: &[&'static str],
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, Vec<Queued>) {
+        let (app, cx) = signed_in(cx, dir, &["b"], "b");
+        let queued = cx.update(|_, cx| {
+            let a = app.read(cx);
+            kinds
+                .iter()
+                .map(|k| outbox::push(a.store.conn(), Op { mutation: k, args: serde_json::json!({ "amount": 100 }) }).unwrap())
+                .collect()
+        });
+        (app, cx, queued)
+    }
+
+    #[gpui::test]
+    fn a_change_is_marked_in_its_books_before_it_is_sent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["loans:create"]);
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(cx.update(|_, cx| marked(&app.read(cx).store, &queued[0].op_id)), "marked before the worker has it");
+        // This worker never sends: the answer says so, and the mark goes.
+        cx.run_until_parked();
+        let (still_marked, waiting) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (marked(&a.store, &queued[0].op_id), a.store.outbox_waiting().unwrap())
+        });
+        assert!(!still_marked);
+        assert_eq!(waiting, queued);
+    }
+
+    #[gpui::test]
+    fn after_a_restart_a_loan_is_kept_for_review_and_a_payment_goes_again(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["loans:create", "payments:record"]);
+        let (loan, pay) = (queued[0].clone(), queued[1].clone());
+        // Both were on their way when the app last stopped.
+        cx.update(|_, cx| {
+            let a = app.read(cx);
+            a.store.conn().execute("UPDATE outbox SET sent_at = 'x'", []).unwrap();
+        });
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        let (refused, waiting, pay_marked) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (a.store.outbox_refused().unwrap(), a.store.outbox_waiting().unwrap(), marked(&a.store, &pay.op_id))
+        });
+        assert_eq!(refused.len(), 1);
+        assert_eq!((refused[0].op_id.as_str(), &refused[0].error), (loan.op_id.as_str(), &serde_json::json!({ "code": "unknown" })));
+        assert_eq!(waiting, vec![pay.clone()], "the payment goes again, with its first operation id");
+        assert!(pay_marked, "and is marked again as it leaves");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| app.read(cx).store.outbox_waiting().unwrap()), vec![pay]);
+    }
+
+    #[gpui::test]
+    fn a_change_that_cant_be_marked_is_not_sent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["loans:create"]);
+        // The books can be read but not written.
+        cx.update(|_, cx| app.read(cx).store.conn().execute_batch("PRAGMA query_only = ON;").unwrap());
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(!cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().sending), "nothing handed to the worker");
+        cx.update(|_, cx| app.read(cx).store.conn().execute_batch("PRAGMA query_only = OFF;").unwrap());
+        let (still_marked, waiting) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (marked(&a.store, &queued[0].op_id), a.store.outbox_waiting().unwrap())
+        });
+        assert!(!still_marked);
+        assert_eq!(waiting, queued, "it waits as it was");
     }
 }

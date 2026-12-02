@@ -137,35 +137,43 @@ impl Worker {
     }
 
     /// Sends a queued change of `business`'s books. The answer arrives on
-    /// the returned channel: `Outcome::NotSent` when offline, or when the
-    /// worker no longer follows that business (a closed channel means the
-    /// same: the worker stopped first).
+    /// the returned channel: `Outcome::NotSent` when offline, when the worker
+    /// no longer follows that business, or when it has stopped. A channel
+    /// closed without an answer means it may have left (a lost answer).
     pub fn send(&self, business: &str, q: &Queued) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
         let business = business.to_string();
-        let _ = self.commands.send(Command::Send { business, mutation: q.op.mutation, args: q.op.args.clone(), reply });
+        self.give(Command::Send { business, mutation: q.op.mutation, args: q.op.args.clone(), reply });
         rx
+    }
+
+    /// Hands a command to the worker; one it can no longer take (it stopped)
+    /// is answered at once: nothing in it was sent.
+    fn give(&self, command: Command) {
+        if let Err(mpsc::error::SendError(command)) = self.commands.send(command) {
+            not_sent(command);
+        }
     }
 
     /// Calls a mutation that isn't a change to the open business's books
     /// (creating or deleting a business), with `args` as given.
     pub fn call(&self, mutation: &'static str, args: serde_json::Value) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
-        let _ = self.commands.send(Command::Call { mutation, args, reply });
+        self.give(Command::Call { mutation, args, reply });
         rx
     }
 
     /// Reads a query once (the team screen), with `args` as given.
     pub fn query(&self, name: &'static str, args: serde_json::Value) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
-        let _ = self.commands.send(Command::Ask { kind: Ask::Query, name, args, reply });
+        self.give(Command::Ask { kind: Ask::Query, name, args, reply });
         rx
     }
 
     /// Runs an action (sending an invitation), with `args` as given.
     pub fn action(&self, name: &'static str, args: serde_json::Value) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
-        let _ = self.commands.send(Command::Ask { kind: Ask::Action, name, args, reply });
+        self.give(Command::Ask { kind: Ask::Action, name, args, reply });
         rx
     }
 
@@ -436,6 +444,18 @@ async fn connect(config: &Config, out: &events::UnboundedSender<Event>) -> Optio
     }
 }
 
+/// Answers a command that was never carried out: a change in it never left.
+/// (A reply dropped without an answer means it may have left: the app takes
+/// that as a lost answer.)
+fn not_sent(command: Command) {
+    match command {
+        Command::Send { reply, .. } | Command::Call { reply, .. } | Command::Ask { reply, .. } => {
+            let _ = reply.send(Outcome::NotSent);
+        }
+        Command::Open(_) | Command::Download(_) | Command::Stop => {}
+    }
+}
+
 async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiver<Command>, out: events::UnboundedSender<Event>) {
     let send = |e: Event| {
         let _ = out.unbounded_send(e);
@@ -451,8 +471,8 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
             cmd = commands.recv() => match cmd {
                 None | Some(Command::Stop) => return,
                 Some(Command::Open(id)) => wanted = Some(id),
-                // A change can't be sent yet; dropping the reply says so.
-                Some(_) => {}
+                // Nothing can be sent yet.
+                Some(other) => not_sent(other),
             },
         }
     };
@@ -583,6 +603,28 @@ mod tests {
 
     // An address with no scheme: ureq refuses it before any network call and its own text repeats it.
     const SECRET_URL: &str = "/storage/SECRETKEY?token=SECRETTOKEN";
+
+    fn a_change() -> Queued {
+        let op = super::super::change::Op { mutation: "loans:create", args: serde_json::json!({ "principal": 100 }) };
+        Queued { op_id: "desktop-1".into(), op }
+    }
+
+    #[test]
+    fn a_change_given_to_a_stopped_worker_comes_back_not_sent() {
+        let (worker, _) = Worker::offline();
+        let answer = futures::executor::block_on(worker.send("b1", &a_change()));
+        assert_eq!(answer, Ok(Outcome::NotSent), "it never left, so it simply waits");
+    }
+
+    #[test]
+    fn a_change_before_the_connection_comes_back_not_sent() {
+        let (reply, answer) = oneshot::channel();
+        not_sent(Command::Send { business: "b1".into(), mutation: "loans:create", args: serde_json::json!({}), reply });
+        assert_eq!(futures::executor::block_on(answer), Ok(Outcome::NotSent));
+        let (reply, answer) = oneshot::channel();
+        not_sent(Command::Call { mutation: "businesses:create", args: serde_json::json!({}), reply });
+        assert_eq!(futures::executor::block_on(answer), Ok(Outcome::NotSent));
+    }
 
     #[test]
     fn a_failed_download_never_repeats_the_address() {
