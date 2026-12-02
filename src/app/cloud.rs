@@ -2437,6 +2437,202 @@ mod tests {
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "no offer");
     }
 
+    // ----- W8 (S6): the two-step restore ----------------------------------
+
+    /// Signed in to "biz1" as its Owner, its worker a stand-in, with the
+    /// restore form open on a backup of these books. The books are in
+    /// `dir/data`, so the safety copies go to `dir/backups`, never outside.
+    fn restoring<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn, gpui::Entity<crate::ui::forms::restore::RestoreForm>) {
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let (app, cx, handed) = linked_app(cx, &data);
+        let backup = dir.join("backup.db");
+        let form = cx.update(|window, cx| {
+            app.read(cx).store.backup_to(&backup).unwrap();
+            let weak = app.downgrade();
+            cx.new(|cx| {
+                crate::ui::forms::restore::RestoreForm::new(
+                    weak,
+                    backup,
+                    "biz1".into(),
+                    "Préstamos Uno".into(),
+                    crate::sync::import::Counts::default(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        (app, cx, handed, form)
+    }
+
+    /// The preview the cloud is asked for, answered with `answer`.
+    fn previewed(handed: &mut StandIn, cx: &mut gpui::VisualTestContext, answer: Outcome) -> serde_json::Value {
+        let ask = handed.next_ask().expect("the preview is asked for");
+        assert_eq!(ask.mutation, "imports:restorePreview");
+        let args = ask.args.clone();
+        let _ = ask.reply.send(answer);
+        cx.run_until_parked();
+        args
+    }
+
+    /// The name typed and Restore pressed.
+    fn press_restore(form: &gpui::Entity<crate::ui::forms::restore::RestoreForm>, cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, cx| {
+            let input = form.read(cx).confirm.clone();
+            input.update(cx, |s, cx| s.set_value("Préstamos Uno", window, cx));
+            form.update(cx, |f, cx| f.submit(window, cx));
+        });
+        cx.run_until_parked();
+    }
+
+    fn form_says(form: &gpui::Entity<crate::ui::forms::restore::RestoreForm>, cx: &mut gpui::VisualTestContext) -> String {
+        cx.update(|_, cx| form.read(cx).error_text()).unwrap_or_default()
+    }
+
+    /// S6: the cloud works out the changes first; the restore sends them
+    /// back unchanged with the backup's business and an operation id.
+    #[gpui::test]
+    fn a_restore_is_previewed_then_sent_with_what_the_owner_saw(cx: &mut gpui::TestAppContext) {
+        use crate::sync::restore::tests::answer;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed, form) = restoring(cx, dir.path());
+        let args = previewed(&mut handed, cx, Outcome::Accepted(answer(0)));
+        assert_eq!(args["businessId"], "biz1");
+        assert!(args["book"]["loans"].is_array());
+        press_restore(&form, cx);
+        let call = handed.next_call().expect("the restore is sent");
+        assert_eq!(call.mutation, "imports:restoreBook");
+        assert_eq!(call.args["acknowledged"], answer(0)["changes"]);
+        assert_eq!(call.args["book"], args["book"], "the same backup as previewed");
+        assert_eq!((call.args["bookBusinessId"].as_str(), call.args["bookFormat"].as_i64()), (Some("biz1"), Some(2)));
+        assert_eq!(call.args["confirmName"], "Préstamos Uno");
+        assert!(call.args["opId"].as_str().is_some_and(|id| !id.is_empty()));
+        let _ = call.reply.send(Outcome::Accepted(serde_json::json!({ "copyId": "c1", "duplicate": false })));
+        cx.run_until_parked();
+        let said = app.read_with(cx, |a, _| a.toasts.borrow().shown.iter().map(|t| t.1.to_string()).collect::<Vec<_>>());
+        assert!(said.iter().any(|t| t.starts_with("Restored.")), "{said:?}");
+        let copies = std::fs::read_dir(dir.path().join("backups")).unwrap().count();
+        assert_eq!(copies, 1, "a copy of the books as they were, first");
+    }
+
+    /// A lost answer may mean it was restored: trying again sends the same
+    /// operation id, so the cloud returns the first result instead of
+    /// restoring twice.
+    #[gpui::test]
+    fn a_lost_answer_is_tried_again_with_the_same_operation_id(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Accepted(crate::sync::restore::tests::answer(0)));
+        press_restore(&form, cx);
+        let first = handed.next_call().expect("sent");
+        let op_id = first.args["opId"].clone();
+        drop(first);
+        cx.run_until_parked();
+        assert!(form_says(&form, cx).contains("won't be done twice"), "{}", form_says(&form, cx));
+        press_restore(&form, cx);
+        let again = handed.next_call().expect("sent again");
+        assert_eq!(again.args["opId"], op_id);
+        assert!(handed.next_ask().is_none(), "not previewed again");
+    }
+
+    /// The books changed after the preview: the cloud refuses (`stale`),
+    /// the form previews again, and the next restore acknowledges the new
+    /// changes.
+    #[gpui::test]
+    fn books_changed_since_the_preview_are_previewed_again(cx: &mut gpui::TestAppContext) {
+        use crate::sync::restore::tests::answer;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Accepted(answer(0)));
+        press_restore(&form, cx);
+        let first = handed.next_call().expect("sent");
+        let op_id = first.args["opId"].clone();
+        let _ = first.reply.send(Outcome::Refused(serde_json::json!({ "code": "stale", "field": "acknowledged" })));
+        cx.run_until_parked();
+        assert!(form_says(&form, cx).contains("changed after you reviewed"), "{}", form_says(&form, cx));
+        let mut newer = answer(0);
+        newer["changes"]["clients"]["back"] = serde_json::json!([11]);
+        previewed(&mut handed, cx, Outcome::Accepted(newer.clone()));
+        press_restore(&form, cx);
+        let again = handed.next_call().expect("sent again");
+        assert_eq!(again.args["acknowledged"], newer["changes"]);
+        assert_eq!(again.args["opId"], op_id, "nothing was restored under it");
+    }
+
+    /// Refused for something a fresh look settles: the backup is read again
+    /// (for today's date) and previewed again, and the next restore goes
+    /// with the same operation id (nothing was restored under it).
+    /// `says` while it looks again; after a clean look the message stays
+    /// only if `kept`.
+    fn refused_then_previewed_again(cx: &mut gpui::TestAppContext, refusal: serde_json::Value, says: &str, kept: bool) {
+        use crate::sync::restore::tests::answer;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Accepted(answer(0)));
+        press_restore(&form, cx);
+        let first = handed.next_call().expect("sent");
+        let op_id = first.args["opId"].clone();
+        let _ = first.reply.send(Outcome::Refused(refusal));
+        cx.run_until_parked();
+        if kept {
+            assert!(form_says(&form, cx).contains(says), "{}", form_says(&form, cx));
+        }
+        previewed(&mut handed, cx, Outcome::Accepted(answer(0)));
+        assert_eq!(form_says(&form, cx).contains(says), kept, "{}", form_says(&form, cx));
+        press_restore(&form, cx);
+        assert_eq!(handed.next_call().expect("sent again").args["opId"], op_id);
+    }
+
+    #[gpui::test]
+    fn a_restore_refused_because_the_day_changed_reads_the_backup_again(cx: &mut gpui::TestAppContext) {
+        refused_then_previewed_again(cx, serde_json::json!({ "code": "import_stale" }), "The day changed", true);
+    }
+
+    #[gpui::test]
+    fn a_restore_refused_for_a_waiting_collector_payment_looks_again(cx: &mut gpui::TestAppContext) {
+        let refusal = serde_json::json!({ "code": "invalid", "field": "book", "reason": "collector_payment_waiting" });
+        // The preview says it again while one still waits; this one found none.
+        refused_then_previewed_again(cx, refusal, "waiting for confirmation", false);
+    }
+
+    /// Collector payments waiting: the Owner is told to decide them first,
+    /// and nothing is sent.
+    #[gpui::test]
+    fn waiting_collector_payments_stop_the_restore_before_sending(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Accepted(crate::sync::restore::tests::answer(2)));
+        assert!(form_says(&form, cx).contains("waiting for confirmation"), "{}", form_says(&form, cx));
+        press_restore(&form, cx);
+        assert!(handed.next_call().is_none());
+    }
+
+    /// While restores are suspended the preview says so and nothing can be
+    /// sent.
+    #[gpui::test]
+    fn a_suspended_restore_says_so_and_sends_nothing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Refused(serde_json::json!({ "code": "conflict", "reason": "restore_suspended" })));
+        assert!(form_says(&form, cx).contains("isn't available yet"), "{}", form_says(&form, cx));
+        press_restore(&form, cx);
+        assert!(handed.next_call().is_none());
+    }
+
+    #[gpui::test]
+    fn a_preview_of_an_unknown_shape_is_never_acknowledged(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, cx, mut handed, form) = restoring(cx, dir.path());
+        previewed(&mut handed, cx, Outcome::Accepted(serde_json::json!({ "waiting": 0 })));
+        assert!(!form_says(&form, cx).is_empty());
+        press_restore(&form, cx);
+        assert!(handed.next_call().is_none());
+    }
+
     /// The answer is lost (the connection dropped): nothing is marked as
     /// moved, no business opens, and Move can be tried again.
     #[gpui::test]

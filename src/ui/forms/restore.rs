@@ -1,11 +1,14 @@
 //! Restoring a backup of a cloud business: the backup's books replace the
-//! business's in the cloud, for every phone and PC (admins only). Before the
-//! name is typed the dialog says what it means: what the books hold now and
-//! in the backup, that everything recorded after the backup is lost, and
-//! what stays (the team, invitations, settings, logo, each client's
-//! collector and ID photo). A copy of the books as they are now goes to the
-//! backups folder first, and the cloud checks the backup like an import:
-//! if anything doesn't add up, nothing changes.
+//! business's in the cloud, for every phone and PC (the Owner only). The
+//! safe restore (S6) has two steps. First the cloud works out what the
+//! backup would change and the dialog shows it: what leaves, comes back or
+//! changes in the money records, which clients leave or come back, and what
+//! stays (the team, invitations, settings, logo, each client's collector and
+//! ID photo). Then, once the name is typed, the restore sends those changes
+//! back unchanged with one operation id: the cloud refuses if the books
+//! changed since (the dialog then shows the new changes), and a retry after
+//! a lost answer never restores twice. A copy of the books as they are now
+//! goes to the backups folder first, and the cloud keeps its own copy.
 
 use std::path::PathBuf;
 
@@ -13,16 +16,33 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::json;
 
 use super::{danger_footer, error_banner, field, value};
 use crate::app::VzApp;
 use crate::i18n::t;
-use crate::sync::import::{self, Counts, Prepared};
+use crate::sync::import::{self, Counts};
 use crate::sync::outbox::Outcome;
+use crate::sync::restore::{Kind, Preview, Side};
 use crate::sync::wire::Role;
 use crate::tr;
+use crate::ui::kit::Button;
 use crate::ui::theme::{RADIUS_CONTROL, Typeset as _, palette, space, text};
+
+/// Where the two steps are.
+enum Step {
+    /// Reading the backup and asking the cloud what it would change.
+    Checking,
+    /// The cloud didn't say (no connection, suspended, too large…).
+    Unchecked,
+    /// The changes the Owner sees, and the prepared backup they belong to.
+    Ready { args: serde_json::Value, preview: Preview, shown: Vec<Section> },
+}
+
+/// One list as the Owner reads it.
+struct Section {
+    heading: String,
+    rows: Vec<String>,
+}
 
 pub struct RestoreForm {
     app: WeakEntity<VzApp>,
@@ -35,6 +55,9 @@ pub struct RestoreForm {
     backup: Counts,
     /// Why this backup can't be restored here, if it can't.
     problem: Option<String>,
+    step: Step,
+    /// One per restore: a retry sends it again, so it is done once.
+    op_id: String,
     pub confirm: Entity<InputState>,
     busy: bool,
     error: Option<String>,
@@ -44,6 +67,80 @@ pub struct RestoreForm {
 /// When `path` was last written, in local time.
 fn made_on(path: &std::path::Path) -> Option<chrono::DateTime<chrono::Local>> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok().map(chrono::DateTime::from)
+}
+
+/// The heading of one list.
+fn heading(kind: Kind, side: Side, n: usize) -> String {
+    match (kind, side) {
+        (Kind::Payments, Side::Leave) => tr!("Payments that leave ({n})", "Pagos que salen ({n})"),
+        (Kind::Payments, Side::Back) => tr!("Payments that come back ({n})", "Pagos que vuelven ({n})"),
+        (Kind::Payments, Side::Change) => tr!("Payments that change ({n})", "Pagos que cambian ({n})"),
+        (Kind::Loans, Side::Leave) => tr!("Loans that leave ({n})", "Préstamos que salen ({n})"),
+        (Kind::Loans, Side::Back) => tr!("Loans that come back ({n})", "Préstamos que vuelven ({n})"),
+        (Kind::Loans, Side::Change) => tr!("Loans that change ({n})", "Préstamos que cambian ({n})"),
+        (Kind::Capital, Side::Leave) => tr!("Capital records that leave ({n})", "Movimientos de capital que salen ({n})"),
+        (Kind::Capital, Side::Back) => tr!("Capital records that come back ({n})", "Movimientos de capital que vuelven ({n})"),
+        (Kind::Capital, Side::Change) => tr!("Capital records that change ({n})", "Movimientos de capital que cambian ({n})"),
+        (Kind::Entries, Side::Leave) => tr!("Income and expenses that leave ({n})", "Ingresos y gastos que salen ({n})"),
+        (Kind::Entries, Side::Back) => tr!("Income and expenses that come back ({n})", "Ingresos y gastos que vuelven ({n})"),
+        (Kind::Entries, Side::Change) => tr!("Income and expenses that change ({n})", "Ingresos y gastos que cambian ({n})"),
+    }
+}
+
+/// The preview as lists to read, with the business's money and dates.
+fn sections(preview: &Preview, app: &VzApp) -> Vec<Section> {
+    use crate::database::repositories::changes::Entity;
+    let settings = app.settings();
+    let money = settings.money();
+    let day =
+        |on: &str| chrono::NaiveDate::parse_from_str(on, "%Y-%m-%d").map_or_else(|_| on.to_string(), |d| settings.date_style.format(d));
+    let mut out = Vec::new();
+    for kind in Kind::ALL {
+        let entity = if kind == Kind::Payments { Entity::Payment } else { Entity::Loan };
+        for side in Side::ALL {
+            let items = preview.items(kind, side);
+            if items.is_empty() {
+                continue;
+            }
+            let rows = items
+                .iter()
+                .map(|i| {
+                    let now = format!("{} · {}", day(&i.on), money.format(i.amount));
+                    match &i.backup {
+                        Some((on, amount)) => {
+                            let what =
+                                i.fields.iter().map(|f| crate::ui::history::field_label(entity, preview_field(f))).collect::<Vec<_>>();
+                            format!("{now} → {} · {} ({})", day(on), money.format(*amount), what.join(", "))
+                        }
+                        None => now,
+                    }
+                })
+                .collect();
+            out.push(Section { heading: heading(kind, side, items.len()), rows });
+        }
+    }
+    let (leave, back) = (preview.clients(Side::Leave), preview.clients(Side::Back));
+    if leave > 0 || back > 0 {
+        let mut rows = Vec::new();
+        if leave > 0 {
+            rows.push(tr!("Clients that leave: {leave}", "Clientes que salen: {leave}"));
+        }
+        if back > 0 {
+            rows.push(tr!("Clients that come back: {back}", "Clientes que vuelven: {back}"));
+        }
+        out.push(Section { heading: t("Clients", "Clientes").into(), rows });
+    }
+    out
+}
+
+/// The history's name for a field the preview names.
+fn preview_field(f: &str) -> &str {
+    match f {
+        "on" => "occurred_on",
+        "loanNo" => "loan",
+        "clientNo" => "client",
+        other => other,
+    }
 }
 
 impl RestoreForm {
@@ -65,6 +162,9 @@ impl RestoreForm {
         let made =
             made_on(&source).map_or_else(Default::default, |d| (d.format("%Y-%m-%d %H:%M").to_string(), d.format("%Y-%m-%d").to_string()));
         let problem = Self::problem(&source, &business_id);
+        if problem.is_none() {
+            cx.defer_in(window, |form, window, cx| form.check(window, cx));
+        }
         Self {
             app,
             backup: import::counts(&source),
@@ -74,6 +174,8 @@ impl RestoreForm {
             made,
             now,
             problem,
+            step: Step::Checking,
+            op_id: crate::sync::outbox::new_op_id(),
             confirm,
             busy: false,
             error: None,
@@ -112,22 +214,101 @@ impl RestoreForm {
         }
     }
 
+    /// Step one: reads the backup and asks the cloud what it would change.
+    /// Asked again after the books changed, or when the Owner checks again.
+    fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(today) =
+            self.app.read_with(cx, |app, _| app.store.cloud_link().ok().flatten().map_or_else(crate::utils::dates::today, |l| l.today))
+        else {
+            return;
+        };
+        self.step = Step::Checking;
+        cx.notify();
+        let source = self.source.clone();
+        let prepared = cx.background_spawn(async move { import::prepare(&source, "UTC", today) });
+        let business = self.business_id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let args = match prepared.await {
+                Ok(p) => p.args,
+                Err(e) => {
+                    log::error!("backup not read for the cloud: {e:#}");
+                    let _ = this.update(cx, |form, cx| {
+                        form.step = Step::Unchecked;
+                        form.error = Some(tr!("This backup couldn't be read: {e}", "No se pudo leer esta copia: {e}"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let query = crate::sync::restore::preview_args(&business, &args);
+            let answer = this
+                .update(cx, |form, cx| form.app.read_with(cx, |app, _| app.cloud_query("imports:restorePreview", query)))
+                .ok()
+                .and_then(Result::ok)
+                .flatten();
+            let outcome = match answer {
+                Some(a) => a.await.unwrap_or(Outcome::NoAnswer),
+                None => Outcome::NotSent,
+            };
+            let _ = this.update(cx, |form, cx| form.checked(outcome, args, cx));
+        })
+        .detach();
+    }
+
+    fn checked(&mut self, outcome: Outcome, args: serde_json::Value, cx: &mut Context<Self>) {
+        let preview = match &outcome {
+            Outcome::Accepted(v) => Preview::read(v),
+            _ => None,
+        };
+        let Some(preview) = preview else {
+            self.step = Step::Unchecked;
+            self.error = Some(match &outcome {
+                Outcome::Accepted(_) => {
+                    log::error!("restore preview of an unknown shape");
+                    t(
+                        "The cloud's answer couldn't be read, so nothing was restored. Update the app and try again.",
+                        "No se pudo leer la respuesta de la nube, así que no se restauró nada. Actualiza la app e inténtalo de nuevo.",
+                    )
+                    .to_string()
+                }
+                other => self.app.read_with(cx, |app, _| app.call_failed(other)).unwrap_or_default(),
+            });
+            return cx.notify();
+        };
+        if preview.waiting > 0 {
+            self.error = Some(crate::sync::refusal::waiting_to_restore());
+        }
+        let shown = self.app.read_with(cx, |app, _| sections(&preview, app)).unwrap_or_default();
+        self.step = Step::Ready { args, preview, shown };
+        cx.notify();
+    }
+
+    /// The changes the Owner sees, once the cloud worked them out.
+    fn ready(&self) -> Option<(&serde_json::Value, &Preview)> {
+        match &self.step {
+            Step::Ready { args, preview, .. } if preview.waiting == 0 => Some((args, preview)),
+            _ => None,
+        }
+    }
+
     fn confirmed(&self, cx: &App) -> bool {
         value(&self.confirm, cx).trim() == self.name
     }
 
+    /// Step two: the restore, with the changes the Owner saw.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.problem.is_some() || !self.confirmed(cx) {
             return;
         }
-        // First a copy of the books as they are now, then the backup is read.
+        let Some((args, preview)) = self.ready() else { return };
+        let args = crate::sync::restore::restore_args(args, &self.business_id, &self.name, &self.made.1, preview, &self.op_id);
+        // First a copy of the books as they are now.
         let ready = self.app.update(cx, |app, _| {
             let dir = app.store.backups_dir();
             let safety = dir.join(format!("before-restore-{}.db", chrono::Local::now().format("%Y%m%d-%H%M%S")));
-            let today = app.store.cloud_link().ok().flatten().map_or_else(crate::utils::dates::today, |l| l.today);
-            std::fs::create_dir_all(&dir).map_err(anyhow::Error::from).and_then(|()| app.store.backup_to(&safety)).map(|()| (safety, today))
+            std::fs::create_dir_all(&dir).map_err(anyhow::Error::from).and_then(|()| app.store.backup_to(&safety)).map(|()| safety)
         });
-        let (safety, today) = match ready {
+        let safety = match ready {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 self.error = Some(tr!(
@@ -141,31 +322,8 @@ impl RestoreForm {
         self.busy = true;
         self.error = None;
         cx.notify();
-        let source = self.source.clone();
-        let prepared = cx.background_spawn(async move { import::prepare(&source, "UTC", today) });
-        let (business, name, date) = (self.business_id.clone(), self.name.clone(), self.made.1.clone());
+        let answer = self.app.read_with(cx, |app, _| app.cloud_call("imports:restoreBook", args)).ok().flatten();
         cx.spawn_in(window, async move |this, cx| {
-            let prepared: Prepared = match prepared.await {
-                Ok(p) => p,
-                Err(e) => {
-                    log::error!("backup not read for the cloud: {e:#}");
-                    let _ = this.update(cx, |form, cx| {
-                        form.busy = false;
-                        form.error = Some(tr!("This backup couldn't be read: {e}", "No se pudo leer esta copia: {e}"));
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            let mut args = prepared.args;
-            args["businessId"] = json!(business);
-            args["confirmName"] = json!(name);
-            args["backupDate"] = json!(date);
-            let answer = this
-                .update(cx, |form, cx| form.app.read_with(cx, |app, _| app.cloud_call("imports:restoreBook", args)))
-                .ok()
-                .and_then(Result::ok)
-                .flatten();
             let outcome = match answer {
                 Some(a) => a.await.unwrap_or(Outcome::NoAnswer),
                 None => Outcome::NotSent,
@@ -207,9 +365,48 @@ impl RestoreForm {
                 "El día cambió mientras se restauraba. No se restauró nada; inténtalo de nuevo.",
             )
             .to_string(),
+            // A lost answer may mean it was restored: the same operation id
+            // goes again, so the cloud gives the first result.
+            Outcome::NoAnswer => t(
+                "The answer was lost, so it isn't known whether the books were restored. Try again: it won't be done twice.",
+                "Se perdió la respuesta, así que no se sabe si se restauraron los registros. Inténtalo de nuevo: no se hará dos veces.",
+            )
+            .to_string(),
             _ => self.app.read_with(cx, |app, _| app.call_failed(&outcome)).unwrap_or_default(),
         });
+        // Refusals a fresh look settles: the books changed since the
+        // preview, the day changed (the figures are worked out for today), or
+        // a collector payment is waiting now. Read the backup and preview
+        // again; nothing was restored under this operation id, so it stays.
+        let again = |e: &serde_json::Value| {
+            (e["code"] == "stale" && e["field"] == "acknowledged")
+                || e["code"] == "import_stale"
+                || e["reason"] == "collector_payment_waiting"
+        };
+        if matches!(&outcome, Outcome::Refused(e) if again(e)) {
+            // A waiting collector payment is said by the new preview while
+            // one still waits, never after they are decided.
+            let waiting = matches!(&outcome, Outcome::Refused(e) if e["reason"] == "collector_payment_waiting");
+            let error = self.error.take().filter(|_| !waiting);
+            self.check(window, cx);
+            self.error = error;
+        }
         cx.notify();
+    }
+}
+
+impl RestoreForm {
+    /// Asks the cloud again (after no answer, or once the collector
+    /// payments are decided).
+    fn check_again(&self, cx: &mut Context<Self>) -> AnyElement {
+        Button::new("restore-check")
+            .small()
+            .label(t("Check again", "Revisar de nuevo"))
+            .on_click(cx.listener(|form, _, window, cx| {
+                form.error = None;
+                form.check(window, cx);
+            }))
+            .into_any_element()
     }
 }
 
@@ -235,7 +432,47 @@ impl Render for RestoreForm {
             .typeset(text::BODY)
             .child(line(t("Now", "Ahora").to_string(), self.now))
             .child(line(tr!("Backup of {date}", "Copia del {date}"), self.backup));
-        let ready = self.problem.is_none();
+        // What the cloud says would change, once it said.
+        let changes = match &self.step {
+            _ if self.problem.is_some() => None,
+            Step::Checking => Some(
+                div()
+                    .typeset(text::BODY)
+                    .text_color(p.muted)
+                    .child(t("Looking at what this restore changes…", "Revisando qué cambia esta restauración…"))
+                    .into_any_element(),
+            ),
+            Step::Unchecked => Some(self.check_again(cx)),
+            Step::Ready { preview, .. } if preview.waiting > 0 => Some(self.check_again(cx)),
+            Step::Ready { preview, shown, .. } => {
+                let mut list = v_flex().gap(px(space::S)).p(px(space::M)).rounded(px(RADIUS_CONTROL)).bg(p.raised).typeset(text::BODY);
+                if preview.nothing_changes() {
+                    list = list.child(div().text_color(p.text).child(t(
+                        "No payment, loan, capital record, income, expense or client changes.",
+                        "Ningún pago, préstamo, movimiento de capital, ingreso, gasto ni cliente cambia.",
+                    )));
+                }
+                for s in shown {
+                    list = list.child(
+                        v_flex()
+                            .gap(px(space::XS))
+                            .child(div().text_color(p.text).child(s.heading.clone()))
+                            .children(s.rows.iter().map(|r| div().text_color(p.muted).child(r.clone()))),
+                    );
+                }
+                let leaving = preview.leaving;
+                if leaving > 0 {
+                    list = list.child(div().text_color(p.muted).child(tr!(
+                        "Collector payments that leave with their loan or client: {leaving}. The cloud keeps them in its copy.",
+                        "Cobros que salen con su préstamo o cliente: {leaving}. La nube los guarda en su copia."
+                    )));
+                }
+                // An old backup can list many records: they scroll, and the
+                // name and the button stay in view.
+                Some(div().id("restore-changes").max_h(px(260.)).overflow_y_scroll().child(list).into_any_element())
+            }
+        };
+        let ready = self.problem.is_none() && self.ready().is_some();
         v_flex()
             .gap(px(space::L))
             .children(error_banner(&p, &self.problem.clone().or_else(|| self.error.clone())))
@@ -244,9 +481,10 @@ impl Render for RestoreForm {
                 "Los registros de {name} vuelven a esta copia, en cada teléfono y PC. Todo lo registrado después se pierde: clientes, préstamos, pagos y cambios."
             )))
             .child(compare)
+            .children(changes)
             .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. A copy of the books as they are now is saved in the backups folder first, and the cloud checks the backup before anything changes.",
-                "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Primero se guarda en la carpeta de copias una copia de los registros como están ahora, y la nube revisa la copia antes de cambiar nada.",
+                "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. Client details (name, phone, address, ID number) go back to the backup's. Changes other phones and PCs haven't sent yet will need review afterwards. A copy of the books as they are now is saved in the backups folder first, and the cloud keeps its own copy.",
+                "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Los datos de los clientes (nombre, teléfono, dirección, identificación) vuelven a los de la copia. Los cambios que otros teléfonos y PCs aún no enviaron se tendrán que revisar después. Primero se guarda en la carpeta de copias una copia de los registros como están ahora, y la nube guarda su propia copia.",
             )))
             .when(ready, |d| {
                 d.child(field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), Input::new(&self.confirm), None, None))
@@ -265,6 +503,14 @@ mod tests {
     use core::prelude::v1::test;
 
     use super::*;
+
+    // Here, not beside the form's code: the catalog check reads a file only
+    // up to its first test-only part.
+    impl RestoreForm {
+        pub(crate) fn error_text(&self) -> Option<String> {
+            self.problem.clone().or_else(|| self.error.clone())
+        }
+    }
 
     /// A backup file whose copy belongs to `business` with `role`, made
     /// under `user` (none: books from before the cloud).

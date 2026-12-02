@@ -241,6 +241,17 @@ impl StandIn {
         }
     }
 
+    /// The next query or action handed over since the last look, if any;
+    /// anything else meanwhile is answered "not sent".
+    pub(crate) fn next_ask(&mut self) -> Option<Handed> {
+        loop {
+            match self.0.try_recv().ok()? {
+                Command::Ask { name, args, reply, .. } => return Some(Handed { business: String::new(), mutation: name, args, reply }),
+                other => not_sent(other),
+            }
+        }
+    }
+
     /// The next call (a Move, a restore) handed over since the last look,
     /// if any; anything else meanwhile is answered "not sent".
     pub(crate) fn next_call(&mut self) -> Option<Handed> {

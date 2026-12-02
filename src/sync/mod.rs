@@ -22,6 +22,7 @@ pub mod import;
 pub mod outbox;
 pub mod refusal;
 pub mod replica;
+pub mod restore;
 pub mod update;
 pub mod vault;
 pub mod wire;

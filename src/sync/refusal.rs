@@ -137,6 +137,11 @@ pub fn not_linked() -> &'static str {
     )
 }
 
+/// A restore preview found collector payments waiting (S6).
+pub fn waiting_to_restore() -> String {
+    waiting(&serde_json::json!({ "field": "book" }))
+}
+
 /// Books linked to a cloud business offered for a Move (Q15).
 pub fn already_linked() -> &'static str {
     t(
