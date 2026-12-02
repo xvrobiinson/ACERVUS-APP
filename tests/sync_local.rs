@@ -207,8 +207,9 @@ fn apply_when(rx: &mut UnboundedReceiver<Event>, store: &mut Store, what: &str, 
 fn save_and_send(store: &mut Store, worker: &Worker, change: Change, today: NaiveDate) -> Outcome {
     let (_, q) = store.save(&change, today).unwrap();
     let q = q.expect("a linked database queues the change");
+    let business = store.cloud_link().unwrap().expect("linked").business_id;
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let outcome = rt.block_on(worker.send(&q)).unwrap_or(Outcome::NotSent);
+    let outcome = rt.block_on(worker.send(&business, &q)).unwrap_or(Outcome::NotSent);
     store.outbox_finish(&q, &outcome).unwrap();
     outcome
 }
@@ -341,8 +342,8 @@ fn changes_made_here_reach_the_cloud() {
     let (_, q) = store.save(&tip, today).unwrap();
     let q = q.unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let first = rt.block_on(worker.send(&q)).unwrap();
-    let again = rt.block_on(worker.send(&q)).unwrap();
+    let first = rt.block_on(worker.send(&business_id, &q)).unwrap();
+    let again = rt.block_on(worker.send(&business_id, &q)).unwrap();
     match (&first, &again) {
         (Outcome::Accepted(a), Outcome::Accepted(b)) => {
             assert_eq!(a["entryId"], b["entryId"]);

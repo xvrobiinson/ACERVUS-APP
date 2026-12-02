@@ -136,6 +136,123 @@ pub(crate) enum Gate {
     Choose,
 }
 
+/// Where the cloud's answer to a sent change was recorded, and whether
+/// those books changed.
+#[derive(Debug, PartialEq, Eq)]
+enum Recorded {
+    /// In the books open now.
+    Here(bool),
+    /// In the books of the business that sent it, no longer the open one.
+    Elsewhere(bool),
+}
+
+/// An answer the cloud gave that couldn't be written to the books that sent
+/// the change (their copy couldn't open, or the write failed). Nothing more
+/// is sent from those books until it is written, so the change is never sent
+/// twice.
+struct Unwritten {
+    business: String,
+    q: crate::sync::outbox::Queued,
+    outcome: Outcome,
+}
+
+/// A payment the cloud took: the change's operation id, the business whose
+/// books sent it, and the payment's cloud id (a collector's: the waiting
+/// one's).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Answered {
+    op: String,
+    business: String,
+    id: String,
+}
+
+/// What Undo finds for a change.
+#[derive(Debug, PartialEq, Eq)]
+enum Lookup {
+    /// The cloud took it for the business open now: its cloud id.
+    Here(String),
+    /// Another business took it; undoing it from here would reach the wrong books.
+    Elsewhere,
+    /// No answer yet.
+    NotYet,
+}
+
+fn undo_lookup(answered: &[Answered], op: &str, linked: Option<&str>) -> Lookup {
+    match answered.iter().rev().find(|a| a.op == op) {
+        Some(a) if linked == Some(a.business.as_str()) => Lookup::Here(a.id.clone()),
+        Some(_) => Lookup::Elsewhere,
+        None => Lookup::NotYet,
+    }
+}
+
+/// Records `outcome` for `q`, sent from `sent_for`'s books, in those books
+/// and nowhere else: `current` when that business is still the open one
+/// (`now`), else its own copy (`books_of`). A copy that can't open leaves
+/// the change waiting in it, as it was.
+fn record_answer(
+    current: &mut Store,
+    now: Option<&str>,
+    sent_for: &str,
+    q: &crate::sync::outbox::Queued,
+    outcome: &Outcome,
+    books_of: impl FnOnce(&str) -> anyhow::Result<Store>,
+) -> anyhow::Result<Recorded> {
+    if now == Some(sent_for) {
+        return current.outbox_finish(q, outcome).map(Recorded::Here);
+    }
+    // Never sent: nothing to write, so the other books aren't opened.
+    if *outcome == Outcome::NotSent {
+        return Ok(Recorded::Elsewhere(false));
+    }
+    books_of(sent_for)?.outbox_finish(q, outcome).map(Recorded::Elsewhere)
+}
+
+/// What a new list of businesses means for this PC. A removal is worked
+/// out before anything opens, so being removed from the open business never
+/// leaves the app on "Getting your businesses…".
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ListStep {
+    /// The open business isn't in the list any more.
+    gone: bool,
+    /// The business that opens by itself: the only one left.
+    open: Option<String>,
+    /// No business at all: the welcome asks for invitations.
+    invites: bool,
+}
+
+/// The businesses in `list` this PC may open: not the ones the cloud said
+/// this person no longer belongs to (`refused`).
+fn usable<'a>(list: &'a [Membership], refused: &'a [String]) -> impl Iterator<Item = &'a Membership> {
+    list.iter().filter(|b| !refused.contains(&b.business_id))
+}
+
+/// `linked`: the business open on this PC; `refused`: those the cloud said
+/// this person no longer belongs to, which never open by themselves again.
+fn list_step(linked: Option<&str>, refused: &[String], list: &[Membership]) -> ListStep {
+    // An empty list can also mean the sign-in didn't reach the cloud, so
+    // only a list without this business counts.
+    let gone = linked.is_some_and(|id| !list.is_empty() && !list.iter().any(|b| b.business_id == id));
+    if linked.is_some() && !gone {
+        return ListStep::default();
+    }
+    let mut left = usable(list, refused);
+    match (left.next(), left.next()) {
+        (Some(b), None) => ListStep { gone, open: Some(b.business_id.clone()), invites: false },
+        (None, _) => ListStep { gone, open: None, invites: true },
+        _ => ListStep { gone, open: None, invites: false },
+    }
+}
+
+/// What covers the app with no business open, from the list so far.
+fn gate_for(list: Option<&[Membership]>, refused: &[String]) -> Gate {
+    let Some(list) = list else { return Gate::Waiting };
+    match usable(list, refused).count() {
+        0 => Gate::Welcome,
+        1 => Gate::Waiting,
+        _ => Gate::Choose,
+    }
+}
+
 /// The signed-in link to the cloud.
 pub(crate) struct Cloud {
     pub(crate) endpoints: Endpoints,
@@ -146,6 +263,9 @@ pub(crate) struct Cloud {
     pub(crate) businesses: Option<Vec<Membership>>,
     /// The business this PC follows, if any.
     pub(crate) linked: Option<String>,
+    /// Businesses the cloud said this person no longer belongs to: they never
+    /// open by themselves again while the list still names them.
+    refused: Vec<String>,
     /// The last copy of the linked business's books.
     last: Option<Box<Snapshot>>,
     sending: bool,
@@ -167,10 +287,10 @@ pub(crate) struct Cloud {
     pub(crate) accepting: Option<String>,
     /// Moving this PC's own books to the cloud was offered this sign-in.
     move_offered: bool,
-    /// Payments the cloud took lately: the change's operation id and the
-    /// payment's cloud id (a collector's: the waiting one's), for Undo
-    /// (newest last).
-    answered: Vec<(String, String)>,
+    /// Payments the cloud took lately, for Undo (newest last).
+    answered: Vec<Answered>,
+    /// Answers not yet written to the books that sent the change.
+    unwritten: Vec<Unwritten>,
     _events: Task<()>,
 }
 
@@ -200,7 +320,15 @@ impl VzApp {
     fn start_cloud(&mut self, ep: Endpoints, stored: Stored, linked: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let config = Config { endpoints: ep.clone(), client_version: crate::sync::CLIENT_VERSION.into() };
         let email = stored.email.clone();
-        let (worker, mut rx) = match Worker::start(config, stored) {
+        #[cfg(not(test))]
+        let started = Worker::start(config, stored);
+        // Tests never reach a cloud, and a sync thread would upset the test window.
+        #[cfg(test)]
+        let started = {
+            let _ = (config, stored);
+            std::io::Result::Ok(Worker::offline())
+        };
+        let (worker, mut rx) = match started {
             Ok(w) => w,
             Err(e) => {
                 log::error!("sync could not start: {e}");
@@ -221,6 +349,7 @@ impl VzApp {
             online: false,
             businesses: None,
             linked: None,
+            refused: Vec::new(),
             last: None,
             sending: false,
             last_op: None,
@@ -233,6 +362,7 @@ impl VzApp {
             accepting: None,
             move_offered: false,
             answered: Vec::new(),
+            unwritten: Vec::new(),
             _events: events,
         });
         if let Some(id) = linked {
@@ -269,11 +399,7 @@ impl VzApp {
         if c.linked.is_some() || !self.sign_in.required {
             return None;
         }
-        Some(match &c.businesses {
-            Some(list) if list.is_empty() => Gate::Welcome,
-            Some(list) if list.len() > 1 => Gate::Choose,
-            _ => Gate::Waiting,
-        })
+        Some(gate_for(c.businesses.as_deref(), &c.refused))
     }
 
     /// Debug builds: signed in as a made-up person with these businesses
@@ -693,6 +819,7 @@ impl VzApp {
         }
         self.swap_store(store, window, cx);
         if let Some(c) = &mut self.cloud {
+            c.refused.retain(|r| r != business_id);
             c.linked = Some(business_id.to_string());
             c.last = None;
             c.messages.clear();
@@ -756,7 +883,16 @@ impl VzApp {
     /// Stops following the cloud on this PC and shows the books kept here.
     /// `forget`: also stop opening the business at the next launch.
     pub(crate) fn use_local_books(&mut self, forget: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let local = match self.local_books() {
+        // Even when the books here can't open, this PC stops following the
+        // business: nothing more is sent for it, and its waiting changes
+        // stay in its own books.
+        if let Some(c) = &mut self.cloud {
+            c.linked = None;
+            c.last = None;
+            c.messages.clear();
+            c.team.clear();
+        }
+        let mut local = match self.local_books() {
             Ok(s) => s,
             Err(e) => {
                 let msg = tr!("Couldn't open the books on this PC: {e:#}", "No se pudieron abrir los registros de esta PC: {e:#}");
@@ -764,15 +900,8 @@ impl VzApp {
                 return;
             }
         };
-        let mut local = local;
         if forget && let Err(e) = local.set_pref(LINKED, None) {
             log::warn!("linked business not forgotten: {e:#}");
-        }
-        if let Some(c) = &mut self.cloud {
-            c.linked = None;
-            c.last = None;
-            c.messages.clear();
-            c.team.clear();
         }
         self.swap_store(local, window, cx);
     }
@@ -843,7 +972,21 @@ impl VzApp {
     pub(crate) fn undo_payment(&mut self, op: String, local: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = &self.cloud else { return };
         let (sending, business, has_copy) = (c.sending, c.linked.clone(), c.last.is_some());
-        let answer = c.answered.iter().rev().find(|(o, _)| *o == op).map(|(_, id)| id.clone());
+        let answer = match undo_lookup(&c.answered, &op, business.as_deref()) {
+            Lookup::Here(id) => Some(id),
+            Lookup::NotYet => None,
+            Lookup::Elsewhere => {
+                self.notify_error(
+                    t(
+                        "This payment was recorded in another business. Open that business to undo it.",
+                        "Este pago se registró en otro negocio. Abre ese negocio para deshacerlo.",
+                    ),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        };
         let reason = t("Undone right after recording it", "Deshecho justo después de registrarlo").to_string();
         // Not on its way right now, so it can't reach the cloud after this.
         if answer.is_none() && !sending {
@@ -1020,31 +1163,24 @@ impl VzApp {
                 self.sign_out(window, cx);
             }
             Event::Businesses(list) => {
-                // An empty list can also mean the sign-in didn't reach the
-                // cloud, so only a list without this business counts.
-                let gone = c.linked.as_ref().is_some_and(|id| !list.is_empty() && !list.iter().any(|b| &b.business_id == id));
-                // Nothing open yet: the only business opens by itself, and
-                // with none the welcome asks for invitations.
-                let only = (c.linked.is_none() && list.len() == 1).then(|| list[0].business_id.clone());
-                let none = c.linked.is_none() && list.is_empty();
+                let step = list_step(c.linked.as_deref(), &c.refused, &list);
+                c.refused.retain(|r| list.iter().any(|b| &b.business_id == r));
                 c.businesses = Some(list);
-                if let Some(id) = only {
-                    self.link_business(&id, window, cx);
-                } else if none {
-                    self.load_invites(window, cx);
+                if step.gone {
+                    self.lost_business(window, cx);
                 }
+                self.follow_list(&step, window, cx);
                 self.offer_move(window, cx);
-                if gone {
-                    self.notify_error(
-                        t(
-                            "The business shown on this PC was deleted, or you were removed from it. This PC shows its own books again.",
-                            "El negocio que se veía en esta PC se eliminó, o te quitaron de él. Esta PC vuelve a mostrar sus propios registros.",
-                        ),
-                        window,
-                        cx,
-                    );
-                    self.use_local_books(true, window, cx);
+            }
+            Event::Removed(id) => {
+                if c.linked.as_deref() != Some(id.as_str()) {
+                    return;
                 }
+                let list = c.businesses.clone().unwrap_or_default();
+                c.refused.push(id);
+                let step = list_step(None, &c.refused, &list);
+                self.lost_business(window, cx);
+                self.follow_list(&step, window, cx);
             }
             Event::Snapshot(snap) => {
                 if c.linked.as_deref() != Some(snap.business.id.as_str()) {
@@ -1073,6 +1209,29 @@ impl VzApp {
             Event::Problem(p) => log::warn!("sync: {p}"),
         }
         cx.notify();
+    }
+
+    /// The open business was deleted, or the person was removed from it.
+    fn lost_business(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notify_error(
+            t(
+                "The business shown on this PC was deleted, or you were removed from it.",
+                "El negocio que se veía en esta PC se eliminó, o te quitaron de él.",
+            ),
+            window,
+            cx,
+        );
+        self.use_local_books(true, window, cx);
+    }
+
+    /// With no business open: the only one left opens by itself; with none,
+    /// the welcome asks for invitations.
+    fn follow_list(&mut self, step: &ListStep, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = &step.open {
+            self.link_business(id, window, cx);
+        } else if step.invites {
+            self.load_invites(window, cx);
+        }
     }
 
     /// Applies the last copy from the cloud (with the changes still waiting
@@ -1122,80 +1281,171 @@ impl VzApp {
         if c.sending || !c.online || c.linked.is_none() || c.update_required.is_some() {
             return;
         }
+        let Some(business) = c.linked.clone() else { return };
+        // An answer not yet written to these books comes first: until it is,
+        // nothing more is sent from them, so no change goes twice.
+        if !self.settle_unwritten(&business) {
+            return;
+        }
+        let Some(c) = &mut self.cloud else { return };
         let Some(q) = self.store.outbox_waiting().ok().and_then(|w| w.into_iter().next()) else { return };
         c.sending = true;
-        let answer = c.worker.send(&q);
+        let answer = c.worker.send(&business, &q);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await.unwrap_or(Outcome::NotSent);
             let _ = this.update_in(cx, |app, window, cx| {
-                if let Some(c) = &mut app.cloud {
-                    c.sending = false;
-                }
-                let changed = match app.store.outbox_finish(&q, &outcome) {
-                    Ok(changed) => changed,
-                    Err(e) => {
-                        log::error!("outbox not updated: {e:#}");
-                        return;
-                    }
-                };
-                match &outcome {
-                    Outcome::Accepted(result) => {
-                        if result["photoNotSaved"] == true {
-                            app.notify_error(
-                                t(
-                                    "The client was saved, but the photo wasn't. Add it again.",
-                                    "El cliente se guardó, pero la foto no. Agrégala de nuevo.",
-                                ),
-                                window,
-                                cx,
-                            );
-                        }
-                        // A collector's payment comes back as a pending one.
-                        let remote = ["paymentId", "pendingId", "loanId", "clientId"]
-                            .iter()
-                            .find_map(|k| result[*k].as_str())
-                            .or(result.as_str())
-                            .map(str::to_string);
-                        if let Some(c) = &mut app.cloud {
-                            for w in c.waiting.iter_mut().filter(|w| w.op == q.op_id) {
-                                w.remote = remote.clone();
-                            }
-                            if let Some(id) = result["paymentId"].as_str().or(result["pendingId"].as_str()) {
-                                c.answered.push((q.op_id.clone(), id.to_string()));
-                                let extra = c.answered.len().saturating_sub(20);
-                                c.answered.drain(..extra);
-                            }
-                        }
-                    }
-                    Outcome::Refused(e) => {
-                        let why = crate::sync::refusal::describe(e, app.settings());
-                        app.notify_error(tr!("The cloud didn't accept a change: {why}", "La nube no aceptó un cambio: {why}"), window, cx);
-                        let gone: Vec<Then> = app.cloud.as_mut().map_or(Vec::new(), |c| {
-                            let (gone, keep) = std::mem::take(&mut c.waiting).into_iter().partition(|w| w.op == q.op_id);
-                            c.waiting = keep;
-                            gone.into_iter().map(|w: Waiting| w.then).collect()
-                        });
-                        // A page showing the refused record goes back to its list.
-                        for then in gone {
-                            if let Then::Reopen(route) = then {
-                                app.replace_route(route, route.section());
-                            }
-                        }
-                    }
-                    Outcome::NoAnswer | Outcome::NotSent => {}
-                }
-                if changed {
-                    app.apply_last(window, cx);
-                }
-                // Keep going while the cloud answers; a lost answer waits for
-                // the next connection (or the next minute).
-                if matches!(outcome, Outcome::Accepted(_) | Outcome::Refused(_)) || (changed && matches!(outcome, Outcome::NoAnswer)) {
-                    app.pump(window, cx);
-                }
-                cx.notify();
+                app.answer_arrived(&business, &q, outcome, |id| replica::path_for(id).and_then(Store::open), window, cx);
             });
         })
         .detach();
+    }
+
+    /// Writes the answers kept for `business` to its books, open now.
+    /// True when none is left.
+    fn settle_unwritten(&mut self, business: &str) -> bool {
+        let Some(c) = &mut self.cloud else { return true };
+        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut c.unwritten).into_iter().partition(|u| u.business == business);
+        c.unwritten = others;
+        let mut left = Vec::new();
+        for u in mine {
+            match self.store.outbox_finish(&u.q, &u.outcome) {
+                Ok(_) => log::info!("answer to {} ({}) written", u.q.op_id, u.q.op.mutation),
+                Err(e) => {
+                    log::error!("answer to {} ({}) still not written: {e:#}", u.q.op_id, u.q.op.mutation);
+                    left.push(u);
+                }
+            }
+        }
+        let settled = left.is_empty();
+        if let Some(c) = &mut self.cloud {
+            c.unwritten.extend(left);
+        }
+        settled
+    }
+
+    /// The cloud's answer to `q`, sent from `business`'s books: written to
+    /// those books only (`books_of` opens them when another business is open
+    /// now), then the receipts, Undo and messages that wait on it.
+    fn answer_arrived(
+        &mut self,
+        business: &str,
+        q: &crate::sync::outbox::Queued,
+        outcome: Outcome,
+        books_of: impl FnOnce(&str) -> anyhow::Result<Store>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.cloud.as_mut().and_then(|c| {
+            c.sending = false;
+            c.linked.clone()
+        });
+        let here = now.as_deref() == Some(business);
+        let changed = match record_answer(&mut self.store, now.as_deref(), business, q, &outcome, books_of) {
+            Ok(Recorded::Here(changed) | Recorded::Elsewhere(changed)) => changed,
+            Err(e) => {
+                // Kept until it can be written; the change stays in its books.
+                log::error!("answer to {} ({}) not written yet: {e:#}", q.op_id, q.op.mutation);
+                if let Some(c) = &mut self.cloud {
+                    c.unwritten.push(Unwritten { business: business.to_string(), q: q.clone(), outcome });
+                }
+                // The open business's own changes go on.
+                if !here {
+                    self.pump(window, cx);
+                }
+                return;
+            }
+        };
+        match &outcome {
+            Outcome::Accepted(result) => {
+                if here && result["photoNotSaved"] == true {
+                    self.notify_error(
+                        t(
+                            "The client was saved, but the photo wasn't. Add it again.",
+                            "El cliente se guardó, pero la foto no. Agrégala de nuevo.",
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+                // A collector's payment comes back as a pending one.
+                let remote = ["paymentId", "pendingId", "loanId", "clientId"]
+                    .iter()
+                    .find_map(|k| result[*k].as_str())
+                    .or(result.as_str())
+                    .map(str::to_string);
+                if let Some(c) = &mut self.cloud {
+                    if here {
+                        for w in c.waiting.iter_mut().filter(|w| w.op == q.op_id) {
+                            w.remote = remote.clone();
+                        }
+                    } else {
+                        // Its receipt or page belonged to the books no longer open.
+                        c.waiting.retain(|w| w.op != q.op_id);
+                    }
+                    if let Some(id) = result["paymentId"].as_str().or(result["pendingId"].as_str()) {
+                        c.answered.push(Answered { op: q.op_id.clone(), business: business.to_string(), id: id.to_string() });
+                        let extra = c.answered.len().saturating_sub(20);
+                        c.answered.drain(..extra);
+                    }
+                }
+            }
+            Outcome::Refused(e) => {
+                let why = crate::sync::refusal::describe(e, self.settings());
+                let gone: Vec<Then> = self.cloud.as_mut().map_or(Vec::new(), |c| {
+                    let (gone, keep) = std::mem::take(&mut c.waiting).into_iter().partition(|w| w.op == q.op_id);
+                    c.waiting = keep;
+                    gone.into_iter().map(|w: Waiting| w.then).collect()
+                });
+                if here {
+                    self.notify_error(tr!("The cloud didn't accept a change: {why}", "La nube no aceptó un cambio: {why}"), window, cx);
+                    // A page showing the refused record goes back to its list.
+                    for then in gone {
+                        if let Then::Reopen(route) = then {
+                            self.replace_route(route, route.section());
+                        }
+                    }
+                } else {
+                    self.refused_elsewhere(q, why, window, cx);
+                }
+            }
+            // A lost answer to a change that can't be sent twice: put aside
+            // in the books that sent it.
+            Outcome::NoAnswer if !here && changed => {
+                if let Some(c) = &mut self.cloud {
+                    c.waiting.retain(|w| w.op != q.op_id);
+                }
+                let why = crate::sync::refusal::describe(&serde_json::json!({ "code": "unknown" }), self.settings());
+                self.refused_elsewhere(q, why, window, cx);
+            }
+            Outcome::NoAnswer | Outcome::NotSent => {}
+        }
+        if !here {
+            // The open business's own changes go next.
+            self.pump(window, cx);
+            return cx.notify();
+        }
+        if changed {
+            self.apply_last(window, cx);
+        }
+        // Keep going while the cloud answers; a lost answer waits for
+        // the next connection (or the next minute).
+        if matches!(outcome, Outcome::Accepted(_) | Outcome::Refused(_)) || (changed && matches!(outcome, Outcome::NoAnswer)) {
+            self.pump(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// A change from books no longer open was set aside there for review.
+    fn refused_elsewhere(&mut self, q: &crate::sync::outbox::Queued, why: String, window: &mut Window, cx: &mut Context<Self>) {
+        log::warn!("change {} ({}) set aside in the books that sent it", q.op_id, q.op.mutation);
+        self.notify_error(
+            tr!(
+                "The cloud didn't accept a change made in another business. It's kept with that business's books for review: {why}",
+                "La nube no aceptó un cambio hecho en otro negocio. Se guarda con los registros de ese negocio para revisarlo: {why}"
+            ),
+            window,
+            cx,
+        );
     }
 
     /// Sends a change the cloud refused again (after the person checked it).
@@ -1215,5 +1465,362 @@ impl VzApp {
             return;
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // The test macro's own name, and GPUI's crate name for `#[gpui::test]`.
+    use ::gpui;
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::sync::change::Op;
+    use crate::sync::outbox::{self, Queued};
+
+    fn member(id: &str) -> Membership {
+        Membership { business_id: id.into(), name: format!("Business {id}"), role: Role::Owner, timezone: "America/Santo_Domingo".into() }
+    }
+
+    fn list(ids: &[&str]) -> Vec<Membership> {
+        ids.iter().map(|id| member(id)).collect()
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn removed_from_the_open_business_with_one_other_opens_that_one() {
+        // The stuck "Getting your businesses" screen (B3 assessment, T4).
+        let step = list_step(Some("b1"), &[], &list(&["b2"]));
+        assert_eq!(step, ListStep { gone: true, open: Some("b2".into()), invites: false });
+    }
+
+    #[test]
+    fn removed_with_several_others_asks_which() {
+        let step = list_step(Some("b1"), &[], &list(&["b2", "b3"]));
+        assert_eq!(step, ListStep { gone: true, open: None, invites: false });
+        assert_eq!(gate_for(Some(&list(&["b2", "b3"])), &[]), Gate::Choose);
+    }
+
+    #[test]
+    fn an_empty_list_alone_never_unlinks() {
+        // It can mean the sign-in didn't reach the cloud.
+        assert_eq!(list_step(Some("b1"), &[], &[]), ListStep::default());
+    }
+
+    #[test]
+    fn still_a_member_nothing_changes() {
+        assert_eq!(list_step(Some("b1"), &[], &list(&["b1", "b2"])), ListStep::default());
+        assert_eq!(list_step(Some("b1"), &[], &list(&["b1"])), ListStep::default());
+    }
+
+    #[test]
+    fn nothing_open_yet() {
+        assert_eq!(list_step(None, &[], &list(&["b1"])).open.as_deref(), Some("b1"));
+        assert_eq!(list_step(None, &[], &[]), ListStep { gone: false, open: None, invites: true });
+        assert_eq!(list_step(None, &[], &list(&["b1", "b2"])), ListStep::default());
+        assert_eq!(gate_for(None, &[]), Gate::Waiting, "the list hasn't come yet");
+        assert_eq!(gate_for(Some(&[]), &[]), Gate::Welcome);
+        assert_eq!(gate_for(Some(&list(&["b1"])), &[]), Gate::Waiting, "it opens by itself");
+    }
+
+    #[test]
+    fn a_business_the_cloud_refused_never_opens_by_itself() {
+        // The list can still name it for a moment after the removal.
+        let refused = ids(&["b1"]);
+        assert_eq!(list_step(None, &refused, &list(&["b1", "b2"])).open.as_deref(), Some("b2"));
+        assert_eq!(list_step(None, &refused, &[]), ListStep { gone: false, open: None, invites: true });
+    }
+
+    #[test]
+    fn a_list_naming_only_refused_businesses_shows_the_welcome_not_the_wait() {
+        // Waiting here would never end if the list kept naming it.
+        let refused = ids(&["b1"]);
+        assert_eq!(list_step(None, &refused, &list(&["b1"])), ListStep { gone: false, open: None, invites: true });
+        assert_eq!(gate_for(Some(&list(&["b1"])), &refused), Gate::Welcome);
+    }
+
+    #[test]
+    fn two_refused_businesses_never_bounce() {
+        // b1 refused, then b2 refused while the list still names both.
+        let refused = ids(&["b1", "b2"]);
+        assert_eq!(list_step(None, &refused, &list(&["b1", "b2"])), ListStep { gone: false, open: None, invites: true });
+        assert_eq!(list_step(None, &refused, &list(&["b1", "b2", "b3"])).open.as_deref(), Some("b3"));
+        assert_eq!(gate_for(Some(&list(&["b1", "b2", "b3", "b4"])), &refused), Gate::Choose);
+    }
+
+    // ----- answers to changes sent from another business's books ----------
+
+    /// A business's own books in `dir`, with one payment waiting to be sent.
+    fn books_with_a_payment(dir: &std::path::Path, business: &str) -> (std::path::PathBuf, Queued) {
+        let path = dir.join(format!("{business}.db"));
+        drop(Store::open(path.clone()).unwrap());
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let op = Op { mutation: "payments:record", args: serde_json::json!({ "loanId": "l1", "amount": 100, "loanVersion": 1 }) };
+        let q = outbox::push(&conn, op).unwrap();
+        (path, q)
+    }
+
+    fn waiting(path: &std::path::Path) -> Vec<String> {
+        Store::open(path.to_path_buf()).unwrap().outbox_waiting().unwrap().into_iter().map(|q| q.op_id).collect()
+    }
+
+    fn set_aside(path: &std::path::Path) -> Vec<String> {
+        Store::open(path.to_path_buf()).unwrap().outbox_refused().unwrap().into_iter().map(|r| r.op_id).collect()
+    }
+
+    #[test]
+    fn an_answer_goes_to_the_books_that_sent_it_after_a_switch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (b, other) = books_with_a_payment(dir.path(), "b");
+        let mut open_now = Store::open(b.clone()).unwrap();
+        let accepted = Outcome::Accepted(serde_json::json!({ "paymentId": "p1" }));
+        let opened = |id: &str| Store::open(dir.path().join(format!("{id}.db")));
+        let r = record_answer(&mut open_now, Some("b"), "a", &sent, &accepted, opened).unwrap();
+        assert_eq!(r, Recorded::Elsewhere(true));
+        assert!(waiting(&a).is_empty(), "accepted in the books that sent it");
+        assert_eq!(waiting(&b), [other.op_id], "the open business's change is untouched");
+        assert!(set_aside(&b).is_empty());
+    }
+
+    #[test]
+    fn a_refusal_after_a_removal_is_kept_in_the_books_that_sent_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (b, other) = books_with_a_payment(dir.path(), "b");
+        let mut open_now = Store::open(b.clone()).unwrap();
+        let refused = Outcome::Refused(serde_json::json!({ "code": "forbidden" }));
+        let opened = |id: &str| Store::open(dir.path().join(format!("{id}.db")));
+        // Removed: nothing is open now.
+        assert_eq!(record_answer(&mut open_now, None, "a", &sent, &refused, opened).unwrap(), Recorded::Elsewhere(true));
+        assert_eq!(set_aside(&a), std::slice::from_ref(&sent.op_id), "kept for a person to review, never dropped");
+        assert_eq!(waiting(&b), [other.op_id]);
+        assert!(set_aside(&b).is_empty());
+    }
+
+    #[test]
+    fn a_lost_answer_leaves_the_payment_waiting_in_its_own_books() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (b, _) = books_with_a_payment(dir.path(), "b");
+        let mut open_now = Store::open(b).unwrap();
+        let opened = |id: &str| Store::open(dir.path().join(format!("{id}.db")));
+        record_answer(&mut open_now, Some("b"), "a", &sent, &Outcome::NoAnswer, opened).unwrap();
+        // Sent again later with the same operation id, so the cloud records it once.
+        assert_eq!(waiting(&a), [sent.op_id]);
+    }
+
+    #[test]
+    fn books_that_cannot_open_keep_the_change_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (b, other) = books_with_a_payment(dir.path(), "b");
+        let mut open_now = Store::open(b.clone()).unwrap();
+        let accepted = Outcome::Accepted(serde_json::json!({ "paymentId": "p1" }));
+        let r = record_answer(&mut open_now, Some("b"), "a", &sent, &accepted, |_| anyhow::bail!("locked"));
+        assert!(r.is_err());
+        assert_eq!(waiting(&a), [sent.op_id], "still waiting in its own books");
+        assert_eq!(waiting(&b), [other.op_id], "never recorded in the open business");
+    }
+
+    #[test]
+    fn the_same_business_records_in_the_open_books() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let mut open_now = Store::open(a.clone()).unwrap();
+        let accepted = Outcome::Accepted(serde_json::json!({ "paymentId": "p1" }));
+        let r = record_answer(&mut open_now, Some("a"), "a", &sent, &accepted, |_| anyhow::bail!("not needed")).unwrap();
+        assert_eq!(r, Recorded::Here(true));
+        assert!(waiting(&a).is_empty());
+    }
+
+    // ----- the removal in a test window -------------------------------------
+
+    /// The app on books in `dir`, signed in as a made-up person (the sync
+    /// goes nowhere) with these businesses, following `linked`.
+    fn signed_in<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        businesses: &[&str],
+        linked: &str,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext) {
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(dir.join("pc.db")).unwrap());
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(list(businesses), Vec::new(), window, cx);
+                app.cloud.as_mut().unwrap().linked = Some(linked.into());
+            })
+        });
+        (app, cx)
+    }
+
+    fn removed(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext, id: &str) {
+        cx.update(|window, cx| app.update(cx, |app, cx| app.on_cloud_event(Event::Removed(id.into()), window, cx)));
+    }
+
+    #[gpui::test]
+    fn a_removal_unlinks_the_open_business_and_never_reopens_it(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1", "b2", "b3"], "b1");
+        removed(&app, cx, "b1");
+        let (linked, refused, gate) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            let c = a.cloud.as_ref().unwrap();
+            (c.linked.clone(), c.refused.clone(), a.business_gate())
+        });
+        assert_eq!(linked, None, "nothing more is sent for it");
+        assert_eq!(refused, ["b1"]);
+        assert_eq!(gate, Some(Gate::Choose), "b2 and b3 to choose from");
+        // The list still naming it changes nothing.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.on_cloud_event(Event::Businesses(list(&["b1", "b2", "b3"])), window, cx)));
+        assert_eq!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().linked.clone()), None);
+        // Once the list drops it, it is forgotten.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.on_cloud_event(Event::Businesses(list(&["b2", "b3"])), window, cx)));
+        assert!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().refused.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_removal_of_another_business_is_ignored(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1", "b2"], "b2");
+        removed(&app, cx, "b1");
+        let (linked, refused) = cx.update(|_, cx| {
+            let c = app.read(cx).cloud.as_ref().unwrap();
+            (c.linked.clone(), c.refused.clone())
+        });
+        assert_eq!(linked.as_deref(), Some("b2"));
+        assert!(refused.is_empty());
+    }
+
+    #[gpui::test]
+    fn books_here_that_cannot_open_still_stop_the_sync(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1", "b2", "b3"], "b1");
+        // The PC's own books: a folder where the file should be.
+        let broken = dir.path().join("broken.db");
+        std::fs::create_dir_all(&broken).unwrap();
+        cx.update(|_, cx| app.update(cx, |app, _| app.local_path = broken.clone()));
+        removed(&app, cx, "b1");
+        let (linked, sending) = cx.update(|_, cx| {
+            let c = app.read(cx).cloud.as_ref().unwrap();
+            (c.linked.clone(), c.sending)
+        });
+        assert_eq!(linked, None, "no longer followed, so nothing is sent or backed up for it");
+        assert!(!sending);
+        // Nothing retries by itself: the pump has no business to send for.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(!cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().sending));
+    }
+
+    // ----- the answer's bookkeeping in a test window -------------------------
+
+    /// Signed in with business "b" open on the PC's books in `dir`, and a
+    /// receipt waiting on `op`.
+    fn waiting_on<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        op: &str,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext) {
+        let (app, cx) = signed_in(cx, dir, &["a", "b"], "b");
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                app.cloud.as_mut().unwrap().waiting.push(Waiting { op: op.into(), remote: None, then: Then::PaymentReceipt })
+            })
+        });
+        (app, cx)
+    }
+
+    fn answer(
+        app: &gpui::Entity<VzApp>,
+        cx: &mut gpui::VisualTestContext,
+        q: &Queued,
+        outcome: Outcome,
+        books_of: impl FnOnce(&str) -> anyhow::Result<Store> + 'static,
+    ) {
+        cx.update(|window, cx| app.update(cx, |app, cx| app.answer_arrived("a", q, outcome, books_of, window, cx)));
+    }
+
+    #[gpui::test]
+    fn an_answer_for_books_no_longer_open_settles_its_receipt_and_undo(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (app, cx) = waiting_on(cx, dir.path(), &sent.op_id);
+        let path = a.clone();
+        answer(&app, cx, &sent, Outcome::Accepted(serde_json::json!({ "paymentId": "p1" })), move |_| Store::open(path));
+        assert!(waiting(&a).is_empty(), "recorded in the books that sent it");
+        let (receipts, undo, open_now) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            let c = a.cloud.as_ref().unwrap();
+            (c.waiting.len(), c.answered.clone(), a.store.outbox_waiting().unwrap().len())
+        });
+        assert_eq!(receipts, 0, "its receipt doesn't wait forever");
+        let kept = Answered { op: sent.op_id.clone(), business: "a".into(), id: "p1".into() };
+        assert_eq!(undo, [kept], "Undo finds it later, with the business that recorded it");
+        assert_eq!(open_now, 0, "nothing written to the open business");
+    }
+
+    #[gpui::test]
+    fn a_refusal_for_books_no_longer_open_is_set_aside_there(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (app, cx) = waiting_on(cx, dir.path(), &sent.op_id);
+        let path = a.clone();
+        answer(&app, cx, &sent, Outcome::Refused(serde_json::json!({ "code": "stale" })), move |_| Store::open(path));
+        assert_eq!(set_aside(&a), std::slice::from_ref(&sent.op_id));
+        assert_eq!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().waiting.len()), 0);
+        assert!(cx.update(|_, cx| app.read(cx).store.outbox_refused().unwrap().is_empty()));
+    }
+
+    #[gpui::test]
+    fn an_answer_that_cannot_be_written_is_kept_and_written_before_anything_else_is_sent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, sent) = books_with_a_payment(dir.path(), "a");
+        let (app, cx) = waiting_on(cx, dir.path(), &sent.op_id);
+        // A loan isn't one of the kinds the cloud records once, so sending it
+        // again would make a second loan.
+        let loan = Queued { op_id: sent.op_id.clone(), op: Op { mutation: "loans:create", args: sent.op.args.clone() } };
+        answer(&app, cx, &loan, Outcome::Accepted(serde_json::json!({ "loanId": "l9" })), |_| anyhow::bail!("locked"));
+        assert_eq!(waiting(&a), std::slice::from_ref(&sent.op_id), "untouched in its own books");
+        assert_eq!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().unwritten.len()), 1);
+        // Back on that business: the answer is written first, so it is never sent again.
+        let settled = cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                app.store = Store::open(a.clone()).unwrap();
+                app.cloud.as_mut().unwrap().linked = Some("a".into());
+                app.settle_unwritten("a")
+            })
+        });
+        assert!(settled);
+        assert!(waiting(&a).is_empty(), "accepted, so not waiting to be sent");
+        assert!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().unwritten.is_empty()));
+    }
+
+    #[gpui::test]
+    fn a_kept_answer_for_another_business_never_holds_this_one(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, sent) = books_with_a_payment(dir.path(), "a");
+        let (app, cx) = waiting_on(cx, dir.path(), &sent.op_id);
+        answer(&app, cx, &sent, Outcome::Accepted(serde_json::json!({ "paymentId": "p1" })), |_| anyhow::bail!("locked"));
+        // "b" is open: its own changes may go.
+        assert!(cx.update(|_, cx| app.update(cx, |app, _| app.settle_unwritten("b"))));
+        assert_eq!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().unwritten.len()), 1, "still kept for \"a\"");
+    }
+
+    // ----- Undo after switching businesses ------------------------------------
+
+    #[test]
+    fn undo_finds_a_payment_only_in_the_business_that_recorded_it() {
+        let answered = [
+            Answered { op: "op1".into(), business: "a".into(), id: "p1".into() },
+            Answered { op: "op2".into(), business: "b".into(), id: "p2".into() },
+        ];
+        assert_eq!(undo_lookup(&answered, "op2", Some("b")), Lookup::Here("p2".into()));
+        // A's payment, with B open now: never sent to B's cloud books.
+        assert_eq!(undo_lookup(&answered, "op1", Some("b")), Lookup::Elsewhere);
+        assert_eq!(undo_lookup(&answered, "op1", None), Lookup::Elsewhere);
+        assert_eq!(undo_lookup(&answered, "op9", Some("b")), Lookup::NotYet);
     }
 }

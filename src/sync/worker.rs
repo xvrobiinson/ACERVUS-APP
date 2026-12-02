@@ -53,6 +53,9 @@ pub enum Event {
     Businesses(Vec<Membership>),
     /// The open business's books, whenever anything in them changes.
     Snapshot(Box<Snapshot>),
+    /// The cloud says the person no longer belongs to the open business
+    /// (removed, or the business deleted); the worker stopped following it.
+    Removed(String),
     /// The signed-in person's messages in the open business, newest first.
     Messages(Vec<Message>),
     /// The open business's team as the person sees it (the Team section).
@@ -66,6 +69,8 @@ pub enum Event {
 enum Command {
     Open(String),
     Send {
+        /// The business whose books queued the change.
+        business: String,
         mutation: &'static str,
         args: serde_json::Value,
         reply: oneshot::Sender<Outcome>,
@@ -116,17 +121,29 @@ impl Worker {
         Ok((Self { commands, thread: Some(thread) }, event_rx))
     }
 
+    /// A worker with no thread and no connection, for tests of the app (a
+    /// thread would wake the test window from outside): every change it is
+    /// given comes back `NotSent`, and no event ever arrives.
+    #[cfg(test)]
+    pub(crate) fn offline() -> (Self, events::UnboundedReceiver<Event>) {
+        let (commands, _) = mpsc::unbounded_channel();
+        let (_, event_rx) = events::unbounded();
+        (Self { commands, thread: None }, event_rx)
+    }
+
     /// Follows one business's books (`Event::Snapshot`).
     pub fn open(&self, business_id: &str) {
         let _ = self.commands.send(Command::Open(business_id.to_string()));
     }
 
-    /// Sends a queued change to the open business. The answer arrives on
-    /// the returned channel: `Outcome::NotSent` when offline or no business is
-    /// open (a closed channel means the same: the worker stopped first).
-    pub fn send(&self, q: &Queued) -> oneshot::Receiver<Outcome> {
+    /// Sends a queued change of `business`'s books. The answer arrives on
+    /// the returned channel: `Outcome::NotSent` when offline, or when the
+    /// worker no longer follows that business (a closed channel means the
+    /// same: the worker stopped first).
+    pub fn send(&self, business: &str, q: &Queued) -> oneshot::Receiver<Outcome> {
         let (reply, rx) = oneshot::channel();
-        let _ = self.commands.send(Command::Send { mutation: q.op.mutation, args: q.op.args.clone(), reply });
+        let business = business.to_string();
+        let _ = self.commands.send(Command::Send { business, mutation: q.op.mutation, args: q.op.args.clone(), reply });
         rx
     }
 
@@ -187,6 +204,27 @@ fn read<T: DeserializeOwned>(result: FunctionResult) -> Result<T, String> {
         FunctionResult::Value(v) => serde_json::from_value(wire::normalize(serde_json::Value::from(v))).map_err(|e| e.to_string()),
         FunctionResult::ErrorMessage(m) => Err(m),
         FunctionResult::ConvexError(e) => Err(serde_json::Value::from(e.data).to_string()),
+    }
+}
+
+/// True for the cloud's answer to someone who isn't a member of the business
+/// (removed, or the business deleted): `forbidden` with no `need`. A
+/// `forbidden` naming a `need` is a role that may not do one thing.
+fn not_member(error: &serde_json::Value) -> bool {
+    error["code"] == "forbidden" && error.get("need").is_none()
+}
+
+/// What an answer to the open business's books means: new books, the
+/// person no longer belonging to it (`Removed`), or a problem to log.
+fn books_event(r: FunctionResult, open: Option<&str>) -> Event {
+    if let (FunctionResult::ConvexError(e), Some(id)) = (&r, open)
+        && not_member(&wire::normalize(serde_json::Value::from(e.data.clone())))
+    {
+        return Event::Removed(id.to_string());
+    }
+    match read::<Snapshot>(r) {
+        Ok(snap) => Event::Snapshot(Box::new(snap)),
+        Err(e) => Event::Problem(format!("books: {e}")),
     }
 }
 
@@ -470,10 +508,11 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
                 Err(e) => send(Event::Problem(format!("businesses: {e}"))),
             },
             Some(r) = async { match books.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
-                match read::<Snapshot>(r) {
-                    Ok(snap) => send(Event::Snapshot(Box::new(snap))),
-                    Err(e) => send(Event::Problem(format!("books: {e}"))),
+                let event = books_event(r, open.as_deref());
+                if matches!(event, Event::Removed(_)) {
+                    (books, bell, team, open) = (None, None, None, None);
                 }
+                send(event);
             },
             Some(r) = async { match bell.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
                 match read::<Vec<Message>>(r) {
@@ -498,8 +537,9 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
                     }
                     Err(e) => send(Event::Problem(format!("books: {e}"))),
                 },
-                Some(Command::Send { mutation, mut args, reply }) => match (&open, online) {
-                    (Some(id), true) => {
+                Some(Command::Send { business, mutation, mut args, reply }) => match (&open, online) {
+                    // Only to the business whose books queued it.
+                    (Some(id), true) if *id == business => {
                         args["businessId"] = id.clone().into();
                         let client = client.clone();
                         tokio::spawn(async move { let _ = reply.send(send_change(client, mutation, args).await); });
@@ -549,6 +589,35 @@ mod tests {
         let endpoints = Endpoints::new("https://x.convex.cloud", "https://app.example.com");
         let e = fetch(&endpoints, "b1", None, &Download::Logo { url: SECRET_URL.into() }).unwrap_err();
         assert!(!e.contains("SECRET"), "{e}");
+    }
+
+    #[test]
+    fn only_a_refusal_without_a_need_means_not_a_member() {
+        use serde_json::json;
+        assert!(not_member(&json!({ "code": "forbidden" })));
+        assert!(!not_member(&json!({ "code": "forbidden", "need": "read" })), "a role, not a removal");
+        assert!(!not_member(&json!({ "code": "unauthenticated" })), "the sign-in, not the membership");
+        assert!(!not_member(&json!({ "code": "invalid" })));
+        assert!(!not_member(&json!(null)));
+    }
+
+    fn refusal(data: serde_json::Value) -> FunctionResult {
+        let data = to_convex(data);
+        FunctionResult::ConvexError(convex::ConvexError { message: String::new(), data })
+    }
+
+    #[test]
+    fn the_open_business_refusing_a_non_member_is_a_removal() {
+        use serde_json::json;
+        let removed = books_event(refusal(json!({ "code": "forbidden" })), Some("b1"));
+        assert!(matches!(removed, Event::Removed(ref id) if id == "b1"), "{removed:?}");
+        for other in [json!({ "code": "forbidden", "need": "read" }), json!({ "code": "unauthenticated" })] {
+            let e = books_event(refusal(other.clone()), Some("b1"));
+            assert!(matches!(e, Event::Problem(_)), "{other}: {e:?}");
+        }
+        let nothing_open = books_event(refusal(json!({ "code": "forbidden" })), None);
+        assert!(matches!(nothing_open, Event::Problem(_)), "{nothing_open:?}");
+        assert!(matches!(books_event(FunctionResult::ErrorMessage("x".into()), Some("b1")), Event::Problem(_)));
     }
 
     #[test]
