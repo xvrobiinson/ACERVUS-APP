@@ -383,8 +383,13 @@ impl Store {
     /// Saves a change with the local rules. In a database linked to the
     /// cloud it is also queued for the cloud, and the queued entry is
     /// returned for sending. A change naming a record the cloud doesn't have
-    /// yet is refused before anything is saved.
+    /// yet is refused before anything is saved. The change and its queue
+    /// entry are one write: neither is kept without the other.
     pub fn save(&mut self, change: &CloudChange, today: NaiveDate) -> Result<(Saved, Option<Queued>)> {
+        self.atomically(|s| s.save_now(change, today))
+    }
+
+    fn save_now(&mut self, change: &CloudChange, today: NaiveDate) -> Result<(Saved, Option<Queued>)> {
         let link = self.cloud_link()?;
         let op = match &link {
             Some(_) => Some(change.op(&self.conn)?),
@@ -500,7 +505,40 @@ impl Store {
         Ok(copy)
     }
 
+    /// Runs `f` as one write: everything it writes is kept together, or
+    /// nothing is (an error or a panic takes it all back). The writes inside
+    /// become savepoints of this one (`write`).
+    fn atomically<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            // Never happens unless a write was left open; never kept.
+            log::error!("a write was left open; taking it back");
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        let kept = match out {
+            Ok(Ok(v)) => self.conn.execute_batch("COMMIT").map(|()| v).map_err(anyhow::Error::from),
+            Ok(Err(e)) => Err(e),
+            Err(panic) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                std::panic::resume_unwind(panic);
+            }
+        };
+        if kept.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        kept
+    }
+
     fn write<T>(&mut self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        // Inside a larger write (`atomically`): part of it, kept or taken back with it.
+        if !self.conn.is_autocommit() {
+            let sp = self.conn.savepoint()?;
+            // On an error, dropping the savepoint takes back what `f` wrote.
+            let out = f(&sp)?;
+            sp.commit()?;
+            return Ok(out);
+        }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let out = f(&tx)?;
         tx.commit()?;
