@@ -19,23 +19,38 @@ use crate::ui::forms::reason::ReasonKind;
 use crate::ui::kit::{Button, Card, Dropdown, DropdownItem};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, Width, palette, space, tabular, text};
 
-/// A waiting payment with this PC's loan and client numbers.
+/// A waiting payment with this PC's loan and client numbers. A loan or
+/// client deleted since has none: the payment still shows, as the collector
+/// recorded it, so it is never lost from view while it waits.
 struct Row {
     pending: Pending,
-    loan: i64,
-    client: i64,
+    loan: Option<i64>,
+    client: Option<i64>,
+}
+
+impl Row {
+    /// Only a payment whose loan is still here can be confirmed (the cloud
+    /// refuses the others); one without can only be rejected, by a person.
+    fn confirmable(&self) -> bool {
+        self.loan.is_some()
+    }
 }
 
 fn rows(snap: &Snapshot, pick: impl Fn(&Pending) -> bool) -> Vec<Row> {
     snap.pending
         .iter()
         .filter(|p| pick(p))
-        .filter_map(|p| {
-            let loan = snap.loans.iter().find(|l| l.id == p.loan_id)?.record_no;
-            let client = snap.clients.iter().find(|c| c.id == p.client_id)?.record_no;
-            Some(Row { pending: p.clone(), loan, client })
+        .map(|p| {
+            let loan = snap.loans.iter().find(|l| l.id == p.loan_id).map(|l| l.record_no);
+            let client = snap.clients.iter().find(|c| c.id == p.client_id).map(|c| c.record_no);
+            Row { pending: p.clone(), loan, client }
         })
         .collect()
+}
+
+/// The payments "Confirm all" confirms.
+fn confirmable_ids(group: &[&Row]) -> Vec<String> {
+    group.iter().filter(|r| r.confirmable()).map(|r| r.pending.id.clone()).collect()
 }
 
 impl VzApp {
@@ -187,9 +202,18 @@ impl VzApp {
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let x = &r.pending;
-        let name = self.snap.client_name(r.client).to_string();
-        let (loan, collector) = (self.snap.loan_no(r.loan), x.collector_name.clone());
-        let mut sub = tr!("Loan #{loan} · collected by {collector}", "Préstamo #{loan} · cobrado por {collector}");
+        let name = match r.client {
+            Some(c) => self.snap.client_name(c).to_string(),
+            None => t("Client deleted", "Cliente eliminado").to_string(),
+        };
+        let collector = x.collector_name.clone();
+        let mut sub = match r.loan {
+            Some(l) => {
+                let loan = self.snap.loan_no(l);
+                tr!("Loan #{loan} · collected by {collector}", "Préstamo #{loan} · cobrado por {collector}")
+            }
+            None => tr!("Loan deleted · collected by {collector}", "Préstamo eliminado · cobrado por {collector}"),
+        };
         if x.status == "rejected" {
             sub = format!("{sub} · “{}”", x.reason);
         }
@@ -204,11 +228,12 @@ impl VzApp {
             _ => pill(p, t("Waiting for confirmation", "Esperando confirmación"), Tone::Warning),
         };
         let waiting = x.status == "waiting";
+        let confirmable = r.confirmable();
         table_row(p, ("pending", number as u64), false)
             .font_features(tabular())
             .when(!compact, |d| d.child(div().w(px(120.)).flex_none().child(sel(ds.format(x.paid_on.0)))))
             .child(
-                h_flex().flex_1().min_w_0().gap(px(space::M)).child(avatar(p, &name, r.client, 28.)).child(
+                h_flex().flex_1().min_w_0().gap(px(space::M)).child(avatar(p, &name, r.client.unwrap_or(0), 28.)).child(
                     v_flex()
                         .min_w_0()
                         .child(div().truncate().child(sel(name)))
@@ -222,7 +247,8 @@ impl VzApp {
                     .justify_end()
                     .gap(px(space::XS))
                     .when(!decide || !waiting, |d| d.child(status))
-                    .when(waiting, |d| {
+                    // A receipt names the loan, so none without it.
+                    .when(waiting && confirmable, |d| {
                         let rid = id.clone();
                         d.child(
                             Button::new(("pend-receipt", number as u64))
@@ -239,13 +265,15 @@ impl VzApp {
                                 cx.listener(move |this, _, w, cx| this.open_reason_form(ReasonKind::RejectPending(number), w, cx)),
                             ),
                         )
-                        .child(
-                            Button::new(("pend-confirm", number as u64))
-                                .primary()
-                                .small()
-                                .label(t("Confirm", "Confirmar"))
-                                .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(vec![id.clone()], w, cx))),
-                        )
+                        .when(confirmable, |d| {
+                            d.child(
+                                Button::new(("pend-confirm", number as u64))
+                                    .primary()
+                                    .small()
+                                    .label(t("Confirm", "Confirmar"))
+                                    .on_click(cx.listener(move |this, _, w, cx| this.confirm_pending(vec![id.clone()], w, cx))),
+                            )
+                        })
                     }),
             )
     }
@@ -295,18 +323,28 @@ impl VzApp {
         }
         let total = money.format(waiting.iter().map(|r| r.pending.amount).sum());
         let n = count(waiting.len(), "payment", "payments", "pago", "pagos");
-        let mut body = v_flex().child(caption(
-            &p,
-            t(
-                "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
-                "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
-            ),
-        ));
+        let mut body = v_flex()
+            .child(caption(
+                &p,
+                t(
+                    "A collector's payment doesn't count until you confirm the money reached you: the balance, overdue and totals stay as they were. Once confirmed it counts from the day it was collected, so the client isn't charged late fees for the wait. Rejected, it is removed and the collector is told why.",
+                    "El pago de un cobrador no cuenta hasta que confirmes que el dinero te llegó: el saldo, el atraso y los totales quedan igual. Al confirmarlo cuenta desde el día en que se cobró, así que al cliente no se le cobra mora por la espera. Si lo rechazas, se quita y el cobrador sabe por qué.",
+                ),
+            ))
+            .when(waiting.iter().any(|r| !r.confirmable()), |d| {
+                d.child(caption(
+                    &p,
+                    t(
+                        "A payment whose loan was deleted can't be confirmed. Check it with the collector, then reject it with the reason.",
+                        "Un pago cuyo préstamo se eliminó no se puede confirmar. Revísalo con el cobrador y luego recházalo con el motivo.",
+                    ),
+                ))
+            });
         for (gi, who) in people.iter().enumerate() {
             let group: Vec<&Row> = waiting.iter().filter(|r| &r.pending.collected_by == who).collect();
             let name = group[0].pending.collector_name.clone();
             let held = money.format(group.iter().map(|r| r.pending.amount).sum());
-            let ids: Vec<String> = group.iter().map(|r| r.pending.id.clone()).collect();
+            let ids = confirmable_ids(&group);
             let many = ids.len();
             body = body.child(
                 h_flex()
@@ -345,7 +383,7 @@ impl VzApp {
         let folding = self.folding_pending()?;
         let snap = self.cloud_copy()?;
         let list = rows(snap, |x| x.status == "waiting" || folding.contains(&x.id));
-        let list: Vec<Row> = list.into_iter().filter(|r| r.loan == loan).collect();
+        let list: Vec<Row> = list.into_iter().filter(|r| r.loan == Some(loan)).collect();
         if list.is_empty() {
             return None;
         }
@@ -581,5 +619,70 @@ impl Render for Bell {
             .overflow_y_scroll()
             .children(crate::ui::kit::motion::rise_rows("bell-in", items))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::sync::replica::tests::{book, snap};
+
+    /// The test book with two payments a collector recorded: one on loan l3,
+    /// one on a loan that was deleted since (`loan`), from client `client`.
+    fn with_waiting(loan: &str, client: &str) -> Snapshot {
+        let mut v = book();
+        let pending = |id: &str, loan: &str, client: &str, no: f64, amount: f64| {
+            serde_json::json!({
+                "_id": id, "loanId": loan, "clientId": client, "recordNo": no, "paidOn": "2026-03-09",
+                "amount": amount, "notes": "", "collectedBy": "u2", "collectorName": "Luis",
+                "status": "waiting", "reason": "", "createdAt": 1773000000000.0
+            })
+        };
+        v["pending"] = serde_json::json!([pending("pp1", "l3", "c7", 21.0, 5000.0), pending("pp2", loan, client, 22.0, 7000.0)]);
+        snap(v)
+    }
+
+    fn waiting_rows(s: &Snapshot) -> Vec<Row> {
+        rows(s, |p| p.status == "waiting")
+    }
+
+    #[test]
+    fn a_waiting_payment_whose_loan_was_deleted_is_still_listed() {
+        let s = with_waiting("l_gone", "c7");
+        let list = waiting_rows(&s);
+        assert_eq!(list.len(), 2, "never hidden while it waits");
+        let gone = list.iter().find(|r| r.pending.id == "pp2").unwrap();
+        assert_eq!(gone.loan, None);
+        assert_eq!(gone.client, Some(7), "its client is still named");
+        // Shown as the collector recorded it.
+        assert_eq!((gone.pending.amount, gone.pending.collected_by.as_str(), gone.pending.record_no), (7000, "u2", 22));
+        assert_eq!(gone.pending.collector_name, "Luis");
+    }
+
+    #[test]
+    fn a_payment_whose_client_was_deleted_too_is_still_listed() {
+        let s = with_waiting("l_gone", "c_gone");
+        let gone = waiting_rows(&s).into_iter().find(|r| r.pending.id == "pp2").unwrap();
+        assert_eq!((gone.loan, gone.client), (None, None));
+    }
+
+    #[test]
+    fn only_payments_whose_loan_is_here_can_be_confirmed() {
+        let s = with_waiting("l_gone", "c7");
+        let list = waiting_rows(&s);
+        let group: Vec<&Row> = list.iter().collect();
+        assert_eq!(confirmable_ids(&group), ["pp1"], "Confirm all leaves out the one without a loan");
+        assert!(list.iter().find(|r| r.pending.id == "pp1").unwrap().confirmable());
+        assert!(!list.iter().find(|r| r.pending.id == "pp2").unwrap().confirmable(), "it can only be rejected");
+    }
+
+    #[test]
+    fn the_list_counts_the_same_payments_as_the_overview() {
+        let s = with_waiting("l_gone", "c_gone");
+        let list = waiting_rows(&s);
+        assert_eq!(list.len(), s.waiting().count());
+        assert_eq!(list.iter().map(|r| r.pending.amount).sum::<i64>(), s.waiting().map(|p| p.amount).sum::<i64>());
     }
 }

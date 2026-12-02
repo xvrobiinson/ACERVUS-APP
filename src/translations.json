@@ -563,6 +563,8 @@
 "Loan #{lid} · reversed: {why}":["Fiansa #{lid} · anulá: {why}","Lening #{lid} · teruggedraaid: {why}"],
 "Loan #{lid} · {note}":["Fiansa #{lid} · {note}","Lening #{lid} · {note}"],
 "Loan #{loan} · collected by {collector}":["Fiansa #{loan} · kobrá pa {collector}","Lening #{loan} · geïnd door {collector}"],
+"Loan deleted · collected by {collector}":["Fiansa kitá · kobrá pa {collector}","Lening verwijderd · geïnd door {collector}"],
+"A payment whose loan was deleted can't be confirmed. Check it with the collector, then reject it with the reason.":["Un pago ku su fiansa a wordu kitá no por wordu konfirmá. Chek'é ku e kobradó, despues rechas'é ku e motibo.","Een betaling waarvan de lening is verwijderd, kan niet worden bevestigd. Controleer haar met de incasseerder en wijs haar daarna af met de reden."],
 "Loan #{n}":["Fiansa #{n}","Lening #{n}"],
 "Loan date":["Fecha di fiansa","Leningdatum"],
 "Loan deleted":["Fiansa kitá","Lening verwijderd"],
