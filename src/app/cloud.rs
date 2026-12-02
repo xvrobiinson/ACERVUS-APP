@@ -209,7 +209,15 @@ fn record_answer(
 /// worker stopped, maybe with the change already on its way: a lost answer,
 /// never "not sent" (only the worker says that, when it didn't send).
 fn arrived(answer: Result<Outcome, futures::channel::oneshot::Canceled>) -> Outcome {
-    answer.unwrap_or(Outcome::NoAnswer)
+    match answer {
+        // Turned away for too many at once (W1): a refusal records nothing in
+        // the cloud, so it waits with the same id and goes again at the next
+        // chance (the minute's retry, a reconnect, the next save), never
+        // right away.
+        Ok(Outcome::Refused(e)) if e["code"] == "rate_limited" => Outcome::NotSent,
+        Ok(outcome) => outcome,
+        Err(_) => Outcome::NoAnswer,
+    }
 }
 
 /// What a new list of businesses means for this PC. A removal is worked
@@ -1945,5 +1953,72 @@ mod tests {
         });
         assert!(!still_marked);
         assert_eq!(waiting, queued, "it waits as it was");
+    }
+
+    // ----- W1: "too many at once" keeps the change waiting -------------------
+
+    #[test]
+    fn too_many_at_once_is_taken_as_not_sent_and_other_refusals_stay_refusals() {
+        let busy = Outcome::Refused(serde_json::json!({ "code": "rate_limited" }));
+        assert_eq!(arrived(Ok(busy)), Outcome::NotSent, "the cloud recorded nothing");
+        let stale = Outcome::Refused(serde_json::json!({ "code": "stale" }));
+        assert_eq!(arrived(Ok(stale.clone())), stale, "still put aside for a person");
+    }
+
+    #[gpui::test]
+    fn a_change_turned_away_for_too_many_at_once_waits_and_goes_again_later(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        // A loan (recorded again if it arrived twice) and a payment.
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["loans:create", "payments:record"]);
+        for q in &queued {
+            // On its way, then the cloud says "too many at once".
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.store.outbox_mark_sent(&q.op_id).unwrap();
+                    app.cloud.as_mut().unwrap().sending = true;
+                    let busy = arrived(Ok(Outcome::Refused(serde_json::json!({ "code": "rate_limited" }))));
+                    app.answer_arrived("b", q, busy, |_| anyhow::bail!("not needed"), window, cx);
+                })
+            });
+            let (sending, marked_now, waiting, refused) = cx.update(|_, cx| {
+                let a = app.read(cx);
+                (
+                    a.cloud.as_ref().unwrap().sending,
+                    marked(&a.store, &q.op_id),
+                    a.store.outbox_waiting().unwrap(),
+                    a.store.outbox_refused().unwrap(),
+                )
+            });
+            assert!(!sending, "{}: not sent again at once", q.op.mutation);
+            assert!(!marked_now, "{}: not taken for lost", q.op.mutation);
+            assert!(refused.is_empty(), "{}: not put aside", q.op.mutation);
+            assert_eq!(waiting, queued, "{}: waits with the same id and arguments", q.op.mutation);
+        }
+        // The next chance sends the oldest again.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        assert!(cx.update(|_, cx| marked(&app.read(cx).store, &queued[0].op_id)));
+        cx.run_until_parked();
+        // Accepted then: recorded once, gone from the queue.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.store.outbox_mark_sent(&queued[0].op_id).unwrap();
+                app.cloud.as_mut().unwrap().sending = true;
+                let ok = Outcome::Accepted(serde_json::json!({ "loanId": "l9" }));
+                app.answer_arrived("b", &queued[0], ok, |_| anyhow::bail!("not needed"), window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| app.read(cx).store.outbox_waiting().unwrap()), vec![queued[1].clone()]);
+        // Any other refusal is still put aside for a person.
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.store.outbox_mark_sent(&queued[1].op_id).unwrap();
+                app.cloud.as_mut().unwrap().sending = true;
+                let stale = arrived(Ok(Outcome::Refused(serde_json::json!({ "code": "stale" }))));
+                app.answer_arrived("b", &queued[1], stale, |_| anyhow::bail!("not needed"), window, cx);
+            })
+        });
+        let refused = cx.update(|_, cx| app.read(cx).store.outbox_refused().unwrap());
+        assert_eq!(refused.iter().map(|r| r.op_id.as_str()).collect::<Vec<_>>(), [queued[1].op_id.as_str()]);
     }
 }
