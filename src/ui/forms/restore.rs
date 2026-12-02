@@ -82,15 +82,18 @@ impl RestoreForm {
     }
 
     /// Only an intact backup of this business, made where the whole of it
-    /// was (an admin's PC, or books from before the cloud), can come back.
+    /// was (the Owner's or an Admin's PC, under any of its accounts), can
+    /// come back (Q17). Books from before the cloud come in by moving them
+    /// to a business of their own. This only saves a pointless try: the
+    /// backup's link proves nothing, and the cloud checks everything again.
     fn problem(source: &std::path::Path, business_id: &str) -> Option<String> {
-        if let Err(e) = crate::services::Store::inspect_backup(source) {
-            return Some(tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}"));
-        }
-        let link = rusqlite::Connection::open_with_flags(source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .ok()
-            .and_then(|c| crate::sync::replica::link(&c).ok().flatten());
+        let link = crate::services::Store::inspect_backup(source).and_then(|_| crate::sync::replica::file_link(source));
+        let link = match link {
+            Ok(link) => link,
+            Err(e) => return Some(crate::sync::refusal::unreadable_backup(&e)),
+        };
         match link {
+            None => Some(crate::sync::refusal::not_linked().into()),
             Some(l) if l.business_id != business_id => {
                 let other = l.business_name;
                 Some(tr!(
@@ -263,16 +266,16 @@ mod tests {
 
     use super::*;
 
-    /// A backup file whose copy belongs to `business` with `role` (none:
-    /// books from before the cloud).
-    fn backup(dir: &std::path::Path, business: Option<(&str, &str)>) -> PathBuf {
-        let path = dir.join(format!("{}.db", business.map_or("pc", |b| b.0)));
+    /// A backup file whose copy belongs to `business` with `role`, made
+    /// under `user` (none: books from before the cloud).
+    fn backup(dir: &std::path::Path, business: Option<(&str, &str, &str)>) -> PathBuf {
+        let path = dir.join(format!("{}.db", business.map_or_else(|| "pc".to_string(), |b| format!("{}-{}", b.0, b.2))));
         drop(crate::services::Store::open(path.clone()).unwrap());
-        if let Some((id, role)) = business {
+        if let Some((id, role, user)) = business {
             let c = rusqlite::Connection::open(&path).unwrap();
             c.execute(
-                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, ?1, 'Cobros del Este', 'America/Santo_Domingo', 'u1', ?2, '2026-11-04', '2026-11-04T12:00:00Z')",
-                rusqlite::params![id, role],
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, ?1, 'Cobros del Este', 'America/Santo_Domingo', ?3, ?2, '2026-11-04', '2026-11-04T12:00:00Z')",
+                rusqlite::params![id, role, user],
             )
             .unwrap();
         }
@@ -282,13 +285,40 @@ mod tests {
     #[test]
     fn only_a_whole_backup_of_this_business_comes_back() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(RestoreForm::problem(&backup(dir.path(), Some(("b1", "admin"))), "b1"), None);
-        assert_eq!(RestoreForm::problem(&backup(dir.path(), None), "b1"), None, "books from before the cloud");
-        let other = RestoreForm::problem(&backup(dir.path(), Some(("b2", "admin"))), "b1").unwrap();
+        assert_eq!(RestoreForm::problem(&backup(dir.path(), Some(("b1", "admin", "u1"))), "b1"), None);
+        let other = RestoreForm::problem(&backup(dir.path(), Some(("b2", "admin", "u1"))), "b1").unwrap();
         assert!(other.contains("Cobros del Este"), "{other}");
-        assert!(RestoreForm::problem(&backup(dir.path(), Some(("b3", "collector"))), "b3").is_some(), "a collector's part of the books");
+        assert!(
+            RestoreForm::problem(&backup(dir.path(), Some(("b3", "collector", "u1"))), "b3").is_some(),
+            "a collector's part of the books"
+        );
         let junk = dir.path().join("junk.db");
         std::fs::write(&junk, b"not a database").unwrap();
         assert!(RestoreForm::problem(&junk, "b1").is_some());
+    }
+
+    /// Q17 (the owner, 2026-12-02): a backup of this business made under
+    /// another of its accounts (an Admin's PC) may come back; the cloud's
+    /// own checks decide, the backup's link proves nothing.
+    #[test]
+    fn a_backup_of_this_business_made_under_another_account_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(RestoreForm::problem(&backup(dir.path(), Some(("b1", "admin", "u2"))), "b1"), None);
+        assert_eq!(RestoreForm::problem(&backup(dir.path(), Some(("b1", "owner", "u3"))), "b1"), None);
+    }
+
+    /// The cloud refuses a backup with no link (`not_linked`), so the form
+    /// says so before anything is sent: books from before the cloud come in
+    /// by moving them to a business of their own.
+    #[test]
+    fn a_backup_without_a_cloud_link_is_refused_before_sending() {
+        let dir = tempfile::tempdir().unwrap();
+        let unlinked = RestoreForm::problem(&backup(dir.path(), None), "b1").expect("refused");
+        assert!(unlinked.contains("isn't linked to a cloud business"), "{unlinked}");
+        // A backup from before cloud sync has no link table at all.
+        let old = backup(dir.path(), None);
+        rusqlite::Connection::open(&old).unwrap().execute_batch("DROP TABLE sync_state").unwrap();
+        let older = RestoreForm::problem(&old, "b1").expect("refused");
+        assert!(older.contains("isn't linked to a cloud business"), "{older}");
     }
 }

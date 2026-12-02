@@ -129,6 +129,27 @@ pub fn forbidden() -> &'static str {
     t("Your role doesn't allow this. Ask an admin.", "Tu rol no permite esto. Pídeselo a un administrador.")
 }
 
+/// The cloud's `not_linked`, also said before a restore is sent.
+pub fn not_linked() -> &'static str {
+    t(
+        "This backup isn't linked to a cloud business, so it can't replace these books. Nothing changed.",
+        "Esta copia no está vinculada a un negocio en la nube, así que no puede reemplazar estos registros. Nada cambió.",
+    )
+}
+
+/// A backup file that can't be read or checked.
+pub fn unreadable_backup(e: &anyhow::Error) -> String {
+    crate::tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}")
+}
+
+/// A backup from a cloud business offered for the PC's own books (Q17).
+pub fn cloud_backup_here() -> &'static str {
+    t(
+        "This backup comes from a cloud business, so it can't replace the books on this PC. Nothing changed.",
+        "Esta copia viene de un negocio en la nube, así que no puede reemplazar los registros de esta PC. Nada cambió.",
+    )
+}
+
 fn invalid(e: &Value) -> String {
     let text = match e["reason"].as_str().unwrap_or_default() {
         "required" => t("Fill in the required fields", "Completa los campos obligatorios"),
@@ -167,10 +188,7 @@ fn invalid(e: &Value) -> String {
             "This version of the app is too old for this. Update the app and try again.",
             "Esta versión de la app es muy vieja para esto. Actualiza la app e inténtalo de nuevo.",
         ),
-        "not_linked" => t(
-            "This backup isn't linked to a cloud business, so it can't replace these books. Nothing changed.",
-            "Esta copia no está vinculada a un negocio en la nube, así que no puede reemplazar estos registros. Nada cambió.",
-        ),
+        "not_linked" => not_linked(),
         "other_business" => t(
             "These books are linked to another cloud business, so nothing changed.",
             "Estos registros están vinculados a otro negocio en la nube, así que nada cambió.",

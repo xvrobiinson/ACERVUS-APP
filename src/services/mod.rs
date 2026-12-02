@@ -749,7 +749,13 @@ impl Store {
         database::validate_backup(path)
     }
 
+    /// Puts a backup in place of the PC's own books. A backup from a cloud
+    /// business never does, whatever its business or account (Q17): that
+    /// would go round the cloud's restore checks. Nothing is written then.
     pub fn restore_from(&mut self, source: &Path) -> Result<PathBuf> {
+        if crate::sync::replica::file_link(source)?.is_some() {
+            return Err(anyhow!("{}", crate::sync::refusal::cloud_backup_here()));
+        }
         let dir = self.backups_dir();
         database::restore_from(&mut self.conn, source, &dir)
     }

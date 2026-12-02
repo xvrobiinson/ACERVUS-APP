@@ -79,6 +79,19 @@ pub fn link(conn: &Connection) -> Result<Option<Link>> {
     .map_err(Into::into)
 }
 
+/// The business the database file at `path` is linked to, if any, read
+/// without changing the file. A file from before cloud sync has no
+/// `sync_state` table, so no link; a file that can't be read is an error.
+pub fn file_link(path: &std::path::Path) -> Result<Option<Link>> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state')", [], |r| r.get(0))?;
+    if !table {
+        return Ok(None);
+    }
+    link(&conn)
+}
+
 /// The cloud id and version of a local record.
 pub fn remote(conn: &Connection, entity: Entity, local_id: i64, seq: i64) -> Result<Option<(String, i64)>> {
     conn.query_row(

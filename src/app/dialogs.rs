@@ -565,10 +565,19 @@ impl VzApp {
         let info = match Store::inspect_backup(&path) {
             Ok(i) => i,
             Err(e) => {
-                self.notify_error(tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}"), window, cx);
+                self.notify_error(crate::sync::refusal::unreadable_backup(&e), window, cx);
                 return;
             }
         };
+        // Q17: a cloud business's backup never replaces the PC's own books
+        // (the store refuses it again on Restore).
+        match crate::sync::replica::file_link(&path) {
+            Ok(None) => {}
+            Ok(Some(_)) => return self.notify_error(crate::sync::refusal::cloud_backup_here(), window, cx),
+            Err(e) => {
+                return self.notify_error(crate::sync::refusal::unreadable_backup(&e), window, cx);
+            }
+        }
         let app = cx.entity().downgrade();
         let (clients, loans, payments) = (info.clients, info.loans, info.payments);
         let dir = self.store.backups_dir().display().to_string();
@@ -1007,6 +1016,34 @@ mod tests {
             window.close_dialog(cx);
         });
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    }
+
+    /// Q17: with no cloud business open, a cloud-linked backup is refused
+    /// before the restore question; a standalone one gets the question.
+    #[gpui::test]
+    fn the_pcs_own_books_refuse_a_cloud_backup_before_asking(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Store::open(dir.path().join("source.db")).unwrap();
+        let (standalone, linked) = (dir.path().join("standalone.db"), dir.path().join("linked.db"));
+        source.backup_to(&standalone).unwrap();
+        source.backup_to(&linked).unwrap();
+        rusqlite::Connection::open(&linked)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, 'b1', 'Cobros del Este', 'America/Santo_Domingo', 'u1', 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let (app, cx) = test_app(cx, Store::in_memory());
+        cx.update(|window, cx| app.update(cx, |a, cx| a.restore_file(linked.clone(), window, cx)));
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "no restore question");
+        let said = app.read_with(cx, |a, _| a.toasts.borrow().shown.iter().map(|t| (t.1.to_string(), t.2)).collect::<Vec<_>>());
+        assert!(said.iter().any(|(text, error)| *error && text.contains("comes from a cloud business")), "{said:?}");
+
+        cx.update(|window, cx| app.update(cx, |a, cx| a.restore_file(standalone.clone(), window, cx)));
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "a standalone backup is asked about");
     }
 
     /// Escape climbs one level inside a settings popup, then closes it.
