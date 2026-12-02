@@ -100,6 +100,7 @@ pub const LATE_OVER_DAYS: i64 = 30;
 pub fn status_color(p: &Palette, s: DisplayStatus, days_late: Option<i64>) -> Hsla {
     match s {
         DisplayStatus::Active | DisplayStatus::Restructured => p.st_ok_ink,
+        DisplayStatus::DueToday => p.st_today_ink,
         DisplayStatus::DueSoon => p.st_soon_ink,
         DisplayStatus::Overdue if days_late.is_some_and(|d| d <= LATE_OVER_DAYS) => p.st_late_ink,
         DisplayStatus::Overdue => p.st_later_ink,
@@ -248,6 +249,7 @@ mod tests {
         assert_eq!(status_color(&p, DisplayStatus::Active, None), p.st_ok_ink);
         assert_eq!(status_color(&p, DisplayStatus::Restructured, None), p.st_ok_ink);
         assert_eq!(status_color(&p, DisplayStatus::DueSoon, None), p.st_soon_ink);
+        assert_eq!(status_color(&p, DisplayStatus::DueToday, None), p.st_today_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(1)), p.st_late_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(LATE_OVER_DAYS)), p.st_late_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(LATE_OVER_DAYS + 1)), p.st_later_ink);

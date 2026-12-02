@@ -87,7 +87,7 @@ impl VzApp {
                 let mut week = Vec::new();
                 for l in &self.snap.book.loans {
                     let q = l.delinquency(today);
-                    if matches!(l.display_status(today), DisplayStatus::Active | DisplayStatus::DueSoon)
+                    if matches!(l.display_status(today), DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon)
                         && let Some(day) = q.next_due.filter(|x| *x >= today && *x <= end)
                     {
                         week.push((day, q.next_due_amount, l.client_id));

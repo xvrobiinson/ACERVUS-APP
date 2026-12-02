@@ -1480,6 +1480,7 @@
 "Search clients & loans  Ctrl+F":["Buska klientenan i fiansanan  Ctrl+F","Klanten en leningen zoeken  Ctrl+F"],
 "Payments are up to date.":["E pagonan ta al dia.","De betalingen zijn bij."],
 "A payment falls due within 5 days.":["Un pago ta vense den 5 dia.","Binnen 5 dagen vervalt een betaling."],
+"A payment falls due today.":["Un pago ta vense awe.","Vandaag vervalt een betaling."],
 "A due date has passed with something still unpaid.":["Un fecha di pago a pasa i ainda tin algu sin pagá.","Een vervaldatum is verstreken en er staat nog iets open."],
 "Everything is paid. The loan is closed.":["Tur kos ta pagá. E fiansa ta será.","Alles is betaald. De lening is gesloten."],
 "Marked as unlikely to be paid back: no more interest is charged. Reinstate it to record payments again.":["Marká komo difísil pa kobra: no ta kobra interes mas. Reaktivá e pa registrá pago atrobe.","Gemarkeerd als waarschijnlijk oninbaar: er wordt geen rente meer berekend. Heractiveer haar om weer betalingen te boeken."],

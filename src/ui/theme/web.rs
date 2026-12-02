@@ -44,11 +44,13 @@ impl Palette {
             info: hex(0x2F6FDB),
             info_tint: hex(0xE5EEFB),
             st_ok: hex(0x3D434A),
+            st_today: hex(0xB86E00),
             st_soon: hex(0xC98A1E),
             st_late: hex(0xD9692E),
             st_later: hex(0xB4282E),
             st_gone: hex(0x8A9096),
             st_ok_ink: hex(0x3D434A),
+            st_today_ink: hex(0x9A5300),
             st_soon_ink: hex(0x8F5A00),
             st_late_ink: hex(0xA9481A),
             st_later_ink: hex(0xB4282E),
@@ -97,11 +99,13 @@ impl Palette {
             info: hex(0x6E9CEB),
             info_tint: hex(0x16233A),
             st_ok: hex(0xC4C9CF),
+            st_today: hex(0xF2A74B),
             st_soon: hex(0xE9B35C),
             st_late: hex(0xF0915A),
             st_later: hex(0xF06A6A),
             st_gone: hex(0x6B7177),
             st_ok_ink: hex(0xC4C9CF),
+            st_today_ink: hex(0xF2A74B),
             st_soon_ink: hex(0xE9B35C),
             st_late_ink: hex(0xF0915A),
             st_later_ink: hex(0xF27B7B),
@@ -187,11 +191,13 @@ mod tests {
             ("info", p.info),
             ("info_tint", p.info_tint),
             ("st_ok", p.st_ok),
+            ("st_today", p.st_today),
             ("st_soon", p.st_soon),
             ("st_late", p.st_late),
             ("st_later", p.st_later),
             ("st_gone", p.st_gone),
             ("st_ok_ink", p.st_ok_ink),
+            ("st_today_ink", p.st_today_ink),
             ("st_soon_ink", p.st_soon_ink),
             ("st_late_ink", p.st_late_ink),
             ("st_later_ink", p.st_later_ink),
@@ -216,44 +222,44 @@ mod tests {
     // `:root.hero-ui` for light, `[data-theme="dark"]` for dark. These pin
     // local copies; they do not notice a later change in the web app.
     #[rustfmt::skip]
-    const PWA_LIGHT: [(u32, f32); 41] = [
+    const PWA_LIGHT: [(u32, f32); 43] = [
         (0xEDF0EC, 1.), (0xFFFFFF, 1.), (0xFFFFFF, 1.), (0xF2F5F3, 1.), (0xEEF3F0, 1.), (0xE3EBE6, 1.), (0xE1E8E4, 1.), (0xEDF1EE, 1.),
         (0x7F948B, 1.), (0x0D1F19, 1.), (0x4A5B54, 1.), (0x5B6B64, 1.), (0x0F3329, 1.), (0x0B2620, 1.), (0xE3F1EA, 1.), (0x1F6B52, 1.),
         (0xFFFFFF, 1.), (0x1E7558, 1.), (0xE1F2EA, 1.), (0x8F5A00, 1.), (0xFBF0DC, 1.), (0xC98A1E, 1.), (0xB42323, 1.), (0xFBEAEA, 1.),
-        (0x2F6FDB, 1.), (0xE5EEFB, 1.), (0x3D434A, 1.), (0xC98A1E, 1.), (0xD9692E, 1.), (0xB4282E, 1.), (0x8A9096, 1.), (0x3D434A, 1.),
-        (0x8F5A00, 1.), (0xA9481A, 1.), (0xB4282E, 1.), (0x6B7177, 1.), (0xEDF1EE, 1.), (0xEDF1EE, 1.), (0x8FB3A5, 1.), (0x2A8C6E, 1.),
-        (0x0E3A30, 1.),
+        (0x2F6FDB, 1.), (0xE5EEFB, 1.), (0x3D434A, 1.), (0xB86E00, 1.), (0xC98A1E, 1.), (0xD9692E, 1.), (0xB4282E, 1.), (0x8A9096, 1.),
+        (0x3D434A, 1.), (0x9A5300, 1.), (0x8F5A00, 1.), (0xA9481A, 1.), (0xB4282E, 1.), (0x6B7177, 1.), (0xEDF1EE, 1.), (0xEDF1EE, 1.),
+        (0x8FB3A5, 1.), (0x2A8C6E, 1.), (0x0E3A30, 1.),
     ];
 
     #[rustfmt::skip]
-    const PWA_DARK: [(u32, f32); 41] = [
+    const PWA_DARK: [(u32, f32); 43] = [
         (0x0E1012, 1.), (0x141716, 1.), (0x171A19, 1.), (0x1B1F1D, 1.), (0x1F2321, 1.), (0x262B28, 1.), (0x222725, 1.), (0x222725, 1.),
         (0x6B7772, 1.), (0xF5F5F0, 1.), (0xA3ABA7, 1.), (0x8D9692, 1.), (0xA3E9C9, 1.), (0xC4F1DC, 1.), (0x1B2A24, 1.), (0xA3E9C9, 1.),
         (0x0F3329, 1.), (0x4ADE80, 1.), (0x4ADE80, 0.12), (0xE9B35C, 1.), (0x2C2414, 1.), (0xE9B35C, 1.), (0xF87171, 1.), (0xF87171, 0.14),
-        (0x6E9CEB, 1.), (0x16233A, 1.), (0xC4C9CF, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF06A6A, 1.), (0x6B7177, 1.), (0xC4C9CF, 1.),
-        (0xE9B35C, 1.), (0xF0915A, 1.), (0xF27B7B, 1.), (0x8C9197, 1.), (0x1F2321, 1.), (0x202523, 1.), (0x5F7D72, 1.), (0x2A8C6E, 1.),
-        (0x000000, 1.),
+        (0x6E9CEB, 1.), (0x16233A, 1.), (0xC4C9CF, 1.), (0xF2A74B, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF06A6A, 1.), (0x6B7177, 1.),
+        (0xC4C9CF, 1.), (0xF2A74B, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF27B7B, 1.), (0x8C9197, 1.), (0x1F2321, 1.), (0x202523, 1.),
+        (0x5F7D72, 1.), (0x2A8C6E, 1.), (0x000000, 1.),
     ];
 
     // The clean look's colors, pinned: the signed-out screens build on them.
     #[rustfmt::skip]
-    const CLEAN_LIGHT: [(u32, f32); 41] = [
+    const CLEAN_LIGHT: [(u32, f32); 43] = [
         (0xF2F2F0, 1.), (0xFFFFFF, 1.), (0xFFFFFF, 1.), (0xF6F6F4, 1.), (0xF0F0EE, 1.), (0xE9E9E6, 1.), (0xECECE9, 1.), (0xF0F0EE, 1.),
         (0xD6D7D4, 1.), (0x1C1E21, 1.), (0x5E6369, 1.), (0x6B7177, 1.), (0x1C1E21, 1.), (0x33373B, 1.), (0xECEEF0, 1.), (0x25282B, 1.),
         (0xFFFFFF, 1.), (0x17784E, 1.), (0xE3F3EB, 1.), (0x8F5A00, 1.), (0xFBF0DC, 1.), (0xE0A040, 1.), (0xC03A3A, 1.), (0xFBEAEA, 1.),
-        (0x2F6FDB, 1.), (0xE5EEFB, 1.), (0x3D434A, 1.), (0xC98A1E, 1.), (0xD9692E, 1.), (0xB4282E, 1.), (0x8A9096, 1.), (0x3D434A, 1.),
-        (0x8F5A00, 1.), (0xA9481A, 1.), (0xB4282E, 1.), (0x6B7177, 1.), (0xEEF0F2, 1.), (0xEEF0F2, 1.), (0x8A9096, 1.), (0x17784E, 1.),
-        (0x0F1A2E, 1.),
+        (0x2F6FDB, 1.), (0xE5EEFB, 1.), (0x3D434A, 1.), (0xB86E00, 1.), (0xC98A1E, 1.), (0xD9692E, 1.), (0xB4282E, 1.), (0x8A9096, 1.),
+        (0x3D434A, 1.), (0x9A5300, 1.), (0x8F5A00, 1.), (0xA9481A, 1.), (0xB4282E, 1.), (0x6B7177, 1.), (0xEEF0F2, 1.), (0xEEF0F2, 1.),
+        (0x8A9096, 1.), (0x17784E, 1.), (0x0F1A2E, 1.),
     ];
 
     #[rustfmt::skip]
-    const CLEAN_DARK: [(u32, f32); 41] = [
+    const CLEAN_DARK: [(u32, f32); 43] = [
         (0x0E1012, 1.), (0x17191C, 1.), (0x1B1E22, 1.), (0x1D2024, 1.), (0x202327, 1.), (0x26292E, 1.), (0x24272B, 1.), (0x202327, 1.),
         (0x363A40, 1.), (0xECEEF0, 1.), (0xA3A8AE, 1.), (0x8C9197, 1.), (0xECEEF0, 1.), (0xFFFFFF, 1.), (0x262B31, 1.), (0xECEEF0, 1.),
         (0x15181B, 1.), (0x4FD19B, 1.), (0x13281F, 1.), (0xE9B35C, 1.), (0x2C2414, 1.), (0xE9B35C, 1.), (0xF07B7B, 1.), (0x331C1E, 1.),
-        (0x6E9CEB, 1.), (0x16233A, 1.), (0xC4C9CF, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF06A6A, 1.), (0x6B7177, 1.), (0xC4C9CF, 1.),
-        (0xE9B35C, 1.), (0xF0915A, 1.), (0xF27B7B, 1.), (0x8C9197, 1.), (0x22262C, 1.), (0x1D2126, 1.), (0x6B7178, 1.), (0x4FD19B, 1.),
-        (0x000000, 1.),
+        (0x6E9CEB, 1.), (0x16233A, 1.), (0xC4C9CF, 1.), (0xF2A74B, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF06A6A, 1.), (0x6B7177, 1.),
+        (0xC4C9CF, 1.), (0xF2A74B, 1.), (0xE9B35C, 1.), (0xF0915A, 1.), (0xF27B7B, 1.), (0x8C9197, 1.), (0x22262C, 1.), (0x1D2126, 1.),
+        (0x6B7178, 1.), (0x4FD19B, 1.), (0x000000, 1.),
     ];
 
     #[test]

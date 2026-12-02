@@ -1345,7 +1345,8 @@ impl VzApp {
             .iter()
             .filter_map(|l| {
                 let st = l.display_status(self.today);
-                matches!(st, DisplayStatus::Overdue | DisplayStatus::DueSoon).then(|| (l, st, l.delinquency(self.today)))
+                matches!(st, DisplayStatus::Overdue | DisplayStatus::DueToday | DisplayStatus::DueSoon)
+                    .then(|| (l, st, l.delinquency(self.today)))
             })
             .collect();
         items.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.days_overdue.cmp(&a.2.days_overdue)).then(a.2.next_due.cmp(&b.2.next_due)));

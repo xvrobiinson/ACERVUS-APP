@@ -47,7 +47,7 @@ pub(crate) fn status_rank(c: &Client, st: &ClientStats) -> i64 {
     match st.worst {
         Some(DisplayStatus::Overdue) => 0,
         Some(DisplayStatus::Defaulted) => 1,
-        Some(DisplayStatus::DueSoon) => 2,
+        Some(DisplayStatus::DueToday | DisplayStatus::DueSoon) => 2,
         _ if st.active_loans > 0 => 3,
         _ => 4,
     }
@@ -100,7 +100,7 @@ impl VzApp {
             return pill(p, t("Archived", "Archivado"), Tone::Neutral);
         }
         match stats.worst {
-            Some(s @ (DisplayStatus::Overdue | DisplayStatus::Defaulted | DisplayStatus::DueSoon)) => {
+            Some(s @ (DisplayStatus::Overdue | DisplayStatus::Defaulted | DisplayStatus::DueToday | DisplayStatus::DueSoon)) => {
                 pill_in(s.label(), status_color(p, s, Some(stats.worst_days)))
             }
             _ if stats.active_loans > 0 => pill_in(DisplayStatus::Active.label(), status_color(p, DisplayStatus::Active, None)),

@@ -52,6 +52,7 @@ impl ContractStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DisplayStatus {
     Overdue,
+    DueToday,
     DueSoon,
     Active,
     Defaulted,
@@ -63,6 +64,7 @@ impl DisplayStatus {
     pub fn label(self) -> &'static str {
         match self {
             DisplayStatus::Active => t("Current", "Al día"),
+            DisplayStatus::DueToday => t("Due today", "Vence hoy"),
             DisplayStatus::DueSoon => t("Due soon", "Vence pronto"),
             DisplayStatus::Overdue => t("Overdue", "Atrasado"),
             DisplayStatus::PaidOff => t("Paid off", "Saldado"),
@@ -77,6 +79,7 @@ impl DisplayStatus {
     pub fn hint(self) -> &'static str {
         match self {
             DisplayStatus::Active => t("Payments are up to date.", "Los pagos están al día."),
+            DisplayStatus::DueToday => t("A payment falls due today.", "Un pago vence hoy."),
             DisplayStatus::DueSoon => t("A payment falls due within 5 days.", "Un pago vence dentro de 5 días."),
             DisplayStatus::Overdue => {
                 t("A due date has passed with something still unpaid.", "Pasó una fecha de pago y queda algo sin pagar.")
@@ -94,7 +97,8 @@ impl DisplayStatus {
     }
 }
 
-/// Days before a due date at which a payment is flagged "Due soon".
+/// Days before a due date at which a payment is flagged "Due soon" (on the
+/// due date itself it is "Due today").
 pub const DUE_SOON_DAYS: i64 = 5;
 
 #[derive(Clone, Debug)]
@@ -437,11 +441,12 @@ pub fn display_status(loan: &LoanFacts, delinquency: &Delinquency, today: NaiveD
         ContractStatus::Restructured => DisplayStatus::Restructured,
         ContractStatus::Active => {
             if delinquency.overdue_amount > 0 {
-                DisplayStatus::Overdue
-            } else if delinquency.next_due_amount > 0 && delinquency.next_due.is_some_and(|d| days_between(today, d) <= DUE_SOON_DAYS) {
-                DisplayStatus::DueSoon
-            } else {
-                DisplayStatus::Active
+                return DisplayStatus::Overdue;
+            }
+            match delinquency.next_due {
+                Some(d) if delinquency.next_due_amount > 0 && d == today => DisplayStatus::DueToday,
+                Some(d) if delinquency.next_due_amount > 0 && days_between(today, d) <= DUE_SOON_DAYS => DisplayStatus::DueSoon,
+                _ => DisplayStatus::Active,
             }
         }
     }
@@ -588,9 +593,31 @@ mod tests {
         let h = Vec::new();
         let q = delinquency(&l, &h, d(2026, 2, 1));
         assert_eq!(q.overdue_amount, 0);
-        assert_eq!(display_status(&l, &q, d(2026, 2, 1)), DisplayStatus::DueSoon);
+        assert_eq!(display_status(&l, &q, d(2026, 2, 1)), DisplayStatus::DueToday);
         let q = delinquency(&l, &h, d(2026, 2, 2));
         assert_eq!(q.overdue_amount, 10_000);
+        assert_eq!(display_status(&l, &q, d(2026, 2, 2)), DisplayStatus::Overdue);
+    }
+
+    #[test]
+    fn due_today_on_the_due_date_due_soon_in_the_five_days_before() {
+        let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
+        let on = |day: NaiveDate| display_status(&l, &delinquency(&l, &[], day), day);
+        assert_eq!(on(d(2026, 1, 26)), DisplayStatus::Active);
+        assert_eq!(on(d(2026, 1, 27)), DisplayStatus::DueSoon);
+        assert_eq!(on(d(2026, 1, 31)), DisplayStatus::DueSoon);
+        assert_eq!(on(d(2026, 2, 1)), DisplayStatus::DueToday);
+        assert_eq!(on(d(2026, 2, 2)), DisplayStatus::Overdue);
+    }
+
+    #[test]
+    fn not_due_today_once_the_payment_due_today_is_paid() {
+        let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
+        let mut h = Vec::new();
+        pay(&l, &mut h, 10_000, d(2026, 2, 1));
+        let q = delinquency(&l, &h, d(2026, 2, 1));
+        assert_eq!(q.next_due, Some(d(2026, 3, 1)));
+        assert_eq!(display_status(&l, &q, d(2026, 2, 1)), DisplayStatus::Active);
     }
 
     #[test]

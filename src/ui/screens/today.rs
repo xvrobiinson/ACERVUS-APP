@@ -59,7 +59,9 @@ impl VzApp {
             match l.display_status(today) {
                 DisplayStatus::Overdue => late.push((l.client_id, q.overdue_amount, q.days_overdue)),
                 // Only loans that still take payments.
-                DisplayStatus::Active | DisplayStatus::DueSoon if q.next_due.is_some_and(|d| d >= today && d <= week_end) => {
+                DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon
+                    if q.next_due.is_some_and(|d| d >= today && d <= week_end) =>
+                {
                     due_week.push(q.next_due_amount);
                 }
                 _ => {}
@@ -191,7 +193,7 @@ impl VzApp {
         for l in &self.snap.book.loans {
             match l.display_status(today) {
                 DisplayStatus::Active | DisplayStatus::Restructured => ok += 1,
-                DisplayStatus::DueSoon => soon += 1,
+                DisplayStatus::DueToday | DisplayStatus::DueSoon => soon += 1,
                 DisplayStatus::Overdue if l.delinquency(today).days_overdue > crate::ui::components::LATE_OVER_DAYS => later += 1,
                 DisplayStatus::Overdue => late += 1,
                 DisplayStatus::Defaulted => gone += 1,

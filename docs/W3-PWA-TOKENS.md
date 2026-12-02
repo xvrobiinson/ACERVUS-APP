@@ -49,11 +49,13 @@ the clean look's shadows and 18px cards: `web_cards` is false there).
 | `--info` | `info` | #2F6FDB | #6E9CEB |
 | `--info-tint` | `info_tint` | #E5EEFB | #16233A |
 | `--st-ok` | `st_ok` | #3D434A | #C4C9CF |
+| `--st-today` | `st_today` | #B86E00 | #F2A74B |
 | `--st-soon` | `st_soon` | #C98A1E | #E9B35C |
 | `--st-late` | `st_late` | #D9692E | #F0915A |
 | `--st-later` | `st_later` | #B4282E | #F06A6A |
 | `--st-gone` | `st_gone` | #8A9096 | #6B7177 |
 | `--st-ok-ink` | `st_ok_ink` | #3D434A | #C4C9CF |
+| `--st-today-ink` | `st_today_ink` | #9A5300 | #F2A74B |
 | `--st-soon-ink` | `st_soon_ink` | #8F5A00 | #E9B35C |
 | `--st-late-ink` | `st_late_ink` | #A9481A | #F0915A |
 | `--st-later-ink` | `st_later_ink` | #B4282E | #F27B7B |

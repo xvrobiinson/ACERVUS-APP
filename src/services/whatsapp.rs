@@ -120,7 +120,7 @@ pub fn reminders(snap: &Snapshot, today: NaiveDate) -> Vec<Reminder> {
         .iter()
         .filter_map(|l| {
             let status = l.display_status(today);
-            if !matches!(status, DisplayStatus::Active | DisplayStatus::DueSoon | DisplayStatus::Overdue) {
+            if !matches!(status, DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon | DisplayStatus::Overdue) {
                 return None;
             }
             let d = l.delinquency(today);

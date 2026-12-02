@@ -199,7 +199,7 @@ impl VzApp {
         for l in &self.snap.book.loans {
             let k = match l.display_status(today) {
                 DisplayStatus::Active | DisplayStatus::Restructured => 0,
-                DisplayStatus::DueSoon => 1,
+                DisplayStatus::DueToday | DisplayStatus::DueSoon => 1,
                 DisplayStatus::Overdue if l.delinquency(today).days_overdue > crate::ui::components::LATE_OVER_DAYS => 3,
                 DisplayStatus::Overdue => 2,
                 DisplayStatus::Defaulted => 4,

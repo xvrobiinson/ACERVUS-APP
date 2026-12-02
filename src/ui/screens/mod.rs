@@ -140,7 +140,6 @@ pub fn status_detail_pill(p: &Palette, status: DisplayStatus, q: &Delinquency, t
             if d == 1 { t("1 day overdue", "1 día de atraso").to_string() } else { tr!("{d} days overdue", "{d} días de atraso") }
         }
         DisplayStatus::DueSoon => match q.next_due.map(|n| days_between(today, n)) {
-            Some(0) => t("Due today", "Vence hoy").to_string(),
             Some(1) => t("Due tomorrow", "Vence mañana").to_string(),
             Some(n) => tr!("Due in {n} days", "Vence en {n} días"),
             None => t("Due soon", "Vence pronto").to_string(),
