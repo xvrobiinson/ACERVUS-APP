@@ -877,4 +877,6 @@ mod tests_installments;
 #[cfg(test)]
 mod tests_receipts;
 #[cfg(test)]
+mod tests_upgrade;
+#[cfg(test)]
 mod tests_v6;
