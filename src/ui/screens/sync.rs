@@ -328,6 +328,7 @@ impl VzApp {
                 )
                 .to_string(),
             ))
+            .children(self.drive_notice().map(|n| small(n.to_string())))
             .child(
                 h_flex()
                     .gap(px(space::S))
@@ -369,7 +370,7 @@ impl VzApp {
                     t("Connect Google Drive", "Conectar Google Drive"),
                 )
             };
-            card.child(small(words.to_string())).children(error).child(
+            card.child(small(words.to_string())).children(self.drive_notice().map(|n| small(n.to_string()))).children(error).child(
                 h_flex().child(
                     Button::new("drive-on")
                         .small()
@@ -387,7 +388,7 @@ impl VzApp {
                 }
                 None => t("On · no backup yet", "Activadas · aún sin copias").to_string(),
             };
-            card.child(small(last)).children(error).child(
+            card.child(small(last)).children(self.drive_notice().map(|n| small(n.to_string()))).children(error).child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(space::S))

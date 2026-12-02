@@ -55,6 +55,14 @@ impl VzApp {
         self.role().is_some_and(|r| r.allows(Need::Owner))
     }
 
+    /// What the Drive card tells the Owner until Drive copies are encrypted
+    /// (the Q9 release gate, owner 2026-12-02). None for anyone who can't
+    /// back up to Drive.
+    pub(crate) fn drive_notice(&self) -> Option<&'static str> {
+        self.drive_allowed()
+            .then(|| t("Copies in Google Drive are not encrypted yet.", "Las copias en Google Drive aún no están cifradas."))
+    }
+
     /// Whether backups go to Drive: for the Owner, once turned on for these
     /// books.
     pub(crate) fn drive_on(&self) -> bool {

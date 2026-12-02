@@ -2748,6 +2748,24 @@ mod tests {
         assert_eq!(drive_state(&app, cx), (Some(Role::Owner), false, false));
     }
 
+    /// The Q9 release gate (owner, 2026-12-02): until Drive copies are
+    /// encrypted, the Owner reads so on the Drive card before turning backups
+    /// on and while they are on. Others can't back up, so they aren't told.
+    #[gpui::test]
+    fn the_owner_is_told_drive_copies_are_not_encrypted(cx: &mut gpui::TestAppContext) {
+        let notice = |app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext| cx.update(|_, cx| app.read(cx).drive_notice());
+        for (connected, chosen) in [(None, None), (Some(true), None), (Some(true), Some("off")), (Some(true), Some("on"))] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx) = drive_app(cx, dir.path(), "owner", connected, chosen);
+            assert!(notice(&app, cx).is_some(), "{connected:?} {chosen:?}");
+        }
+        for role in ["admin", "manager", "accountant", "collector"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("on"));
+            assert_eq!(notice(&app, cx), None, "{role}");
+        }
+    }
+
     #[gpui::test]
     fn only_the_owner_backs_up_to_drive(cx: &mut gpui::TestAppContext) {
         let roles = [("admin", Role::Admin), ("manager", Role::Manager), ("accountant", Role::Accountant), ("collector", Role::Collector)];
