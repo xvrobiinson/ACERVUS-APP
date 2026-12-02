@@ -256,6 +256,8 @@ impl VzApp {
         cx.notify();
         let ep = c.endpoints.clone();
         let folder = self.store.pref(FOLDER).ok().flatten();
+        // The books this copy is of: the upload is recorded only in them.
+        let books = self.store.path().to_path_buf();
         let task = cx.background_spawn(async move {
             let result = auth::google_token(&ep, &stored.session)
                 .map_err(|e| match e {
@@ -271,15 +273,32 @@ impl VzApp {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |app, window, cx| app.drive_backup_done(result, quiet, window, cx));
+            let _ = this.update_in(cx, |app, window, cx| app.drive_backup_done(result, quiet, &books, window, cx));
         })
         .detach();
     }
 
-    fn drive_backup_done(&mut self, result: Result<Uploaded, DriveError>, quiet: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn drive_backup_done(
+        &mut self,
+        result: Result<Uploaded, DriveError>,
+        quiet: bool,
+        books: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(c) = &mut self.cloud else { return };
         c.drive.uploading = false;
         match result {
+            // Another business opened while it went up: its books aren't
+            // these, so nothing is written to them. Not opened again either
+            // (that business may be gone); its next daily copy comes sooner.
+            Ok(up) if self.store.path() != books => {
+                c.drive.error = None;
+                log::info!("backup sent to Google Drive ({} old ones deleted); another business is open now", up.pruned);
+                if !quiet {
+                    self.notify_success(t("Backup saved to Google Drive", "Copia guardada en Google Drive"), window, cx);
+                }
+            }
             Ok(up) => {
                 c.drive.error = None;
                 let now = chrono::Local::now().to_rfc3339();
@@ -308,5 +327,40 @@ impl VzApp {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ::gpui;
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::services::Store;
+
+    /// An upload that finishes after the person switched business is
+    /// recorded only in the books it was made from: never in the business
+    /// open now, which would then skip its own daily copy.
+    #[gpui::test]
+    fn an_upload_is_recorded_only_in_its_own_books(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(dir.path().join("data/a.db")).unwrap());
+        let up = || Ok(Uploaded { folder: "folder1".into(), pruned: 0 });
+        let recorded = |store: &Store| (store.pref(LAST).unwrap().is_some(), store.pref(FOLDER).unwrap());
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(Vec::new(), Vec::new(), window, cx);
+                let a = app.store.path().to_path_buf();
+                // Still the same books: recorded there.
+                app.drive_backup_done(up(), true, &a, window, cx);
+                assert_eq!(recorded(&app.store), (true, Some("folder1".into())));
+                // Another business opened meanwhile: nothing is written to it.
+                app.store = Store::open(dir.path().join("data/b.db")).unwrap();
+                app.drive_backup_done(up(), true, &a, window, cx);
+                assert_eq!(recorded(&app.store), (false, None));
+                assert!(!app.cloud.as_ref().unwrap().drive.uploading);
+            })
+        });
     }
 }
