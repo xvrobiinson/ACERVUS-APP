@@ -2,11 +2,12 @@
 //! Convex connection open for the signed-in user and reports to the app
 //! through a channel the UI awaits.
 //!
-//! It asks `desktop:compat` first, so an outdated build stops before
-//! reading or sending anything. Every Convex call carries a token fetched
-//! with the stored session (`auth::token`); the Convex client asks again on
-//! each reconnect, and the worker renews it every few minutes so a long
-//! connection never runs on an expired one.
+//! It asks `desktop:compat` before reading or sending anything, again after
+//! every reconnect and every six hours (C3): an outdated build stops, its
+//! waiting changes untouched, and a later "fine" lets it go on. Every Convex
+//! call carries a token fetched with the stored session (`auth::token`); the
+//! Convex client asks again on each reconnect, and the worker renews it every
+//! few minutes so a long connection never runs on an expired one.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,15 @@ const TOKEN_RENEWAL: Duration = Duration::from_secs(10 * 60);
 /// How long to wait before trying again when the cloud can't be reached at
 /// start.
 const RETRY: Duration = Duration::from_secs(15);
+/// After a failed version check, the first wait before asking again; it
+/// doubles after each failure in a row, up to `CHECK_RETRY_MAX`.
+const CHECK_RETRY: Duration = Duration::from_secs(30);
+const CHECK_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// A version check with no answer by then counts as failed.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often the version is asked again while connected (as often as the
+/// app looks for a newer version), so a minimum raised later is seen.
+const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -43,9 +53,11 @@ pub struct Config {
 /// What the worker reports.
 #[derive(Debug)]
 pub enum Event {
-    /// The connection to the cloud is up (`true`) or being re-established.
+    /// The cloud can be used (`true`: connected, and it said this build is
+    /// fine since it connected), or not (offline, not asked yet, or too old).
     Online(bool),
-    /// This build is too old to sync; nothing was read or sent.
+    /// This build is too old to sync: nothing is read or sent until a later
+    /// check says it is fine again (then `Online(true)` follows).
     UpdateRequired { min_version: String },
     /// The session ended; it was forgotten on this PC.
     SignedOut,
@@ -392,6 +404,113 @@ struct Compat {
     min_version: String,
 }
 
+/// What the worker does after an answer to `desktop:compat`.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// Nothing to tell the app.
+    Quiet,
+    /// The app is told this build must be updated (`Event::UpdateRequired`).
+    TellTooOld(String),
+    /// The check failed: ask again after this wait.
+    RetryIn(Duration),
+}
+
+/// Whether this build may sync (C3). Asked after every connection and every
+/// six hours; until the cloud says "fine" on the current connection,
+/// nothing is read or sent.
+#[derive(Debug, Default)]
+struct VersionCheck {
+    connected: bool,
+    /// The cloud said this build is fine since the connection came up.
+    fine: bool,
+    /// The minimum the app was told about, until a "fine" lifts it.
+    told: Option<String>,
+    /// Failed checks in a row.
+    failures: u32,
+}
+
+impl VersionCheck {
+    /// The connection went up or down. Returns whether to ask now (it just
+    /// came up): until the answer, nothing goes through.
+    fn connection(&mut self, connected: bool) -> bool {
+        let back = connected && !self.connected;
+        self.connected = connected;
+        if !connected || back {
+            self.fine = false;
+        }
+        back
+    }
+
+    fn answer(&mut self, answer: Result<Compat, String>) -> Verdict {
+        match answer {
+            Ok(c) if c.ok => {
+                self.failures = 0;
+                self.fine = self.connected;
+                self.told = None;
+                Verdict::Quiet
+            }
+            Ok(c) => {
+                self.failures = 0;
+                self.fine = false;
+                if self.told.as_deref() == Some(c.min_version.as_str()) {
+                    return Verdict::Quiet;
+                }
+                self.told = Some(c.min_version.clone());
+                Verdict::TellTooOld(c.min_version)
+            }
+            // Nothing learned: what was known stands, and it asks again.
+            Err(_) => Verdict::RetryIn(self.failed()),
+        }
+    }
+
+    /// One more failure in a row; returns the wait before trying again.
+    fn failed(&mut self) -> Duration {
+        let wait = CHECK_RETRY.saturating_mul(1u32 << self.failures.min(8)).min(CHECK_RETRY_MAX);
+        self.failures += 1;
+        wait
+    }
+
+    fn may_sync(&self) -> bool {
+        self.connected && self.fine
+    }
+}
+
+/// Asks `desktop:compat` without holding up the worker, unless already
+/// asking; the answer arrives on `answers`.
+fn ask_version(asking: &mut bool, client: &ConvexClient, version: &str, answers: &mpsc::UnboundedSender<Result<Compat, String>>) {
+    if *asking {
+        return;
+    }
+    *asking = true;
+    let (mut client, version, answers) = (client.clone(), version.to_string(), answers.clone());
+    tokio::spawn(async move {
+        let asked = client.query("desktop:compat", args(&[("clientVersion", &version)]));
+        let answer = match tokio::time::timeout(CHECK_TIMEOUT, asked).await {
+            Ok(got) => got.map_err(|e| e.to_string()).and_then(read::<Compat>),
+            Err(_) => Err("no answer in time".to_string()),
+        };
+        let _ = answers.send(answer);
+    });
+}
+
+/// One business followed: its books, and its messages and team when those
+/// could be followed too.
+type Following = (convex::QuerySubscription, Option<convex::QuerySubscription>, Option<convex::QuerySubscription>);
+
+async fn follow(client: &mut ConvexClient, id: &str) -> Result<Following, String> {
+    let books = client.subscribe("data:snapshot", args(&[("businessId", id)])).await.map_err(|e| e.to_string())?;
+    let bell = client.subscribe("messages:mine", args(&[("businessId", id)])).await.ok();
+    let team = client.subscribe("team:list", args(&[("businessId", id)])).await.ok();
+    Ok((books, bell, team))
+}
+
+/// Keeps a report until the version is confirmed: only the newest of each
+/// kind, so waiting never piles up copies of the books.
+fn hold(held: &mut Vec<Event>, event: Event) {
+    held.retain(|e| std::mem::discriminant(e) != std::mem::discriminant(&event));
+    held.push(event);
+}
+
 /// Fetches Convex tokens with the session, renewing the stored session when
 /// the server slides it forward and reporting a session that has ended.
 /// The Convex token last fetched, for the photo endpoint.
@@ -477,106 +596,144 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
         }
     };
 
-    let compat = client
-        .query("desktop:compat", args(&[("clientVersion", &config.client_version)]))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(read::<Compat>);
-    match compat {
-        Ok(c) if c.ok => {}
-        Ok(c) => return send(Event::UpdateRequired { min_version: c.min_version }),
-        Err(e) => return send(Event::Problem(format!("version check: {e}"))),
-    }
-
     let stored = Arc::new(Mutex::new(stored));
     let latest: Token = Arc::default();
     let fetcher = || token_fetcher(config.endpoints.clone(), stored.clone(), latest.clone(), out.clone());
-    client.set_auth_callback(Some(fetcher())).await;
+    // The session is used only once the cloud has said this build is fine.
+    let mut signed_in = false;
 
-    let mut businesses = match client.subscribe("businesses:mine", BTreeMap::new()).await {
-        Ok(s) => s,
-        Err(e) => return send(Event::Problem(format!("businesses: {e}"))),
-    };
+    let mut version = VersionCheck::default();
+    let (answers_tx, mut answers) = mpsc::unbounded_channel();
+    let mut asking = false;
+    version.connection(true);
+    ask_version(&mut asking, &client, &config.client_version, &answers_tx);
+    let mut retry: Option<tokio::time::Instant> = None;
+    let mut recheck = tokio::time::interval(RECHECK);
+    recheck.tick().await;
+
+    let mut businesses: Option<convex::QuerySubscription> = None;
     let mut books: Option<convex::QuerySubscription> = None;
     let mut bell: Option<convex::QuerySubscription> = None;
     let mut team: Option<convex::QuerySubscription> = None;
     let mut open: Option<String> = None;
-    if let Some(id) = wanted {
-        match client.subscribe("data:snapshot", args(&[("businessId", &id)])).await {
-            Ok(s) => {
-                books = Some(s);
-                bell = client.subscribe("messages:mine", args(&[("businessId", &id)])).await.ok();
-                team = client.subscribe("team:list", args(&[("businessId", &id)])).await.ok();
-                open = Some(id);
-            }
-            Err(e) => send(Event::Problem(format!("books: {e}"))),
-        }
-    }
-    let mut online = true;
-    send(Event::Online(true));
+    // What the subscriptions report while the version isn't confirmed on
+    // this connection; handed on once it is, dropped if too old.
+    let mut held: Vec<Event> = Vec::new();
+    // What `Event::Online` last said.
+    let mut told_online = false;
     let mut renewal = tokio::time::interval(TOKEN_RENEWAL);
     renewal.tick().await;
 
     loop {
         tokio::select! {
             Some(s) = states.recv() => {
-                online = matches!(s, WebSocketState::Connected);
-                send(Event::Online(online));
+                if version.connection(matches!(s, WebSocketState::Connected)) {
+                    ask_version(&mut asking, &client, &config.client_version, &answers_tx);
+                }
             },
-            Some(r) = businesses.next() => match read::<Vec<Membership>>(r) {
-                Ok(list) => send(Event::Businesses(list)),
-                Err(e) => send(Event::Problem(format!("businesses: {e}"))),
+            Some(answer) = answers.recv() => {
+                asking = false;
+                match version.answer(answer) {
+                    Verdict::Quiet => {}
+                    Verdict::TellTooOld(min_version) => send(Event::UpdateRequired { min_version }),
+                    Verdict::RetryIn(wait) => retry = Some(tokio::time::Instant::now() + wait),
+                }
+                if version.told.is_some() {
+                    // Too old: nothing more is read; the business chosen last
+                    // is followed again once it is fine.
+                    let was_open = open.take();
+                    wanted = wanted.or(was_open);
+                    (businesses, books, bell, team) = (None, None, None, None);
+                    held.clear();
+                } else if version.may_sync() {
+                    if businesses.is_none() {
+                        if !signed_in {
+                            client.set_auth_callback(Some(fetcher())).await;
+                            signed_in = true;
+                            renewal.reset();
+                        }
+                        match client.subscribe("businesses:mine", BTreeMap::new()).await {
+                            Ok(sub) => businesses = Some(sub),
+                            // Asked again after a wait, the version too.
+                            Err(e) => {
+                                send(Event::Problem(format!("businesses: {e}")));
+                                retry = Some(tokio::time::Instant::now() + version.failed());
+                            }
+                        }
+                    }
+                    // A business chosen while waiting is followed now.
+                    if businesses.is_some()
+                        && let Some(id) = wanted.take()
+                    {
+                        match follow(&mut client, &id).await {
+                            Ok((b, m, t)) => (books, bell, team, open) = (Some(b), m, t, Some(id)),
+                            Err(e) => send(Event::Problem(format!("books: {e}"))),
+                        }
+                    }
+                }
+            },
+            _ = async { match retry { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {
+                retry = None;
+                ask_version(&mut asking, &client, &config.client_version, &answers_tx);
+            },
+            _ = recheck.tick() => if version.connected {
+                ask_version(&mut asking, &client, &config.client_version, &answers_tx);
+            },
+            Some(r) = async { match businesses.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
+                hold(&mut held, match read::<Vec<Membership>>(r) {
+                    Ok(list) => Event::Businesses(list),
+                    Err(e) => Event::Problem(format!("businesses: {e}")),
+                });
             },
             Some(r) = async { match books.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
                 let event = books_event(r, open.as_deref());
                 if matches!(event, Event::Removed(_)) {
                     (books, bell, team, open) = (None, None, None, None);
                 }
-                send(event);
+                hold(&mut held, event);
             },
             Some(r) = async { match bell.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
-                match read::<Vec<Message>>(r) {
-                    Ok(list) => send(Event::Messages(list)),
-                    Err(e) => send(Event::Problem(format!("messages: {e}"))),
-                }
+                hold(&mut held, match read::<Vec<Message>>(r) {
+                    Ok(list) => Event::Messages(list),
+                    Err(e) => Event::Problem(format!("messages: {e}")),
+                });
             },
             Some(r) = async { match team.as_mut() { Some(b) => b.next().await, None => std::future::pending().await } } => {
-                match read::<Vec<TeamMember>>(r) {
-                    Ok(list) => send(Event::Team(list)),
-                    Err(e) => send(Event::Problem(format!("team: {e}"))),
-                }
+                hold(&mut held, match read::<Vec<TeamMember>>(r) {
+                    Ok(list) => Event::Team(list),
+                    Err(e) => Event::Problem(format!("team: {e}")),
+                });
             },
-            _ = renewal.tick() => client.set_auth_callback(Some(fetcher())).await,
+            _ = renewal.tick() => if signed_in { client.set_auth_callback(Some(fetcher())).await },
             cmd = commands.recv() => match cmd {
-                Some(Command::Open(id)) => match client.subscribe("data:snapshot", args(&[("businessId", &id)])).await {
-                    Ok(s) => {
-                        books = Some(s);
-                        bell = client.subscribe("messages:mine", args(&[("businessId", &id)])).await.ok();
-                        team = client.subscribe("team:list", args(&[("businessId", &id)])).await.ok();
-                        open = Some(id);
-                    }
+                // Not read before the version is confirmed on this
+                // connection: followed once it is.
+                Some(Command::Open(id)) if !version.may_sync() || businesses.is_none() => wanted = Some(id),
+                Some(Command::Open(id)) => match follow(&mut client, &id).await {
+                    Ok((b, m, t)) => (books, bell, team, open) = (Some(b), m, t, Some(id)),
                     Err(e) => send(Event::Problem(format!("books: {e}"))),
                 },
-                Some(Command::Send { business, mutation, mut args, reply }) => match (&open, online) {
+                // Nothing is sent, asked or fetched until the version is
+                // confirmed on this connection; a change simply waits.
+                Some(other @ (Command::Send { .. } | Command::Call { .. } | Command::Ask { .. } | Command::Download(_))) if !told_online => {
+                    not_sent(other)
+                }
+                Some(Command::Send { business, mutation, mut args, reply }) => match &open {
                     // Only to the business whose books queued it.
-                    (Some(id), true) if *id == business => {
+                    Some(id) if *id == business => {
                         args["businessId"] = id.clone().into();
                         let client = client.clone();
                         tokio::spawn(async move { let _ = reply.send(send_change(client, mutation, args).await); });
                     }
                     _ => { let _ = reply.send(Outcome::NotSent); }
                 },
-                Some(Command::Call { mutation, args, reply }) => if online {
+                Some(Command::Call { mutation, args, reply }) => {
                     let client = client.clone();
                     tokio::spawn(async move { let _ = reply.send(send_change(client, mutation, args).await); });
-                } else {
-                    let _ = reply.send(Outcome::NotSent);
                 },
-                Some(Command::Ask { kind, name, args, reply }) => if online {
+                Some(Command::Ask { kind, name, args, reply }) => {
                     let client = client.clone();
                     tokio::spawn(async move { let _ = reply.send(ask(client, kind, name, args).await); });
-                } else {
-                    let _ = reply.send(Outcome::NotSent);
                 },
                 Some(Command::Download(files)) => if let Some(business) = open.clone() {
                     for file in files {
@@ -593,6 +750,18 @@ async fn run(config: Config, stored: Stored, mut commands: mpsc::UnboundedReceiv
                 },
                 Some(Command::Stop) | None => return,
             },
+        }
+        // Online only when connected, the version confirmed on this
+        // connection and the businesses followed.
+        let online = version.may_sync() && businesses.is_some();
+        if online {
+            for event in held.drain(..) {
+                send(event);
+            }
+        }
+        if online != told_online {
+            told_online = online;
+            send(Event::Online(online));
         }
     }
 }
@@ -666,5 +835,106 @@ mod tests {
     fn a_failed_upload_never_repeats_the_address() {
         let e = upload_file(SECRET_URL, "image/png", &[1, 2, 3]).unwrap_err();
         assert!(!e.contains("SECRET"), "{e}");
+    }
+
+    // ----- C3: whether this build may sync -----------------------------------
+
+    fn fine() -> Result<Compat, String> {
+        Ok(Compat { ok: true, min_version: "0.16.0".into() })
+    }
+
+    fn too_old(min: &str) -> Result<Compat, String> {
+        Ok(Compat { ok: false, min_version: min.into() })
+    }
+
+    fn unreachable() -> Result<Compat, String> {
+        Err("connection lost".into())
+    }
+
+    fn connected() -> VersionCheck {
+        let mut v = VersionCheck::default();
+        assert!(v.connection(true), "the first connection asks");
+        v
+    }
+
+    fn wait(v: Verdict) -> u64 {
+        match v {
+            Verdict::RetryIn(d) => d.as_secs(),
+            other => panic!("expected a retry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nothing_syncs_until_the_cloud_says_this_build_is_fine() {
+        let mut v = connected();
+        assert!(!v.may_sync(), "not asked yet");
+        assert_eq!(v.answer(fine()), Verdict::Quiet);
+        assert!(v.may_sync());
+    }
+
+    #[test]
+    fn too_old_stops_syncing_tells_once_and_a_later_fine_lifts_it() {
+        let mut v = connected();
+        assert_eq!(v.answer(too_old("0.17.0")), Verdict::TellTooOld("0.17.0".into()));
+        assert!(!v.may_sync());
+        assert_eq!(v.answer(too_old("0.17.0")), Verdict::Quiet, "already told");
+        assert_eq!(v.answer(too_old("0.18.0")), Verdict::TellTooOld("0.18.0".into()), "a new minimum is told");
+        assert_eq!(v.answer(fine()), Verdict::Quiet);
+        assert!(v.may_sync(), "lifted");
+        assert_eq!(v.answer(too_old("0.18.0")), Verdict::TellTooOld("0.18.0".into()), "raised again later: told again");
+        assert!(!v.may_sync());
+    }
+
+    #[test]
+    fn a_reconnect_asks_again_and_holds_everything_until_answered() {
+        let mut v = connected();
+        v.answer(fine());
+        assert!(!v.connection(true), "still connected: nothing to ask");
+        assert!(!v.connection(false));
+        assert!(!v.may_sync(), "offline");
+        assert!(v.connection(true), "back: asks again");
+        assert!(!v.may_sync(), "held until the answer");
+        v.answer(fine());
+        assert!(v.may_sync());
+    }
+
+    #[test]
+    fn an_answer_that_arrives_offline_doesnt_open_the_way() {
+        let mut v = connected();
+        v.connection(false);
+        v.answer(fine());
+        assert!(!v.may_sync());
+        assert!(v.connection(true));
+        assert!(!v.may_sync(), "asked again on the new connection");
+    }
+
+    #[test]
+    fn a_failed_check_retries_with_a_growing_wait_and_changes_nothing() {
+        let mut v = connected();
+        let waits: Vec<u64> = (0..7).map(|_| wait(v.answer(unreachable()))).collect();
+        assert_eq!(waits, [30, 60, 120, 240, 300, 300, 300], "doubling, at most five minutes");
+        assert!(!v.may_sync(), "never answered");
+        // Fine, then the six-hour check fails: syncing goes on, the wait starts over.
+        v.answer(fine());
+        assert_eq!(wait(v.answer(unreachable())), 30);
+        assert!(v.may_sync());
+        // Too old, then a failure: still stopped, and not told again.
+        v.answer(too_old("0.17.0"));
+        assert_eq!(wait(v.answer(unreachable())), 30);
+        assert!(!v.may_sync());
+        assert_eq!(v.answer(too_old("0.17.0")), Verdict::Quiet);
+    }
+
+    #[test]
+    fn while_waiting_only_the_newest_report_of_each_kind_is_kept() {
+        let mut held = Vec::new();
+        hold(&mut held, Event::Removed("b1".into()));
+        hold(&mut held, Event::Problem("first".into()));
+        hold(&mut held, Event::Messages(Vec::new()));
+        hold(&mut held, Event::Problem("second".into()));
+        assert_eq!(held.len(), 3, "{held:?}");
+        assert!(matches!(&held[0], Event::Removed(id) if id == "b1"));
+        assert!(matches!(&held[1], Event::Messages(_)));
+        assert!(matches!(&held[2], Event::Problem(p) if p == "second"));
     }
 }

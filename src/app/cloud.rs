@@ -1154,6 +1154,9 @@ impl VzApp {
             Event::Online(on) => {
                 c.online = on;
                 if on {
+                    // The worker says online only once the cloud took this
+                    // build on this connection: an "Update needed" is over.
+                    c.update_required = None;
                     self.pump(window, cx);
                     // Whether Drive backups are on depends on the Google
                     // connection: ask as soon as the cloud can answer.
@@ -2020,5 +2023,54 @@ mod tests {
         });
         let refused = cx.update(|_, cx| app.read(cx).store.outbox_refused().unwrap());
         assert_eq!(refused.iter().map(|r| r.op_id.as_str()).collect::<Vec<_>>(), [queued[1].op_id.as_str()]);
+    }
+
+    // ----- C3: an outdated build stops sending; a later "fine" resumes -------
+
+    fn told(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext, ev: Event) {
+        cx.update(|window, cx| app.update(cx, |app, cx| app.on_cloud_event(ev, window, cx)));
+    }
+
+    #[gpui::test]
+    fn while_this_build_is_too_old_nothing_is_sent_and_the_queue_is_untouched(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["loans:create", "payments:record"]);
+        told(&app, cx, Event::UpdateRequired { min_version: "0.17.0".into() });
+        cx.update(|window, cx| app.update(cx, |app, cx| app.pump(window, cx)));
+        let (sending, status, any_marked, waiting, refused) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (
+                a.cloud.as_ref().unwrap().sending,
+                a.sync_status(),
+                queued.iter().any(|q| marked(&a.store, &q.op_id)),
+                a.store.outbox_waiting().unwrap(),
+                a.store.outbox_refused().unwrap(),
+            )
+        });
+        assert!(!sending, "nothing handed to the worker");
+        assert!(!any_marked, "nothing on its way");
+        assert_eq!(status, Some(SyncStatus::UpdateRequired));
+        assert_eq!(waiting, queued, "every change waits as it was");
+        assert!(refused.is_empty(), "none put aside");
+    }
+
+    #[gpui::test]
+    fn a_fine_answer_after_too_old_lifts_the_notice_and_sends_again(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, queued) = queued_in_b(cx, dir.path(), &["payments:record"]);
+        told(&app, cx, Event::UpdateRequired { min_version: "0.17.0".into() });
+        told(&app, cx, Event::Online(false));
+        // The worker asked again (a reconnect or the six-hour check) and the
+        // cloud now takes this build: it reports itself online.
+        told(&app, cx, Event::Online(true));
+        let (notice, sent) = cx.update(|_, cx| {
+            let a = app.read(cx);
+            (a.cloud.as_ref().unwrap().update_required.clone(), marked(&a.store, &queued[0].op_id))
+        });
+        assert_eq!(notice, None, "the notice is lifted");
+        assert!(sent, "the oldest change went at once");
+        // This worker never sends: it waits with the same id.
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| app.read(cx).store.outbox_waiting().unwrap()), queued);
     }
 }
