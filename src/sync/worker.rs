@@ -276,12 +276,20 @@ fn args(pairs: &[(&str, &str)]) -> BTreeMap<String, Value> {
     pairs.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect()
 }
 
-/// A function result read into `T`.
+/// A function result read into `T`. The error goes in the log, so it says
+/// what kind of answer it was, never what it held (S7): a refusal's code, a
+/// server error, or a field this version expects and didn't get.
 fn read<T: DeserializeOwned>(result: FunctionResult) -> Result<T, String> {
     match result {
-        FunctionResult::Value(v) => serde_json::from_value(wire::normalize(serde_json::Value::from(v))).map_err(|e| e.to_string()),
-        FunctionResult::ErrorMessage(m) => Err(m),
-        FunctionResult::ConvexError(e) => Err(serde_json::Value::from(e.data).to_string()),
+        FunctionResult::Value(v) => serde_json::from_value(wire::normalize(serde_json::Value::from(v))).map_err(|e| {
+            // serde's other messages can quote the value itself. A missing
+            // field names a struct's own field while the wire types have no
+            // map of structs (whose keys would be data).
+            let e = e.to_string();
+            if e.starts_with("missing field `") { e } else { "an answer this version can't read".to_string() }
+        }),
+        FunctionResult::ErrorMessage(_) => Err("server error".to_string()),
+        FunctionResult::ConvexError(e) => Err(super::refusal::code_only(&Outcome::Refused(serde_json::Value::from(e.data)))),
     }
 }
 
@@ -849,6 +857,28 @@ mod tests {
             photo_not_saved("clients:update", &Outcome::NoAnswer),
             "sync: the photo change after clients:update wasn't saved: no answer"
         );
+    }
+
+    /// S7: what the cloud's live updates (books, businesses, messages, team)
+    /// answer goes in the log by its kind or code, never its contents.
+    #[test]
+    fn an_answer_that_cant_be_read_is_logged_without_its_contents() {
+        use serde_json::json;
+        #[derive(Debug, serde::Deserialize)]
+        #[allow(dead_code)]
+        struct Owed {
+            total: i64,
+        }
+        let value = |v: serde_json::Value| FunctionResult::Value(to_convex(v));
+        let refused = refusal(json!({ "code": "invalid", "name": "Maria Lopez", "available": 123456 }));
+        assert_eq!(read::<Owed>(refused).unwrap_err(), "refused: invalid");
+        let thrown = FunctionResult::ErrorMessage("Uncaught Error: Maria Lopez owes 123456".into());
+        assert_eq!(read::<Owed>(thrown).unwrap_err(), "server error");
+        let wrong = read::<Owed>(value(json!({ "total": "Maria Lopez" }))).unwrap_err();
+        assert_eq!(wrong, "an answer this version can't read");
+        // A missing field names only this version's own field.
+        assert_eq!(read::<Owed>(value(json!({ "name": "Maria Lopez" }))).unwrap_err(), "missing field `total`");
+        assert_eq!(read::<Owed>(value(json!({ "total": 5.0 }))).unwrap().total, 5);
     }
 
     fn a_change() -> Queued {

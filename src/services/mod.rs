@@ -69,6 +69,22 @@ pub struct InsufficientCash {
 #[error("An account would go below zero")]
 pub struct CashShortfall(pub Shortfall);
 
+/// What kind of error this is, for the log (S7): a message for a person can
+/// name amounts, dates and clients, which never go in the log.
+pub fn error_kind(e: &anyhow::Error) -> &'static str {
+    if e.downcast_ref::<Invalid>().is_some() {
+        "invalid"
+    } else if e.downcast_ref::<InsufficientCash>().is_some() {
+        "insufficient_cash"
+    } else if e.downcast_ref::<CashShortfall>().is_some() {
+        "cash_shortfall"
+    } else if e.downcast_ref::<rusqlite::Error>().is_some() {
+        "database"
+    } else {
+        "other"
+    }
+}
+
 fn invalid<T>(msg: impl Into<String>) -> Result<T> {
     Err(Invalid(msg.into()).into())
 }
@@ -417,7 +433,7 @@ impl Store {
                 continue;
             }
             if let Err(e) = change.run(self, today) {
-                log::info!("waiting change no longer fits the books: {e:#}");
+                log::info!("waiting change no longer fits the books: {}", error_kind(&e));
             }
         }
         Ok(())

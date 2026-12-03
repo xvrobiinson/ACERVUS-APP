@@ -371,3 +371,17 @@ fn a_write_left_open_is_taken_back_before_the_next_save() {
     assert!(s.conn().is_autocommit());
     assert_eq!(s.snapshot().unwrap().capital.iter().map(|c| c.amount).collect::<Vec<_>>(), [70_000], "only the finished save");
 }
+
+/// S7: an error from the books goes in the log by its kind. Its message can
+/// name amounts and dates ("The payment of 1,234.00 on ... no longer fits").
+#[test]
+fn an_error_is_logged_by_its_kind_never_its_message() {
+    let invalid: anyhow::Error = Invalid("The payment of 1,234.00 on Mar 3 no longer fits".into()).into();
+    assert_eq!(error_kind(&invalid), "invalid");
+    assert_eq!(error_kind(&invalid.context("replaying")), "invalid");
+    let short: anyhow::Error = InsufficientCash { available: 123_456, account: None }.into();
+    assert_eq!(error_kind(&short), "insufficient_cash");
+    let db: anyhow::Error = rusqlite::Error::QueryReturnedNoRows.into();
+    assert_eq!(error_kind(&db), "database");
+    assert_eq!(error_kind(&anyhow::anyhow!("Maria Lopez owes 123456")), "other");
+}

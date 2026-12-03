@@ -1020,7 +1020,7 @@ impl VzApp {
                     } else if let Some(id) = local
                         && let Err(e) = self.store.delete_payment(id, &reason, self.today)
                     {
-                        log::warn!("undo: payment not removed here: {e:#}");
+                        log::warn!("undo: payment not removed here: {}", crate::services::error_kind(&e));
                     }
                     self.reload(cx);
                     self.notify_success(t("Payment undone", "Pago deshecho"), window, cx);
@@ -1264,7 +1264,8 @@ impl VzApp {
     fn apply_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snap) = self.cloud.as_ref().and_then(|c| c.last.clone()) else { return };
         if let Err(e) = self.store.apply_cloud(&snap) {
-            log::error!("cloud copy not applied: {e:#}");
+            // Its kind only: the text can name the business and record numbers (S7).
+            log::error!("cloud copy not applied: {}", crate::services::error_kind(&e));
             let msg = tr!(
                 "The latest books from the cloud couldn't be shown: {e:#}",
                 "No se pudieron mostrar los registros más recientes de la nube: {e:#}"
