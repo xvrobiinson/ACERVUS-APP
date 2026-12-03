@@ -521,6 +521,142 @@ pub fn plain_copies(token: &GoogleToken, folder: Option<&str>) -> Result<Vec<Str
     Ok(plain_in(&list_plain(token, &folder)?))
 }
 
+/// How many copies made with an old key are opened, whole, in one review
+/// (each download may be large); the rest wait for the next one.
+pub const OLD_AT_ONCE: usize = 10;
+
+/// Copies made with an old key (B3 Q9 5b-5), each proven: the Drive id and
+/// when it was made (authenticated). `more`: others name an old key too,
+/// left for the next review.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OldCopies {
+    pub copies: Vec<(String, String)>,
+    pub more: bool,
+}
+
+/// The business's copies in Drive made with one of `old` (keys kept on
+/// this PC after a new one, never `current`), at most `OLD_AT_ONCE`, each
+/// downloaded whole and decrypted with its key (the bytes wiped at once),
+/// never on Drive's word or a header alone. Nothing is changed.
+pub fn old_key_copies(
+    token: &GoogleToken,
+    folder: Option<&str>,
+    business: &str,
+    old: &[BackupKey],
+    current: &BackupKey,
+) -> Result<OldCopies, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let Some(folder) = find_folder(token, folder)? else { return Ok(OldCopies::default()) };
+    let tag = tag(business);
+    let files = list_copies(token, &folder, &tag)?;
+    let ids = encrypted_in(&files, &tag);
+    proven_old(&ids, old, current, business, |id| fetch_head(token, id), |id| download(token, id))
+}
+
+/// The ids in `files` of the business's encrypted copies (tagged `tag`),
+/// newest first.
+fn encrypted_in<'a>(files: &'a [(String, String)], tag: &str) -> Vec<&'a str> {
+    files.iter().filter(|(id, name)| is_encrypted_backup_name(name, tag) && is_drive_id(id)).map(|(id, _)| id.as_str()).collect()
+}
+
+/// Of `ids`, the copies whose header names one of `old` (never `current`)
+/// and that decrypt whole with it; at most `OLD_AT_ONCE`. A copy that
+/// names another key, can't be read or doesn't decrypt is passed over
+/// (never offered); no connection ends the review.
+fn proven_old(
+    ids: &[&str],
+    old: &[BackupKey],
+    current: &BackupKey,
+    business: &str,
+    mut head: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+    mut whole: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+) -> Result<OldCopies, DriveError> {
+    use crate::sync::encrypted::{decrypt, read_header, wipe};
+    let mut out = OldCopies::default();
+    for id in ids {
+        let head = match head(id) {
+            Ok(head) => head,
+            Err(DriveError::Refused(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let Some(named) = key_id_in(&head, business) else { continue };
+        let Some(key) = old.iter().find(|k| k.id() == named && named != current.id()) else { continue };
+        if out.copies.len() >= OLD_AT_ONCE {
+            out.more = true;
+            break;
+        }
+        let file = match whole(id) {
+            Ok(file) => file,
+            Err(DriveError::Refused(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        let Ok(mut plain) = decrypt(key, business, &file) else { continue };
+        wipe(&mut plain);
+        // Decrypted: the header, `made` included, is authentic.
+        let Ok(header) = read_header(&file) else { continue };
+        out.copies.push((id.to_string(), header.made));
+    }
+    Ok(out)
+}
+
+/// Moves the copies made with an old key that the Owner confirmed
+/// (`shown`) to Drive's trash, after proving each again as the review did:
+/// still one of the business's copies, its header naming one of `old`
+/// (never `current`), and its whole bytes decrypting with that key. Drive
+/// keeps the trash 30 days; nothing is deleted for good. Returns how many
+/// moved.
+pub fn trash_old(
+    token: &GoogleToken,
+    folder: Option<&str>,
+    business: &str,
+    shown: &[String],
+    old: &[BackupKey],
+    current: &BackupKey,
+) -> Result<usize, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let Some(folder) = find_folder(token, folder)? else { return Ok(0) };
+    let tag = tag(business);
+    let files = list_copies(token, &folder, &tag)?;
+    let ids = still_old(&encrypted_in(&files, &tag), shown, old, current, business, |id| fetch_head(token, id), |id| download(token, id))?;
+    trash_each(token, &ids)
+}
+
+/// Of `ids`, the ones the Owner was shown that are proven again
+/// (`proven_old`: an old key named, the whole copy decrypting with it).
+fn still_old(
+    ids: &[&str],
+    shown: &[String],
+    old: &[BackupKey],
+    current: &BackupKey,
+    business: &str,
+    head: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+    whole: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+) -> Result<Vec<String>, DriveError> {
+    // At most OLD_AT_ONCE were shown, so none is left out.
+    let ids: Vec<&str> = ids.iter().copied().filter(|id| shown.iter().any(|s| s == id)).take(OLD_AT_ONCE).collect();
+    Ok(proven_old(&ids, old, current, business, head, whole)?.copies.into_iter().map(|(id, _)| id).collect())
+}
+
+/// Moves each of `ids` to Drive's trash; how many went.
+fn trash_each(token: &GoogleToken, ids: &[String]) -> Result<usize, DriveError> {
+    let mut moved = 0;
+    for id in ids {
+        match trash(token, id) {
+            Ok(true) => moved += 1,
+            Ok(false) => log::warn!("an old Drive backup was not moved to the trash"),
+            // No connection or no permission: the rest would fail too.
+            Err(e @ (DriveError::Offline | DriveError::NotConnected)) if moved == 0 => return Err(e),
+            Err(DriveError::Offline | DriveError::NotConnected) => break,
+            Err(e) => log::warn!("an old Drive backup was not moved to the trash: {e}"),
+        }
+    }
+    Ok(moved)
+}
+
 /// Of the copies the Owner was shown (`shown`), the ones still old plain
 /// copies in `files`: nothing else is ever moved.
 fn to_trash(files: &[(String, String)], shown: &[String]) -> Vec<String> {
@@ -537,18 +673,7 @@ pub fn trash_plain(token: &GoogleToken, folder: Option<&str>, shown: &[String]) 
     }
     let Some(folder) = find_folder(token, folder)? else { return Ok(0) };
     let ids = to_trash(&list_plain(token, &folder)?, shown);
-    let mut moved = 0;
-    for id in &ids {
-        match trash(token, id) {
-            Ok(true) => moved += 1,
-            Ok(false) => log::warn!("an old Drive backup was not moved to the trash"),
-            // No connection or no permission: the rest would fail too.
-            Err(e @ (DriveError::Offline | DriveError::NotConnected)) if moved == 0 => return Err(e),
-            Err(DriveError::Offline | DriveError::NotConnected) => break,
-            Err(e) => log::warn!("an old Drive backup was not moved to the trash: {e}"),
-        }
-    }
-    Ok(moved)
+    trash_each(token, &ids)
 }
 
 #[cfg(test)]
@@ -698,6 +823,85 @@ mod tests {
         assert!(to_retire(&["a"], &key, "biz_A", fail, fail).is_empty());
         let head_only = |_: &str| Ok(seal(&now, "biz_A"));
         assert!(to_retire(&["a"], &key, "biz_A", head_only, fail).is_empty());
+    }
+
+    /// B3 Q9 5b-5: only copies whose header names one of this PC's old keys
+    /// and that decrypt whole with it are offered, never the key in use's,
+    /// another business's, an unknown key's or a damaged one; at most
+    /// `OLD_AT_ONCE`, the rest left for later. No connection ends it.
+    #[test]
+    fn only_copies_proven_made_with_an_old_key_are_offered() {
+        use crate::sync::encrypted::{Made, RecoveryCode, encrypt};
+        use std::collections::HashMap;
+        let (now, old, gone) = (RecoveryCode::from_secret([1; 16]), RecoveryCode::from_secret([2; 16]), RecoveryCode::from_secret([3; 16]));
+        let (current, olds) = (now.key("biz_A"), [old.key("biz_A")]);
+        let at = chrono::DateTime::parse_from_rfc3339("2026-11-02T10:00:00Z").unwrap().to_utc();
+        let made = Made { at, app: "0.17.0".into(), schema: 12 };
+        let seal = |code: &RecoveryCode, business: &str| encrypt(&code.key(business), business, b"books", &made).unwrap().bytes().to_vec();
+        let mut forged = seal(&old, "biz_A");
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        let run = |files: Vec<(&str, Vec<u8>)>| {
+            let ids: Vec<&str> = files.iter().map(|(id, _)| *id).collect();
+            let by_id: HashMap<&str, Vec<u8>> = files.iter().cloned().collect();
+            let get = |id: &str| by_id.get(id).cloned().ok_or(DriveError::Refused("gone".into()));
+            proven_old(&ids, &olds, &current, "biz_A", get, get).unwrap()
+        };
+        let found = run(vec![
+            ("now", seal(&now, "biz_A")),
+            ("old", seal(&old, "biz_A")),
+            ("gone", seal(&gone, "biz_A")),
+            ("other", seal(&old, "biz_B")),
+            ("forged", forged),
+            ("junk", b"not a copy".to_vec()),
+        ]);
+        assert_eq!(found.copies, vec![("old".to_string(), made.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))]);
+        assert!(!found.more);
+        // The key in use is never offered, even if this PC also kept it as old.
+        let both = [old.key("biz_A"), now.key("biz_A")];
+        let ids = ["now"];
+        let get = |_: &str| Ok(seal(&now, "biz_A"));
+        assert!(proven_old(&ids, &both, &current, "biz_A", get, get).unwrap().copies.is_empty());
+        // At most OLD_AT_ONCE; the rest wait.
+        let names: Vec<String> = (0..=OLD_AT_ONCE).map(|i| format!("o{i}")).collect();
+        let many: Vec<(&str, Vec<u8>)> = names.iter().map(|n| (n.as_str(), seal(&old, "biz_A"))).collect();
+        let found = run(many);
+        assert_eq!((found.copies.len(), found.more), (OLD_AT_ONCE, true));
+        // No connection: nothing offered.
+        let offline = |_: &str| Err(DriveError::Offline);
+        assert_eq!(proven_old(&["old"], &olds, &current, "biz_A", offline, offline), Err(DriveError::Offline));
+        let head = |_: &str| Ok(seal(&old, "biz_A"));
+        assert_eq!(proven_old(&["old"], &olds, &current, "biz_A", head, offline), Err(DriveError::Offline));
+    }
+
+    /// Only copies the Owner was shown, still named by an old key, move.
+    #[test]
+    fn only_shown_copies_still_named_by_an_old_key_move() {
+        use crate::sync::encrypted::{Made, RecoveryCode, encrypt};
+        let (now, old) = (RecoveryCode::from_secret([1; 16]), RecoveryCode::from_secret([2; 16]));
+        let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
+        let seal = |code: &RecoveryCode| encrypt(&code.key("biz_A"), "biz_A", b"books", &made).unwrap().bytes().to_vec();
+        let (olds, current) = ([old.key("biz_A")], now.key("biz_A"));
+        let get = |id: &str| Ok(if id == "a" || id == "c" { seal(&old) } else { seal(&now) });
+        let shown = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(still_old(&["a", "b", "c"], &shown, &olds, &current, "biz_A", get, get).unwrap(), ["a"]);
+        assert!(still_old(&["a"], &shown, &olds, &current, "biz_B", get, get).unwrap().is_empty(), "another business");
+        let offline = |_: &str| Err(DriveError::Offline);
+        assert_eq!(still_old(&["a"], &shown, &olds, &current, "biz_A", offline, offline), Err(DriveError::Offline));
+        // Replaced in Drive since the review: the header still names the old
+        // key, but the bytes don't decrypt. Not moved.
+        let forged = |_: &str| {
+            let mut f = seal(&old);
+            let last = f.len() - 1;
+            f[last] ^= 1;
+            Ok(f)
+        };
+        assert!(still_old(&["a"], &shown, &olds, &current, "biz_A", get, forged).unwrap().is_empty(), "forged");
+        // The key in use is never moved, even if kept with the old ones.
+        let both = [old.key("biz_A"), now.key("biz_A")];
+        assert!(still_old(&["b"], &shown, &both, &current, "biz_A", get, get).unwrap().is_empty(), "key in use");
+        let files = vec![file(1, &copy_named(1)), file(2, "other.txt"), file(3, &copy_named(3))];
+        assert_eq!(encrypted_in(&files, &tag("biz_A")).len(), 2);
     }
 
     #[test]

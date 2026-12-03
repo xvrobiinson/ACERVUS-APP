@@ -32,7 +32,7 @@ impl VzApp {
     /// Starts a Drive job on a background thread with a Google token:
     /// `job`'s answer goes to `done` if the same books are still open and
     /// the person is still the Owner.
-    fn plain_job<T: Send + 'static>(
+    pub(super) fn plain_job<T: Send + 'static>(
         &mut self,
         job: impl FnOnce(&auth::GoogleToken, Option<&str>) -> Result<T, DriveError> + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, DriveError>, &mut Window, &mut Context<Self>) + 'static,
@@ -124,7 +124,7 @@ impl VzApp {
                         );
                     } else {
                         let made = made.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
-                        app.open_drive_trash(ids, made, window, cx);
+                        app.open_drive_trash(ids, made, crate::ui::forms::drive_trash::Kind::Plain, window, cx);
                     }
                 }
             },

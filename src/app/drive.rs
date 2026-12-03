@@ -86,6 +86,10 @@ pub(crate) struct Drive {
     /// the Drive card doesn't ask Credential Manager each time it's drawn.
     /// Cleared when a code is kept or forgotten (`drive_code_changed`).
     code_here: RefCell<Option<(String, bool)>>,
+    /// The same for this PC's old recovery keys (B3 Q9 5b-5): whether it
+    /// keeps any other than the key in use, so the card can offer the
+    /// copies made with them.
+    pub(super) old_here: RefCell<Option<(String, bool)>>,
 }
 
 /// The app's own folder for the plain copy made just before encrypting:
@@ -163,6 +167,7 @@ impl VzApp {
     pub(crate) fn drive_code_changed(&self) {
         if let Some(c) = &self.cloud {
             c.drive.code_here.borrow_mut().take();
+            c.drive.old_here.borrow_mut().take();
         }
     }
 
@@ -705,7 +710,9 @@ impl VzApp {
         }
         let sent = waiting.is_some();
         drop(waiting);
-        if let Err(e) = vault::keep_old_drive_code(business, &current) {
+        let kept = vault::keep_old_drive_code(business, &current);
+        self.drive_code_changed();
+        if let Err(e) = kept {
             log::error!("old Drive recovery key not kept: {e}");
             return Err(old_not_kept(&e).to_string());
         }
@@ -1287,7 +1294,7 @@ fn opened(result: Result<Option<chrono::DateTime<chrono::Utc>>, DriveError>) -> 
 }
 
 /// No connection to the cloud while setting up a key.
-fn no_cloud() -> &'static str {
+pub(super) fn no_cloud() -> &'static str {
     t("No connection to the cloud. Try again when you're online.", "No hay conexión con la nube. Inténtalo de nuevo cuando estés en línea.")
 }
 

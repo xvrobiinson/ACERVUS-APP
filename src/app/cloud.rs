@@ -3572,6 +3572,120 @@ mod tests {
         }
     }
 
+    // ----- B3 Q9 5b-5: copies made with an old key ------------------------
+
+    /// "Copies made with an old key…" is offered only where this PC keeps an
+    /// old key other than the one in use. Looking first asks the cloud,
+    /// which must name this PC's key: another key, no answer or a refusal
+    /// offers nothing, opens nothing and changes no key. Not the Owner, or
+    /// backups off: the cloud isn't even asked.
+    #[gpui::test]
+    fn old_key_copies_are_looked_for_only_once_the_cloud_names_this_pcs_key(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        use crate::sync::vault;
+        let (old, now) = (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]));
+        let names = |k: &str| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": 4 }));
+        vault::save_drive_code("biz1", &now).unwrap();
+        // Only the key in use among the old ones (a retry kept it): nothing.
+        vault::keep_old_drive_code("biz1", &now).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, _handed) = owner_with_cloud(cx, dir.path(), "on");
+        assert!(!cx.update(|_, cx| app.read(cx).drive_old_keys_here()));
+        vault::keep_old_drive_code("biz1", &old).unwrap();
+        cx.update(|_, cx| app.read(cx).drive_code_changed());
+        assert!(cx.update(|_, cx| app.read(cx).drive_old_keys_here()));
+        let trashing = |app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().drive.trashing)
+        };
+        let cases = [
+            (names("ffffffffffff"), "isn't the one"),
+            (Outcome::Accepted(serde_json::Value::Null), "couldn't confirm"),
+            (Outcome::Refused(serde_json::json!({ "code": "forbidden" })), "couldn't confirm"),
+            (Outcome::NoAnswer, "connection"),
+        ];
+        for (answer, said) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+            cx.update(|window, cx| app.update(cx, |app, cx| app.review_old_copies(window, cx)));
+            assert!(trashing(&app, cx), "busy while the cloud answers");
+            let ask = key_ask(&mut handed).expect("the cloud is asked first");
+            assert_eq!(ask.args, serde_json::json!({ "businessId": "biz1" }));
+            ask.reply.send(answer).unwrap();
+            cx.run_until_parked();
+            assert!(!trashing(&app, cx), "{said}");
+            assert!(toasts(&app, cx).iter().any(|t| t.contains(said)), "{said}: {:?}", toasts(&app, cx));
+            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "{said}");
+        }
+        for (role, chosen) in [("owner", "off"), ("admin", "on")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), chosen);
+            cx.update(|_, cx| {
+                app.update(cx, |app, _| {
+                    let mut b = replica::tests::book();
+                    b["me"]["role"] = serde_json::json!(role);
+                    app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+                })
+            });
+            cx.update(|window, cx| app.update(cx, |app, cx| app.review_old_copies(window, cx)));
+            assert!(key_ask(&mut handed).is_none(), "{role} {chosen}: the cloud isn't asked");
+            assert!(!trashing(&app, cx), "{role} {chosen}");
+        }
+        assert_eq!(secrets(), (Some([8; 16]), None, vec![[8; 16], [7; 16]]), "no key changed");
+        vault::forget_drive_code("biz1");
+        vault::forget_old_drive_codes("biz1");
+    }
+
+    /// The key changing while the cloud answers (a new key entered here)
+    /// stops the look: nothing offered, nothing said, not left busy. Moving
+    /// needs the key the copies were proven against still in use here,
+    /// else the cloud isn't asked; and the cloud still naming it, else
+    /// nothing moves.
+    #[gpui::test]
+    fn old_key_copies_move_only_with_the_reviewed_key_still_in_use(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        use crate::sync::vault;
+        let (old, now, newer) =
+            (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]), RecoveryCode::from_secret([9; 16]));
+        let mine = now.key("biz1").id();
+        let names = |k: &str| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": 4 }));
+        let trashing = |app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().drive.trashing)
+        };
+        vault::save_drive_code("biz1", &now).unwrap();
+        vault::keep_old_drive_code("biz1", &old).unwrap();
+        // Looking: the key changes before the cloud answers.
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        cx.update(|window, cx| app.update(cx, |app, cx| app.review_old_copies(window, cx)));
+        let ask = key_ask(&mut handed).expect("asked");
+        vault::save_drive_code("biz1", &newer).unwrap();
+        cx.update(|_, cx| app.read(cx).drive_code_changed());
+        ask.reply.send(names(&mine)).unwrap();
+        cx.run_until_parked();
+        assert!(!trashing(&app, cx));
+        assert!(toasts(&app, cx).is_empty(), "{:?}", toasts(&app, cx));
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        // Moving with another key in use than the reviewed one: refused
+        // before the cloud is asked.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.trash_old_copies(vec!["a1".into()], mine.clone(), window, cx)));
+        assert!(key_ask(&mut handed).is_none(), "the cloud isn't asked");
+        assert!(toasts(&app, cx).iter().any(|t| t.contains("changed meanwhile")), "{:?}", toasts(&app, cx));
+        // Moving with the reviewed key, but the cloud names another now:
+        // nothing moves.
+        vault::save_drive_code("biz1", &now).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        cx.update(|window, cx| app.update(cx, |app, cx| app.trash_old_copies(vec!["a1".into()], mine.clone(), window, cx)));
+        assert!(trashing(&app, cx), "busy while the cloud answers");
+        key_ask(&mut handed).expect("asked before moving").reply.send(names("ffffffffffff")).unwrap();
+        cx.run_until_parked();
+        assert!(!trashing(&app, cx));
+        assert!(toasts(&app, cx).iter().any(|t| t.contains("isn't the one")), "{:?}", toasts(&app, cx));
+        assert_eq!(secrets(), (Some([8; 16]), None, vec![[7; 16]]), "no key changed");
+        vault::forget_drive_code("biz1");
+        vault::forget_old_drive_codes("biz1");
+    }
+
     /// `linked_app` with `role`, keeping the stand-in cloud.
     fn drive_app_with<'a>(
         cx: &'a mut gpui::TestAppContext,

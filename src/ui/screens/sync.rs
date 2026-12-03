@@ -459,6 +459,21 @@ impl VzApp {
                             .disabled(!c.online || d.uploading)
                             .on_click(cx.listener(|this, _, w, cx| this.make_new_drive_key(w, cx)))
                     }))
+                    // Copies made with a key this PC kept after a new one
+                    // (5b-5): offered only after each is proven.
+                    .children((!self.drive_other_key() && self.drive_old_keys_here()).then(|| {
+                        Button::new("drive-old-copies")
+                            .ghost()
+                            .small()
+                            .label(t("Copies made with an old key…", "Copias hechas con una clave vieja…"))
+                            .tooltip(t(
+                                "Finds copies in Google Drive made with an old recovery key and asks before moving them to Drive's trash.",
+                                "Busca en Google Drive copias hechas con una clave de recuperación vieja y pregunta antes de moverlas a la papelera de Drive.",
+                            ))
+                            .loading(d.trashing)
+                            .disabled(!c.online || d.uploading || d.rotating || d.trashing)
+                            .on_click(cx.listener(|this, _, w, cx| this.review_old_copies(w, cx)))
+                    }))
                     .child(
                         Button::new("drive-off")
                             .ghost()

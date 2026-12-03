@@ -759,17 +759,28 @@ impl VzApp {
         });
     }
 
-    /// Asks the Owner before old plain copies go to Drive's trash.
-    pub(crate) fn open_drive_trash(&mut self, ids: Vec<String>, checked: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks the Owner before old copies go to Drive's trash: plain ones, or
+    /// ones made with an old recovery key.
+    pub(crate) fn open_drive_trash(
+        &mut self,
+        ids: Vec<String>,
+        checked: String,
+        kind: crate::ui::forms::drive_trash::Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::forms::drive_trash::{DriveTrashForm, Kind};
+        let title = match kind {
+            Kind::Plain => t("Move old copies to Drive's trash?", "¿Mover las copias viejas a la papelera de Drive?"),
+            Kind::OldKey { .. } => t(
+                "Move copies made with an old key to Drive's trash?",
+                "¿Mover a la papelera de Drive las copias hechas con una clave vieja?",
+            ),
+        };
         let app = cx.entity().downgrade();
-        let form = cx.new(|_| crate::ui::forms::drive_trash::DriveTrashForm::new(app, ids, checked));
+        let form = cx.new(|_| DriveTrashForm::new(app, ids, checked, kind));
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .entrance(DialogEntrance::FadeSlide)
-                .title(t("Move old copies to Drive's trash?", "¿Mover las copias viejas a la papelera de Drive?"))
-                .w(px(520.))
-                .child(form.clone())
-                .on_ok(confirm(&form))
+            dialog.entrance(DialogEntrance::FadeSlide).title(title).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
         });
     }
 

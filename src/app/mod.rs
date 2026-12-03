@@ -8,6 +8,7 @@ mod derived;
 mod dialogs;
 mod drive;
 pub use drive::sweep_drive_temp;
+mod drive_old;
 mod drive_plain;
 pub(crate) mod drive_restore;
 pub use drive_restore::{forget_restore_copies, sweep_restore_temp};
@@ -489,8 +490,8 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "restore"
-                        | "restore-key" | "update" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
+                        | "restore" | "restore-key" | "update" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -552,9 +553,21 @@ impl VzApp {
                                     app.open_drive_trash(
                                         vec!["a1".into(), "a2".into(), "a3".into()],
                                         "2026-12-03 09:00".into(),
+                                        crate::ui::forms::drive_trash::Kind::Plain,
                                         window,
                                         cx,
                                     );
+                                }
+                                // The same for copies made with an old
+                                // recovery key (B3 Q9 5b-5), more left.
+                                if start == "drive-trash-old" {
+                                    let kind = crate::ui::forms::drive_trash::Kind::OldKey {
+                                        first: "2026-11-02 08:00".into(),
+                                        last: "2026-11-20 08:00".into(),
+                                        more: true,
+                                        key: "000000000000".into(),
+                                    };
+                                    app.open_drive_trash(vec!["a1".into(), "a2".into()], "2026-12-03 09:00".into(), kind, window, cx);
                                 }
                                 // Asking for the key of an encrypted Drive copy
                                 // this PC doesn't have (B3 Q9).
