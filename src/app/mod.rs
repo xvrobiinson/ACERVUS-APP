@@ -542,7 +542,12 @@ impl VzApp {
                                 // Asking before old plain copies go to Drive's
                                 // trash (B3 Q9), with made-up ids.
                                 if start == "drive-trash" {
-                                    app.open_drive_trash(vec!["a1".into(), "a2".into(), "a3".into()], window, cx);
+                                    app.open_drive_trash(
+                                        vec!["a1".into(), "a2".into(), "a3".into()],
+                                        "2026-12-03 09:00".into(),
+                                        window,
+                                        cx,
+                                    );
                                 }
                                 // Asking for the key of an encrypted Drive copy
                                 // this PC doesn't have (B3 Q9).

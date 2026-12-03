@@ -22,7 +22,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 
 /// The app's own folder for copies decrypted for a restore.
-fn restore_temp() -> PathBuf {
+pub(super) fn restore_temp() -> PathBuf {
     #[cfg(test)]
     if let Some(dir) = tests::TEMP.with(|t| t.borrow().clone()) {
         return dir;
@@ -73,11 +73,20 @@ impl DecryptedCopy {
 }
 
 impl Drop for DecryptedCopy {
+    /// Deletes the books and any file SQLite kept beside them while they
+    /// were read (copies are single files, but nothing readable stays).
     fn drop(&mut self) {
-        if let Err(e) = std::fs::remove_file(&self.path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            log::warn!("a decrypted backup was not deleted: {}", e.kind());
+        let files = ["", "-wal", "-shm", "-journal"].map(|end| {
+            let mut file = self.path.clone().into_os_string();
+            file.push(end);
+            PathBuf::from(file)
+        });
+        for file in files {
+            if let Err(e) = std::fs::remove_file(&file)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("a decrypted backup was not deleted: {}", e.kind());
+            }
         }
     }
 }
@@ -141,15 +150,20 @@ fn open_copy_within(path: &Path, business: &str, code: Option<&RecoveryCode>, di
         return Err(not_opened(OpenError::TooLarge));
     }
     let file = std::fs::read(path).map_err(unread)?;
+    open_bytes(&file, business, code, dir)
+}
+
+/// Opens a copy's bytes for `business` with `code`, into `dir`.
+fn open_bytes(file: &[u8], business: &str, code: Option<&RecoveryCode>, dir: &Path) -> Result<Opened, String> {
     // Not yet authenticated: only used to refuse early and pick the key.
-    let header = encrypted::read_header(&file).map_err(not_opened)?;
+    let header = encrypted::read_header(file).map_err(not_opened)?;
     if header.business != business {
         return Err(not_opened(OpenError::OtherBusiness));
     }
     let Some(key) = code.map(|c| c.key(business)).filter(|k| k.id() == header.key_id) else {
         return Ok(Opened::NeedsKey(header.key_id));
     };
-    let mut plain = encrypted::decrypt(&key, business, &file).map_err(not_opened)?;
+    let mut plain = encrypted::decrypt(&key, business, file).map_err(not_opened)?;
     // Decrypted: the header, `made` included, is authentic now.
     let made = chrono::DateTime::parse_from_rfc3339(&header.made).map(|d| d.to_utc());
     let failed = |e: std::io::Error| {
@@ -174,6 +188,41 @@ fn open_copy_within(path: &Path, business: &str, code: Option<&RecoveryCode>, di
     });
     encrypted::wipe(&mut plain);
     written.map(Opened::Plain)
+}
+
+/// Whether one of `copies` (a business's newest encrypted copies in Drive,
+/// newest first) opens with `code` into whole books of `business`: proof
+/// the backups in Drive can be restored, not merely that they went up.
+/// When the newest that does was made; `None` if none does. A copy Drive
+/// refused (too large, gone since the listing) is passed over; no
+/// connection ends the check. The books are decrypted into `dir` to be
+/// checked, then deleted.
+pub(crate) fn recoverable(
+    copies: impl IntoIterator<Item = Result<Vec<u8>, crate::sync::drive::DriveError>>,
+    business: &str,
+    code: &RecoveryCode,
+    dir: &Path,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, crate::sync::drive::DriveError> {
+    use crate::sync::drive::DriveError;
+    let mut refused = None;
+    for copy in copies {
+        let copy = match copy {
+            Ok(copy) => copy,
+            Err(e @ DriveError::Refused(_)) => {
+                refused = Some(e);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let Ok(Opened::Plain(opened)) = open_bytes(&copy, business, Some(code), dir) else { continue };
+        let whole = crate::services::Store::inspect_backup(opened.path()).is_ok();
+        let ours = crate::sync::replica::file_link(opened.path()).ok().flatten().is_some_and(|l| l.business_id == business);
+        if whole && ours {
+            return Ok(Some(opened.made()));
+        }
+    }
+    // Only refusals and copies that don't open: Drive's words, if any.
+    refused.map_or(Ok(None), Err)
 }
 
 impl VzApp {
@@ -357,6 +406,82 @@ pub(crate) mod tests {
         let Err(why) = open_copy_within(&path, "biz1", Some(&code), &temp, limit) else { panic!("refused") };
         assert!(why.contains("512 MB"), "{why}");
         assert!(matches!(open_copy_within(&path, "biz1", Some(&code), &temp, limit + 1), Ok(Opened::Plain(_))));
+    }
+
+    /// Books linked to cloud business `business`, as a backup's bytes.
+    fn linked_books(dir: &Path, business: &str) -> Vec<u8> {
+        let path = dir.join(format!("{business}.db"));
+        drop(crate::services::Store::open(path.clone()).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, ?1, 'Cobros', 'America/Santo_Domingo', 'u1', 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                [business],
+            )
+            .unwrap();
+        let copy = dir.join(format!("{business}-copy.db"));
+        crate::services::Store::open(path).unwrap().backup_to(&copy).unwrap();
+        std::fs::read(copy).unwrap()
+    }
+
+    fn sealed(business: &str, code: &RecoveryCode, plain: &[u8]) -> Vec<u8> {
+        let made = Made { at: "2026-11-30T13:45:00Z".parse().unwrap(), app: "0.17.0".into(), schema: 9 };
+        encrypted::encrypt(&code.key(business), business, plain, &made).unwrap().bytes().to_vec()
+    }
+
+    /// B3 Q9 slice 5a: only a copy that opens with this PC's key into whole
+    /// books of this business proves the backups in Drive can be restored;
+    /// the newest that does is the answer, and nothing decrypted stays.
+    #[test]
+    fn only_a_copy_that_opens_into_this_business_books_is_recoverable() {
+        use crate::sync::drive::DriveError;
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join("temp");
+        let (code, other) = (RecoveryCode::generate().unwrap(), RecoveryCode::generate().unwrap());
+        let books = linked_books(dir.path(), "biz1");
+        let theirs = linked_books(dir.path(), "biz2");
+        let mut damaged = sealed("biz1", &code, &books);
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        let never = vec![
+            b"not a copy".to_vec(),
+            damaged,
+            sealed("biz1", &other, &books),
+            sealed("biz2", &code, &books),
+            sealed("biz1", &code, b"not books"),
+            sealed("biz1", &code, &theirs),
+        ];
+        assert_eq!(recoverable(never.clone().into_iter().map(Ok), "biz1", &code, &temp), Ok(None));
+        let mut then_good = never;
+        then_good.push(sealed("biz1", &code, &books));
+        let made = recoverable(then_good.into_iter().map(Ok), "biz1", &code, &temp).unwrap().unwrap();
+        assert_eq!(made.to_rfc3339(), "2026-11-30T13:45:00+00:00");
+        assert_eq!(files_in(&temp), 0, "nothing decrypted stays");
+        // No connection: an error, never "recoverable", and nothing after it
+        // is tried.
+        let after = [Err(DriveError::Offline), Ok(sealed("biz1", &code, &books))];
+        assert_eq!(recoverable(after, "biz1", &code, &temp), Err(DriveError::Offline));
+        // A copy Drive refused is passed over for the next one; alone, its
+        // refusal is the answer.
+        let refused = || DriveError::Refused("over 512 MB".into());
+        let next = [Err(refused()), Ok(sealed("biz1", &code, &books))];
+        assert!(recoverable(next, "biz1", &code, &temp).unwrap().is_some());
+        assert_eq!(recoverable([Err(refused())], "biz1", &code, &temp), Err(refused()));
+        assert_eq!(files_in(&temp), 0, "nothing decrypted stays, whatever the answer");
+    }
+
+    /// Dropping a decrypted copy also deletes any file SQLite kept beside
+    /// it; nothing readable stays.
+    #[test]
+    fn a_dropped_copy_leaves_nothing_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("biz1-1-2.db");
+        for end in ["", "-wal", "-shm", "-journal"] {
+            std::fs::write(format!("{}{end}", path.display()), b"books").unwrap();
+        }
+        std::fs::write(dir.path().join("biz1-1-3.db"), b"another").unwrap();
+        drop(DecryptedCopy { path, made: chrono::Utc::now() });
+        assert_eq!(files_in(dir.path()), 1, "only the other copy stays");
     }
 
     /// Encrypted copies are told by their first bytes, never their name.

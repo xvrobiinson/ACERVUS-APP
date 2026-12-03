@@ -1,7 +1,10 @@
 //! Copies in Google Drive from before backups were encrypted (B3 Q9). Each
 //! backup counts them (`Uploaded::plain`) and the Owner's Drive card says
-//! how many. "Move them to Drive's trash" lists them again, asks the Owner,
-//! then moves exactly the copies shown that are still old plain copies.
+//! how many. "Move them to Drive's trash" first downloads the business's
+//! newest encrypted copies and opens one with this PC's recovery key into
+//! whole books (the owner, 2026-12-03: recoverable, not merely uploaded);
+//! only then are the old copies listed again and the Owner asked. Exactly
+//! the copies shown that are still old plain copies are moved.
 //! Nothing is ever deleted: Drive keeps its trash for 30 days.
 
 use std::path::PathBuf;
@@ -73,14 +76,42 @@ impl VzApp {
         }
     }
 
-    /// "Move them to Drive's trash": lists the old plain copies again, then
-    /// asks the Owner.
+    /// "Move them to Drive's trash": checks an encrypted copy in Drive opens
+    /// into whole books, lists the old plain copies again, then asks the
+    /// Owner.
     pub(crate) fn review_plain_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((business, code)) = self.drive_code() else {
+            return self.notify_error(
+                t(
+                    "Set up a recovery key before backing up to Google Drive.",
+                    "Configura una clave de recuperación antes de copiar a Google Drive.",
+                )
+                .to_string(),
+                window,
+                cx,
+            );
+        };
+        let dir = super::drive_restore::restore_temp();
         self.plain_job(
-            drive::plain_copies,
+            move |token, folder| {
+                let copies = drive::newest_copies(token, folder, &business)?;
+                let Some(made) = super::drive_restore::recoverable(copies, &business, &code, &dir)? else { return Ok(None) };
+                Ok(Some((made, drive::plain_copies(token, folder)?)))
+            },
             |app, listed, window, cx| match listed {
                 Err(e) => app.notify_error(e.to_string(), window, cx),
-                Ok(ids) => {
+                // Nothing in Drive proves the backups there can be restored:
+                // the old copies stay.
+                Ok(None) => app.notify_error(
+                    t(
+                        "No encrypted backup in Google Drive could be opened with your recovery key, so the old copies stay. Back up now, then try again.",
+                        "Ninguna copia cifrada en Google Drive se pudo abrir con tu clave de recuperación, así que las copias viejas se quedan. Copia ahora y vuelve a intentarlo.",
+                    )
+                    .to_string(),
+                    window,
+                    cx,
+                ),
+                Ok(Some((made, ids))) => {
                     app.set_plain(ids.len());
                     if ids.is_empty() {
                         app.notify_success(
@@ -92,7 +123,8 @@ impl VzApp {
                             cx,
                         );
                     } else {
-                        app.open_drive_trash(ids, window, cx);
+                        let made = made.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string();
+                        app.open_drive_trash(ids, made, window, cx);
                     }
                 }
             },

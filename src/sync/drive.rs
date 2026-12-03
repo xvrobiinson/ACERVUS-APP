@@ -257,14 +257,7 @@ pub fn newest_key_id(token: &GoogleToken, folder: Option<&str>, business: &str) 
     }
     let Some(folder) = find_folder(token, folder)? else { return Ok(CopiesKey::NoCopies) };
     let tag = tag(business);
-    // Only this business's copies are listed, so other files can't push them
-    // out. How Drive's `contains` treats the dashes isn't something the app
-    // can be sure of: an empty answer is checked against the plain listing
-    // before it can mean "no copies".
-    let mut files = list_folder(token, &folder, Some(&format!("{ENCRYPTED_PREFIX}{tag}")))?;
-    if copies_to_read(&files, &tag).is_empty() {
-        files = list_folder(token, &folder, None)?;
-    }
+    let files = list_copies(token, &folder, &tag)?;
     first_key_id(copies_to_read(&files, &tag).into_iter().map(|id| fetch_head(token, id)), business)
 }
 
@@ -316,16 +309,35 @@ fn key_id_in(head: &[u8], business: &str) -> Option<String> {
 
 /// The first 4 KB of a file (a copy's header), never more.
 fn fetch_head(token: &GoogleToken, id: &str) -> Result<Vec<u8>, DriveError> {
-    use std::io::Read as _;
     const HEAD: usize = crate::sync::encrypted::HEAD;
+    fetch(agent(), token, id, Some(HEAD), HEAD as u64)
+}
+
+/// A whole copy, refused past the size of a copy of 512 MB of books.
+fn download(token: &GoogleToken, id: &str) -> Result<Vec<u8>, DriveError> {
+    use crate::sync::encrypted::{HEAD, MAX_PLAIN};
+    let limit = (MAX_PLAIN + HEAD + 16) as u64;
+    // Large books take a while: the whole request may take 15 minutes.
+    let wait = crate::sync::auth::agent_waiting(std::time::Duration::from_secs(15 * 60));
+    let bytes = fetch(wait, token, id, None, limit + 1)?;
+    if bytes.len() as u64 > limit {
+        return Err(DriveError::Refused("over 512 MB".into()));
+    }
+    Ok(bytes)
+}
+
+/// A file's bytes (its first `range` only, when given), at most `most`.
+fn fetch(agent: ureq::Agent, token: &GoogleToken, id: &str, range: Option<usize>, most: u64) -> Result<Vec<u8>, DriveError> {
+    use std::io::Read as _;
     let url = format!("{API}/files/{}?alt=media", encode(id));
-    let mut res =
-        agent().get(&url).header("Authorization", &token.bearer()).header("Range", format!("bytes=0-{}", HEAD - 1)).call().map_err(
-            |e| {
-                log::info!("Drive request failed: {}", crate::sync::auth::request_failure(&e));
-                DriveError::Offline
-            },
-        )?;
+    let mut req = agent.get(&url).header("Authorization", &token.bearer());
+    if let Some(n) = range {
+        req = req.header("Range", format!("bytes=0-{}", n - 1));
+    }
+    let mut res = req.call().map_err(|e| {
+        log::info!("Drive request failed: {}", crate::sync::auth::request_failure(&e));
+        DriveError::Offline
+    })?;
     let status = res.status().as_u16();
     // An empty file has no first byte to send: unreadable, not a failure.
     if status == 416 {
@@ -335,9 +347,37 @@ fn fetch_head(token: &GoogleToken, id: &str) -> Result<Vec<u8>, DriveError> {
         let body = res.body_mut().read_json::<Value>().unwrap_or(Value::Null);
         return Err(refusal(status, &body));
     }
-    let mut head = Vec::with_capacity(HEAD);
-    res.body_mut().as_reader().take(HEAD as u64).read_to_end(&mut head).map_err(|_| DriveError::Offline)?;
-    Ok(head)
+    let mut bytes = Vec::new();
+    res.body_mut().as_reader().take(most).read_to_end(&mut bytes).map_err(|_| DriveError::Offline)?;
+    Ok(bytes)
+}
+
+/// `business`'s newest few encrypted copies in Drive, whole, newest first,
+/// each downloaded only when the caller gets to it. Nothing is changed.
+pub fn newest_copies<'a>(
+    token: &'a GoogleToken,
+    folder: Option<&str>,
+    business: &str,
+) -> Result<impl Iterator<Item = Result<Vec<u8>, DriveError>> + 'a, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let ids: Vec<String> = match find_folder(token, folder)? {
+        None => Vec::new(),
+        Some(folder) => {
+            copies_to_read(&list_copies(token, &folder, &tag(business))?, &tag(business)).into_iter().map(str::to_string).collect()
+        }
+    };
+    Ok(ids.into_iter().map(move |id| download(token, &id)))
+}
+
+/// The folder's files, listed by the business's copies' names first so
+/// other files can't push them out. How Drive's `contains` treats the
+/// dashes isn't something the app can be sure of: an empty answer is
+/// checked against the plain listing before it can mean "no copies".
+fn list_copies(token: &GoogleToken, folder: &str, tag: &str) -> Result<Vec<(String, String)>, DriveError> {
+    let files = list_folder(token, folder, Some(&format!("{ENCRYPTED_PREFIX}{tag}")))?;
+    if copies_to_read(&files, tag).is_empty() { list_folder(token, folder, None) } else { Ok(files) }
 }
 
 /// The folder's newest 200 files (id, name), newest first; only those whose
@@ -605,6 +645,7 @@ mod tests {
         assert_eq!(backup(&token, &copy, None), Err(DriveError::NotConnected));
         assert_eq!(newest_key_id(&token, None, "biz_A"), Err(DriveError::NotConnected));
         assert_eq!(plain_copies(&token, None), Err(DriveError::NotConnected));
+        assert!(matches!(newest_copies(&token, None, "biz_A"), Err(DriveError::NotConnected)));
         assert_eq!(trash_plain(&token, None, &["id1".into()]), Err(DriveError::NotConnected));
     }
 

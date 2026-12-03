@@ -760,9 +760,9 @@ impl VzApp {
     }
 
     /// Asks the Owner before old plain copies go to Drive's trash.
-    pub(crate) fn open_drive_trash(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_drive_trash(&mut self, ids: Vec<String>, checked: String, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
-        let form = cx.new(|_| crate::ui::forms::drive_trash::DriveTrashForm::new(app, ids));
+        let form = cx.new(|_| crate::ui::forms::drive_trash::DriveTrashForm::new(app, ids, checked));
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .entrance(DialogEntrance::FadeSlide)

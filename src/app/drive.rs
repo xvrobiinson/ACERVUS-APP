@@ -113,7 +113,7 @@ impl VzApp {
     }
 
     /// The business these books follow, and its recovery code on this PC.
-    fn drive_code(&self) -> Option<(String, RecoveryCode)> {
+    pub(super) fn drive_code(&self) -> Option<(String, RecoveryCode)> {
         let business = self.store.cloud_link().ok().flatten()?.business_id;
         let code = vault::drive_code(&business)?;
         Some((business, code))

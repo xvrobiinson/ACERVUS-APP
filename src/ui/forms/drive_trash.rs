@@ -14,12 +14,14 @@ pub struct DriveTrashForm {
     app: WeakEntity<VzApp>,
     /// The Drive ids of the copies listed just now.
     ids: Vec<String>,
+    /// When the encrypted copy that was opened was made.
+    checked: String,
     sent: bool,
 }
 
 impl DriveTrashForm {
-    pub fn new(app: WeakEntity<VzApp>, ids: Vec<String>) -> Self {
-        Self { app, ids, sent: false }
+    pub fn new(app: WeakEntity<VzApp>, ids: Vec<String>, checked: String) -> Self {
+        Self { app, ids, checked, sent: false }
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -36,13 +38,17 @@ impl DriveTrashForm {
 impl Render for DriveTrashForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let n = self.ids.len();
+        let (n, checked) = (self.ids.len(), self.checked.clone());
         let say = |s: String| div().typeset(text::BODY).text_color(p.text).child(s);
         v_flex()
             .gap(px(space::M))
             .child(say(tr!(
                 "Old copies in your Google Drive aren't encrypted: {n}. They are from before backups were encrypted, may include other businesses you backed up with this Google account, and anyone who gets into that account can read them.",
                 "Copias viejas en tu Google Drive sin cifrar: {n}. Son de antes de que las copias se cifraran, pueden incluir otros negocios que copiaste con esta cuenta de Google, y cualquiera que entre en esa cuenta puede leerlas."
+            )))
+            .child(say(tr!(
+                "Your encrypted backup in Google Drive from {checked} was downloaded and opened with your recovery key, so it can be restored.",
+                "Tu copia cifrada en Google Drive del {checked} se descargó y se abrió con tu clave de recuperación, así que se puede restaurar."
             )))
             .child(say(
                 t(
