@@ -366,8 +366,8 @@ impl VzApp {
             } else {
                 (
                     t(
-                        "Keep a copy of these books in your own Google Drive, every day and whenever you back up. Connect the Google account that uses the same email as this account. The app can see only the files it saves there; the newest 30 are kept.",
-                        "Guarda una copia de estos registros en tu propio Google Drive, cada día y cada vez que hagas una copia. Conecta la cuenta de Google que usa el mismo correo que esta cuenta. La app solo ve los archivos que guarda ahí; se guardan las 30 más recientes.",
+                        "Keep a copy of these books in your own Google Drive, every day and whenever you back up. Connect the Google account that uses the same email as this account. The app can see only the files it saves there; the newest 30 are kept, older ones go to Drive's trash.",
+                        "Guarda una copia de estos registros en tu propio Google Drive, cada día y cada vez que hagas una copia. Conecta la cuenta de Google que usa el mismo correo que esta cuenta. La app solo ve los archivos que guarda ahí; se guardan las 30 más recientes y las anteriores van a la papelera de Drive.",
                     ),
                     t("Connect Google Drive", "Conectar Google Drive"),
                 )

@@ -600,7 +600,9 @@ impl VzApp {
         let books = self.store.path().to_path_buf();
         let task = cx.background_spawn(async move {
             let copy = encrypt_file(&file, &key, &business).map_err(DriveError::Refused)?;
-            auth::google_token(&ep, &stored.session).map_err(drive_error).and_then(|token| drive::backup(&token, &copy, folder.as_deref()))
+            auth::google_token(&ep, &stored.session)
+                .map_err(drive_error)
+                .and_then(|token| drive::backup(&token, &copy, &key, folder.as_deref()))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -625,7 +627,7 @@ impl VzApp {
             // (that business may be gone); its next daily copy comes sooner.
             Ok(up) if self.store.path() != books => {
                 c.drive.error = None;
-                log::info!("backup sent to Google Drive ({} old ones deleted); another business is open now", up.pruned);
+                log::info!("backup sent to Google Drive ({} old ones moved to Drive's trash); another business is open now", up.trashed);
                 if !quiet {
                     self.notify_success(t("Backup saved to Google Drive", "Copia guardada en Google Drive"), window, cx);
                 }
@@ -647,7 +649,7 @@ impl VzApp {
                 if let Err(e) = self.store.record_backup_time() {
                     log::warn!("could not record backup time: {e}");
                 }
-                log::info!("backup sent to Google Drive ({} old ones deleted)", up.pruned);
+                log::info!("backup sent to Google Drive ({} old ones moved to Drive's trash)", up.trashed);
                 if !quiet {
                     self.notify_success(t("Backup saved to Google Drive", "Copia guardada en Google Drive"), window, cx);
                 }
@@ -739,7 +741,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("data")).unwrap();
         let (app, cx) = crate::ui::forms::test_app(cx, Store::open(dir.path().join("data/a.db")).unwrap());
-        let up = || Ok(Uploaded { folder: "folder1".into(), pruned: 0, plain: Some(3) });
+        let up = || Ok(Uploaded { folder: "folder1".into(), trashed: 0, plain: Some(3) });
         let recorded = |store: &Store| (store.pref(LAST).unwrap().is_some(), store.pref(FOLDER).unwrap(), store.pref(PLAIN).unwrap());
         cx.update(|window, cx| {
             app.update(cx, |app, cx| {

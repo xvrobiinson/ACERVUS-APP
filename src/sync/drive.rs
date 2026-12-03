@@ -1,21 +1,23 @@
 //! Backups to the person's own Google Drive (docs/DESKTOP-SYNC-PLAN.md in
 //! the PWA repo, phase 4). The app asks only for `drive.file`: it can see
 //! and change the files it made, nothing else in the Drive. Backups go into
-//! one folder, "Acervus Finance backups"; the newest `KEEP` of each business
-//! are kept.
+//! one folder, "Acervus Finance backups". Each business's newest `KEEP`
+//! copies stay; an older one goes to Drive's trash only once it is proven
+//! made with the key in use, never deleted for good (the owner,
+//! 2026-12-03). Copies made with another key stay until the Owner chooses.
 //!
 //! Only an encrypted copy (`sync::encrypted::Encrypted`) can be uploaded
 //! (B3 Q9): `backup` takes nothing else. Its name is
 //! `acervus-backup-<tag>-YYYY-MM-DD-HHMM.acvb`, the tag being 8 hex
 //! characters of the business id's SHA-256, so each business's copies are
 //! told apart without the id itself. Old plain copies
-//! (`acervus-finance-backup-….db`) are never pruned.
+//! (`acervus-finance-backup-….db`) are never touched by the limit.
 //!
 //! The Google access token comes from the cloud (`auth::google_token`),
 //! which keeps the refresh token. Plain blocking HTTPS calls, made off the
 //! app's thread.
 
-use crate::sync::encrypted::Encrypted;
+use crate::sync::encrypted::{BackupKey, Encrypted};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -27,8 +29,12 @@ use crate::sync::auth::{GoogleToken, agent};
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 /// The folder backups go into.
 pub const FOLDER: &str = "Acervus Finance backups";
-/// How many backups stay in the folder.
+/// How many of a business's newest copies always stay in the folder; an
+/// older one goes to Drive's trash only if proven made with the key in use.
 pub const KEEP: usize = 30;
+/// At most this many old copies are checked (each downloaded whole) and
+/// moved per backup; the rest wait for the next one.
+const RETIRE_AT_ONCE: usize = 1;
 /// Every backup this app names starts with this and ends with `.db`; the
 /// middle is the local date and time, `2026-10-01-1200`. Drive copies were
 /// named so before they were encrypted; local backups still are.
@@ -76,17 +82,17 @@ pub enum DriveError {
 pub struct Uploaded {
     /// The backups folder's id, to find it faster next time.
     pub folder: String,
-    /// Older backups deleted to keep the newest `KEEP`.
-    pub pruned: usize,
+    /// Older copies moved to Drive's trash to keep the newest `KEEP`.
+    pub trashed: usize,
     /// Copies from before they were encrypted still in the folder (B3 Q9),
     /// if they could be counted.
     pub plain: Option<usize>,
 }
 
 /// Uploads an encrypted copy, named for its business and the local time,
-/// then deletes that business's oldest copies beyond `KEEP`. `folder` is the
-/// folder id from last time, if any.
-pub fn backup(token: &GoogleToken, copy: &Encrypted, folder: Option<&str>) -> Result<Uploaded, DriveError> {
+/// then moves that business's oldest copies made with `key` beyond `KEEP`
+/// to Drive's trash. `folder` is the folder id from last time, if any.
+pub fn backup(token: &GoogleToken, copy: &Encrypted, key: &BackupKey, folder: Option<&str>) -> Result<Uploaded, DriveError> {
     if !token.has(SCOPE) {
         return Err(DriveError::NotConnected);
     }
@@ -95,11 +101,11 @@ pub fn backup(token: &GoogleToken, copy: &Encrypted, folder: Option<&str>) -> Re
     let folder = ensure_folder(token, folder)?;
     upload(token, &folder, &name, copy.bytes())?;
     let files = list_folder(token, &folder, None)?;
-    let pruned = prune(token, &files, &tag(business), KEEP);
+    let trashed = retire(token, &files, key, business);
     // Counted on their own: they are the folder's oldest files, so the
     // newest 200 may not hold them. Not knowing doesn't undo the backup.
     let plain = list_plain(token, &folder).map(|f| plain_in(&f).len()).ok();
-    Ok(Uploaded { folder, pruned, plain })
+    Ok(Uploaded { folder, trashed, plain })
 }
 
 /// A business's tag in its copies' names: 8 hex characters of its id's
@@ -144,7 +150,6 @@ fn send(token: &GoogleToken, method: &str, url: &str, body: Option<Body>) -> Res
     let auth = token.bearer();
     let result = match (method, body) {
         ("GET", _) => agent.get(url).header("Authorization", &auth).call(),
-        ("DELETE", _) => agent.delete(url).header("Authorization", &auth).call(),
         ("PATCH", Some(Body::Json(v))) => agent.patch(url).header("Authorization", &auth).send_json(v),
         (_, Some(Body::Json(v))) => agent.post(url).header("Authorization", &auth).send_json(v),
         (_, Some(Body::Resumable(v, kind, len))) => agent
@@ -431,27 +436,64 @@ pub fn is_backup_name(name: &str) -> bool {
     is_stamp(stamp)
 }
 
-/// The ids to delete from `files` (id, name; newest first): the encrypted
-/// copies of the business tagged `tag` beyond the newest `keep`. Any other
-/// file in the folder stays, old plain copies and other businesses' too.
-fn backups_to_delete<'a>(files: &'a [(String, String)], tag: &str, keep: usize) -> Vec<&'a str> {
+/// The ids in `files` (id, name; newest first) past the limit: the
+/// encrypted copies of the business tagged `tag` beyond the newest `keep`,
+/// newest first. Any other file in the folder stays, old plain copies and
+/// other businesses' too. Only candidates: `to_retire` decides.
+fn past_the_limit<'a>(files: &'a [(String, String)], tag: &str, keep: usize) -> Vec<&'a str> {
     files.iter().filter(|(id, name)| is_encrypted_backup_name(name, tag) && is_drive_id(id)).skip(keep).map(|(id, _)| id.as_str()).collect()
 }
 
-/// Deletes the business's oldest copies among `files` (the folder's newest
-/// 200) beyond `keep`. Other files count against those 200, so a folder full
-/// of other files can hide old copies (they are then kept, never deleted by
-/// mistake).
-fn prune(token: &GoogleToken, files: &[(String, String)], tag: &str, keep: usize) -> usize {
-    let mut pruned = 0;
-    for id in backups_to_delete(files, tag, keep) {
-        match send(token, "DELETE", &format!("{API}/files/{}", encode(id)), None) {
-            Ok(_) => pruned += 1,
+/// Of `past` (newest first), the copies to move to the trash: each one's
+/// header names `key` (a small read) and then the whole copy decrypts with
+/// it, so it is proven a copy made with the key in use, never on Drive's
+/// word alone. The first that doesn't stops the check: older copies are
+/// from an older key and stay until the Owner chooses. At most
+/// `RETIRE_AT_ONCE`; a failed read stops too (tried again next time).
+fn to_retire(
+    past: &[&str],
+    key: &BackupKey,
+    business: &str,
+    mut head: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+    mut whole: impl FnMut(&str) -> Result<Vec<u8>, DriveError>,
+) -> Vec<String> {
+    use crate::sync::encrypted::{decrypt, wipe};
+    let mut out = Vec::new();
+    for id in past.iter().take(RETIRE_AT_ONCE) {
+        let named = head(id).ok().and_then(|h| key_id_in(&h, business)).is_some_and(|k| k == key.id());
+        let Some(file) = named.then(|| whole(id).ok()).flatten() else { break };
+        let Ok(mut plain) = decrypt(key, business, &file) else { break };
+        wipe(&mut plain);
+        out.push(id.to_string());
+    }
+    out
+}
+
+/// Moves the business's oldest copies made with `key` beyond `KEEP` among
+/// `files` (the folder's newest 200) to Drive's trash. Other files count
+/// against those 200, so a folder full of other files can hide old copies
+/// (they are then kept). Returns how many were moved.
+fn retire(token: &GoogleToken, files: &[(String, String)], key: &BackupKey, business: &str) -> usize {
+    let past = past_the_limit(files, &tag(business), KEEP);
+    let ids = to_retire(&past, key, business, |id| fetch_head(token, id), |id| download(token, id));
+    let mut moved = 0;
+    for id in &ids {
+        match trash(token, id) {
+            Ok(true) => moved += 1,
+            Ok(false) => log::warn!("an old Drive backup was not moved to the trash"),
             // One that can't go now is tried again next time.
-            Err(e) => log::warn!("an old Drive backup was not deleted: {e}"),
+            Err(e) => log::warn!("an old Drive backup was not moved to the trash: {e}"),
         }
     }
-    pruned
+    moved
+}
+
+/// Moves one file to Drive's trash (kept there 30 days). True if Drive
+/// says it is in the trash now.
+fn trash(token: &GoogleToken, id: &str) -> Result<bool, DriveError> {
+    let url = format!("{API}/files/{}?fields=trashed", encode(id));
+    let reply = send(token, "PATCH", &url, Some(Body::Json(json!({ "trashed": true }))))?;
+    Ok(reply.body.get("trashed") == Some(&Value::Bool(true)))
 }
 
 /// The ids in `files` of copies from before they were encrypted: exactly
@@ -497,10 +539,9 @@ pub fn trash_plain(token: &GoogleToken, folder: Option<&str>, shown: &[String]) 
     let ids = to_trash(&list_plain(token, &folder)?, shown);
     let mut moved = 0;
     for id in &ids {
-        let url = format!("{API}/files/{}?fields=trashed", encode(id));
-        match send(token, "PATCH", &url, Some(Body::Json(json!({ "trashed": true })))) {
-            Ok(r) if r.body.get("trashed") == Some(&Value::Bool(true)) => moved += 1,
-            Ok(_) => log::warn!("an old Drive backup was not moved to the trash"),
+        match trash(token, id) {
+            Ok(true) => moved += 1,
+            Ok(false) => log::warn!("an old Drive backup was not moved to the trash"),
             // No connection or no permission: the rest would fail too.
             Err(e @ (DriveError::Offline | DriveError::NotConnected)) if moved == 0 => return Err(e),
             Err(DriveError::Offline | DriveError::NotConnected) => break,
@@ -601,7 +642,7 @@ mod tests {
     #[test]
     fn with_35_encrypted_copies_the_5_oldest_go() {
         let files: Vec<_> = (1..=35).rev().map(|d| file(d, &copy_named(d.min(28)))).collect();
-        let gone = backups_to_delete(&files, &tag("biz_A"), KEEP);
+        let gone = past_the_limit(&files, &tag("biz_A"), KEEP);
         assert_eq!(gone, ["id5", "id4", "id3", "id2", "id1"]);
     }
 
@@ -617,13 +658,52 @@ mod tests {
         }));
         files.push(file(200, "tax-return.pdf"));
         files.push(file(201, &format!("{}.old", copy_named(1))));
-        assert_eq!(backups_to_delete(&files, &tag("biz_A"), KEEP), ["id1"]);
+        assert_eq!(past_the_limit(&files, &tag("biz_A"), KEEP), ["id1"]);
+    }
+
+    /// B3 Q9 5b: the limit moves a copy to the trash only once its header
+    /// names the key in use and the whole copy decrypts with it; the first
+    /// that doesn't, or can't be read, stops the check, so copies of an
+    /// older key (and anything Drive's metadata alone vouches for) stay.
+    #[test]
+    fn only_copies_proven_made_with_the_key_in_use_are_retired() {
+        use crate::sync::encrypted::{Made, RecoveryCode, encrypt};
+        use std::collections::HashMap;
+        let (now, old) = (RecoveryCode::from_secret([1; 16]), RecoveryCode::from_secret([2; 16]));
+        let key = now.key("biz_A");
+        let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
+        let seal = |code: &RecoveryCode, business: &str| encrypt(&code.key(business), business, b"books", &made).unwrap().bytes().to_vec();
+        let mut forged = seal(&now, "biz_A");
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        let run = |files: Vec<(&str, Vec<u8>)>| {
+            let ids: Vec<&str> = files.iter().map(|(id, _)| *id).collect();
+            let by_id: HashMap<&str, Vec<u8>> = files.iter().cloned().collect();
+            let get = |id: &str| by_id.get(id).cloned().ok_or(DriveError::Offline);
+            to_retire(&ids, &key, "biz_A", get, get)
+        };
+        // Copies of the key in use: at most RETIRE_AT_ONCE (one) per backup.
+        let ours = |n: usize| (0..n).map(|i| (["a", "b", "c"][i], seal(&now, "biz_A"))).collect::<Vec<_>>();
+        assert_eq!(run(ours(1)), ["a"]);
+        assert_eq!(run(ours(3)), ["a"]);
+        // An older key's copy stops the check: it and everything older stay.
+        assert_eq!(run(vec![("a", seal(&now, "biz_A")), ("b", seal(&old, "biz_A")), ("c", seal(&now, "biz_A"))]), ["a"]);
+        // A header naming the key in use whose copy doesn't decrypt with it:
+        // kept, never trashed on the header's word.
+        assert!(run(vec![("a", forged), ("b", seal(&now, "biz_A"))]).is_empty());
+        // Another business's copy, junk, or a failed read: nothing moves.
+        assert!(run(vec![("a", seal(&now, "biz_B"))]).is_empty());
+        assert!(run(vec![("a", b"not a copy".to_vec())]).is_empty());
+        let fail = |_: &str| Err(DriveError::Offline);
+        assert!(to_retire(&["a"], &key, "biz_A", fail, fail).is_empty());
+        let head_only = |_: &str| Ok(seal(&now, "biz_A"));
+        assert!(to_retire(&["a"], &key, "biz_A", head_only, fail).is_empty());
     }
 
     #[test]
     fn nothing_goes_when_there_are_few_copies() {
         let files = vec![file(1, &copy_named(1)), file(2, "other.txt")];
-        assert!(backups_to_delete(&files, &tag("biz_A"), KEEP).is_empty());
+        assert!(past_the_limit(&files, &tag("biz_A"), KEEP).is_empty());
     }
 
     #[test]
@@ -642,7 +722,8 @@ mod tests {
         let token = GoogleToken::new("x".into(), vec!["openid".into(), "email".into()]);
         let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
         let copy = encrypt(&RecoveryCode::from_secret([1; 16]).key("biz_A"), "biz_A", b"books", &made).unwrap();
-        assert_eq!(backup(&token, &copy, None), Err(DriveError::NotConnected));
+        let key = RecoveryCode::from_secret([1; 16]).key("biz_A");
+        assert_eq!(backup(&token, &copy, &key, None), Err(DriveError::NotConnected));
         assert_eq!(newest_key_id(&token, None, "biz_A"), Err(DriveError::NotConnected));
         assert_eq!(plain_copies(&token, None), Err(DriveError::NotConnected));
         assert!(matches!(newest_copies(&token, None, "biz_A"), Err(DriveError::NotConnected)));
