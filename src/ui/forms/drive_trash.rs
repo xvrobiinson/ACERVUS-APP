@@ -66,12 +66,21 @@ impl Render for DriveTrashForm {
         );
         if let Kind::OldKey { first, last, more, .. } = &self.kind {
             let (first, last) = (first.clone(), last.clone());
-            return v_flex()
-                .gap(px(space::M))
-                .child(say(tr!(
+            // One date when they all share it (one copy, or the same minute).
+            let found = if first == last {
+                tr!(
+                    "Copies in your Google Drive made with an old recovery key: {n}, made on {first}. Each was downloaded and opened with that key.",
+                    "Copias en tu Google Drive hechas con una clave de recuperación vieja: {n}, hechas el {first}. Cada una se descargó y se abrió con esa clave."
+                )
+            } else {
+                tr!(
                     "Copies in your Google Drive made with an old recovery key: {n}, made from {first} to {last}. Each was downloaded and opened with that key.",
                     "Copias en tu Google Drive hechas con una clave de recuperación vieja: {n}, hechas del {first} al {last}. Cada una se descargó y se abrió con esa clave."
-                )))
+                )
+            };
+            return v_flex()
+                .gap(px(space::M))
+                .child(say(found))
                 .child(say(tr!(
                     "Your newest backup in Google Drive, from {checked}, was downloaded and opened with the recovery key in use, so it can be restored.",
                     "Tu copia más reciente en Google Drive, del {checked}, se descargó y se abrió con la clave de recuperación en uso, así que se puede restaurar."

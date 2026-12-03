@@ -267,6 +267,7 @@
 "Continue":["Sigui","Doorgaan"],
 "Continue with Google":["Sigui ku Google","Doorgaan met Google"],
 "Copies in your Google Drive made with an old recovery key: {n}, made from {first} to {last}. Each was downloaded and opened with that key.":["Kopianan den bo Google Drive traha ku un yabi di rekuperashon bieu: {n}, traha di {first} te {last}. Kada un a ser deskargá i habrí ku e yabi ei.", "Kopieën in je Google Drive gemaakt met een oude herstelsleutel: {n}, gemaakt van {first} tot {last}. Elke kopie is gedownload en geopend met die sleutel."],
+"Copies in your Google Drive made with an old recovery key: {n}, made on {first}. Each was downloaded and opened with that key.":["Kopianan den bo Google Drive traha ku un yabi di rekuperashon bieu: {n}, traha dia {first}. Kada un a ser deskargá i habrí ku e yabi ei.", "Kopieën in je Google Drive gemaakt met een oude herstelsleutel: {n}, gemaakt op {first}. Elke kopie is gedownload en geopend met die sleutel."],
 "Copies made with an old key…":["Kopianan traha ku un yabi bieu…", "Kopieën gemaakt met een oude sleutel…"],
 "Copy":["Kopiá","Kopiëren"],
 "Copy email":["Kopia e-mail","E-mail kopiëren"],
