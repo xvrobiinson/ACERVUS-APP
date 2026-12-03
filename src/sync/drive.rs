@@ -1,15 +1,24 @@
 //! Backups to the person's own Google Drive (docs/DESKTOP-SYNC-PLAN.md in
 //! the PWA repo, phase 4). The app asks only for `drive.file`: it can see
 //! and change the files it made, nothing else in the Drive. Backups go into
-//! one folder, "Acervus Finance backups"; the newest `KEEP` are kept.
+//! one folder, "Acervus Finance backups"; the newest `KEEP` of each business
+//! are kept.
+//!
+//! Only an encrypted copy (`sync::encrypted::Encrypted`) can be uploaded
+//! (B3 Q9): `backup` takes nothing else. Its name is
+//! `acervus-backup-<tag>-YYYY-MM-DD-HHMM.acvb`, the tag being 8 hex
+//! characters of the business id's SHA-256, so each business's copies are
+//! told apart without the id itself. Old plain copies
+//! (`acervus-finance-backup-….db`) are never pruned.
 //!
 //! The Google access token comes from the cloud (`auth::google_token`),
 //! which keeps the refresh token. Plain blocking HTTPS calls, made off the
 //! app's thread.
 
-use std::path::Path;
+use crate::sync::encrypted::Encrypted;
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::i18n::t;
 use crate::sync::auth::{GoogleToken, agent};
@@ -21,8 +30,13 @@ pub const FOLDER: &str = "Acervus Finance backups";
 /// How many backups stay in the folder.
 pub const KEEP: usize = 30;
 /// Every backup this app names starts with this and ends with `.db`; the
-/// middle is the local date and time, `2026-10-01-1200`.
+/// middle is the local date and time, `2026-10-01-1200`. Drive copies were
+/// named so before they were encrypted; local backups still are.
 pub const BACKUP_PREFIX: &str = "acervus-finance-backup-";
+/// An encrypted Drive copy's name starts with this (B3 Q9).
+pub const ENCRYPTED_PREFIX: &str = "acervus-backup-";
+/// And ends with this.
+pub const ENCRYPTED_SUFFIX: &str = ".acvb";
 
 const API: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
@@ -66,17 +80,50 @@ pub struct Uploaded {
     pub pruned: usize,
 }
 
-/// Uploads the backup file at `path` as `name`, then deletes the oldest
-/// backups beyond `KEEP`. `folder` is the folder id from last time, if any.
-pub fn backup(token: &GoogleToken, path: &Path, name: &str, folder: Option<&str>) -> Result<Uploaded, DriveError> {
+/// Uploads an encrypted copy, named for its business and the local time,
+/// then deletes that business's oldest copies beyond `KEEP`. `folder` is the
+/// folder id from last time, if any.
+pub fn backup(token: &GoogleToken, copy: &Encrypted, folder: Option<&str>) -> Result<Uploaded, DriveError> {
     if !token.has(SCOPE) {
         return Err(DriveError::NotConnected);
     }
-    let bytes = std::fs::read(path).map_err(|e| DriveError::Refused(e.to_string()))?;
+    let business = &copy.header().business;
+    let name = encrypted_backup_name(business, chrono::Local::now().naive_local());
     let folder = ensure_folder(token, folder)?;
-    upload(token, &folder, name, &bytes)?;
-    let pruned = prune(token, &folder, KEEP)?;
+    upload(token, &folder, &name, copy.bytes())?;
+    let pruned = prune(token, &folder, &tag(business), KEEP)?;
     Ok(Uploaded { folder, pruned })
+}
+
+/// A business's tag in its copies' names: 8 hex characters of its id's
+/// SHA-256, so the id itself isn't in Drive.
+pub fn tag(business: &str) -> String {
+    Sha256::digest(business.as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An encrypted copy's name: `acervus-backup-<tag>-YYYY-MM-DD-HHMM.acvb`.
+pub fn encrypted_backup_name(business: &str, at: chrono::NaiveDateTime) -> String {
+    format!("{ENCRYPTED_PREFIX}{}-{}{ENCRYPTED_SUFFIX}", tag(business), at.format("%Y-%m-%d-%H%M"))
+}
+
+/// True for exactly the names `encrypted_backup_name` makes for the
+/// business tagged `tag`.
+pub fn is_encrypted_backup_name(name: &str, tag: &str) -> bool {
+    let Some(stamp) = name
+        .strip_prefix(ENCRYPTED_PREFIX)
+        .and_then(|n| n.strip_prefix(tag))
+        .and_then(|n| n.strip_prefix('-'))
+        .and_then(|n| n.strip_suffix(ENCRYPTED_SUFFIX))
+    else {
+        return false;
+    };
+    tag.len() == 8 && tag.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) && is_stamp(stamp)
+}
+
+/// `dddd-dd-dd-dddd`, the local date and time in a backup's name.
+fn is_stamp(stamp: &str) -> bool {
+    let shape = "dddd-dd-dd-dddd";
+    stamp.len() == shape.len() && stamp.chars().zip(shape.chars()).all(|(c, s)| if s == 'd' { c.is_ascii_digit() } else { c == s })
 }
 
 struct Reply {
@@ -168,13 +215,11 @@ fn ensure_folder(token: &GoogleToken, known: Option<&str>) -> Result<String, Dri
 /// A resumable upload: the details first, then the bytes to the address
 /// Drive gives back.
 fn upload(token: &GoogleToken, folder: &str, name: &str, bytes: &[u8]) -> Result<(), DriveError> {
-    let details = json!({ "name": name, "parents": [folder], "mimeType": "application/vnd.sqlite3" });
-    let started = send(
-        token,
-        "POST",
-        &format!("{UPLOAD}?uploadType=resumable&fields=id"),
-        Some(Body::Resumable(details, "application/vnd.sqlite3", bytes.len())),
-    )?;
+    // Encrypted: bytes Drive shouldn't try to read or preview.
+    const KIND: &str = "application/octet-stream";
+    let details = json!({ "name": name, "parents": [folder], "mimeType": KIND });
+    let started =
+        send(token, "POST", &format!("{UPLOAD}?uploadType=resumable&fields=id"), Some(Body::Resumable(details, KIND, bytes.len())))?;
     let to = started
         .location
         .filter(|l| l.starts_with("https://www.googleapis.com/"))
@@ -191,24 +236,25 @@ fn is_drive_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
 }
 
-/// True for exactly the names `default_backup_name` makes.
+/// True for exactly the names `default_backup_name` makes: local backups,
+/// and Drive copies from before they were encrypted.
 pub fn is_backup_name(name: &str) -> bool {
     let Some(stamp) = name.strip_prefix(BACKUP_PREFIX).and_then(|n| n.strip_suffix(".db")) else { return false };
-    let shape = "dddd-dd-dd-dddd";
-    stamp.len() == shape.len() && stamp.chars().zip(shape.chars()).all(|(c, s)| if s == 'd' { c.is_ascii_digit() } else { c == s })
+    is_stamp(stamp)
 }
 
-/// The ids to delete from `files` (id, name; newest first): the app's own
-/// backups beyond the newest `keep`. Any other file in the folder stays.
-fn backups_to_delete(files: &[(String, String)], keep: usize) -> Vec<&str> {
-    files.iter().filter(|(id, name)| is_backup_name(name) && is_drive_id(id)).skip(keep).map(|(id, _)| id.as_str()).collect()
+/// The ids to delete from `files` (id, name; newest first): the encrypted
+/// copies of the business tagged `tag` beyond the newest `keep`. Any other
+/// file in the folder stays, old plain copies and other businesses' too.
+fn backups_to_delete<'a>(files: &'a [(String, String)], tag: &str, keep: usize) -> Vec<&'a str> {
+    files.iter().filter(|(id, name)| is_encrypted_backup_name(name, tag) && is_drive_id(id)).skip(keep).map(|(id, _)| id.as_str()).collect()
 }
 
-/// Deletes the app's oldest backups in the folder beyond `keep`. Only the
-/// newest 200 files are looked at, and files that aren't backups count
-/// against that, so a folder full of other files can hide old backups (they
-/// are then kept, never deleted by mistake).
-fn prune(token: &GoogleToken, folder: &str, keep: usize) -> Result<usize, DriveError> {
+/// Deletes the business's oldest copies in the folder beyond `keep`. Only
+/// the newest 200 files are looked at, and other files count against that,
+/// so a folder full of other files can hide old copies (they are then
+/// kept, never deleted by mistake).
+fn prune(token: &GoogleToken, folder: &str, tag: &str, keep: usize) -> Result<usize, DriveError> {
     if !is_drive_id(folder) {
         return Err(DriveError::Refused("bad folder id".into()));
     }
@@ -222,7 +268,7 @@ fn prune(token: &GoogleToken, folder: &str, keep: usize) -> Result<usize, DriveE
         .map(|a| a.iter().filter_map(|f| Some((f.get("id")?.as_str()?.to_string(), f.get("name")?.as_str()?.to_string()))).collect())
         .unwrap_or_default();
     let mut pruned = 0;
-    for id in backups_to_delete(&files, keep) {
+    for id in backups_to_delete(&files, tag, keep) {
         match send(token, "DELETE", &format!("{API}/files/{}", encode(id)), None) {
             Ok(_) => pruned += 1,
             // One that can't go now is tried again next time.
@@ -281,26 +327,71 @@ mod tests {
         }
     }
 
+    /// B3 Q9: this business's encrypted copy on `day`.
+    fn copy_named(day: usize) -> String {
+        encrypted_backup_name("biz_A", chrono::NaiveDate::from_ymd_opt(2026, 10, day as u32).unwrap().and_hms_opt(12, 0, 0).unwrap())
+    }
+
     #[test]
-    fn with_35_backups_the_5_oldest_go() {
-        let files: Vec<_> = (1..=35).rev().map(|d| file(d, &backup_named(d.min(28)))).collect();
-        let gone = backups_to_delete(&files, KEEP);
+    fn a_business_is_tagged_by_8_hex_of_its_ids_sha256() {
+        // Python: hashlib.sha256(b"biz_A").hexdigest()[:8]
+        assert_eq!(tag("biz_A"), "e4bd02bf");
+        assert_ne!(tag("biz_A"), tag("biz_B"));
+    }
+
+    #[test]
+    fn an_encrypted_copy_is_named_by_its_business_tag_and_local_time() {
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap().and_hms_opt(14, 30, 59).unwrap();
+        let name = encrypted_backup_name("biz_A", at);
+        assert_eq!(name, "acervus-backup-e4bd02bf-2026-12-02-1430.acvb");
+        assert!(is_encrypted_backup_name(&name, "e4bd02bf"));
+        assert!(!name.contains("biz_A"), "the business id itself isn't in the name");
+    }
+
+    #[test]
+    fn only_this_business_encrypted_copies_count() {
+        for other in [
+            "acervus-backup-e4bd02bf-2026-12-02-1430.acvb.bak",
+            "acervus-backup-e4bd02bf-2026-12-02-1430.ACVB",
+            "acervus-backup-e4bd02bf-2026-12-02.acvb",
+            "acervus-backup-E4BD02BF-2026-12-02-1430.acvb",
+            "acervus-backup-00000000-2026-12-02-1430.acvb",
+            "acervus-backup--2026-12-02-1430.acvb",
+            "my-acervus-backup-e4bd02bf-2026-12-02-1430.acvb",
+            "acervus-finance-backup-2026-12-02-1430.db",
+            "acervus-finance-backup-2026-12-02-1430.acvb",
+            "",
+        ] {
+            assert!(!is_encrypted_backup_name(other, "e4bd02bf"), "{other}");
+        }
+    }
+
+    #[test]
+    fn with_35_encrypted_copies_the_5_oldest_go() {
+        let files: Vec<_> = (1..=35).rev().map(|d| file(d, &copy_named(d.min(28)))).collect();
+        let gone = backups_to_delete(&files, &tag("biz_A"), KEEP);
         assert_eq!(gone, ["id5", "id4", "id3", "id2", "id1"]);
     }
 
+    /// Pruning touches only this business's encrypted copies: old plain
+    /// copies (moved to the trash only on the Owner's click, slice 5), other
+    /// businesses' copies and any other file stay, however many there are.
     #[test]
-    fn foreign_and_lookalike_files_survive() {
-        let mut files: Vec<_> = (1..=31).rev().map(|d| file(d, &backup_named(d.min(28)))).collect();
-        files.push(file(100, "tax-return.pdf"));
-        files.push(file(101, "acervus-finance-backup-2026-10-01-1200.db.old"));
-        files.push(file(102, "acervus-finance-backup-.db"));
-        assert_eq!(backups_to_delete(&files, KEEP), ["id1"]);
+    fn old_plain_copies_other_businesses_and_other_files_are_never_pruned() {
+        let mut files: Vec<_> = (1..=31).rev().map(|d| file(d, &copy_named(d.min(28)))).collect();
+        files.extend((40..=80).map(|d| file(d, &backup_named(1 + d % 28))));
+        files.extend((90..=130).map(|d| {
+            file(d, &encrypted_backup_name("biz_B", chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap().and_hms_opt(0, 0, 0).unwrap()))
+        }));
+        files.push(file(200, "tax-return.pdf"));
+        files.push(file(201, &format!("{}.old", copy_named(1))));
+        assert_eq!(backups_to_delete(&files, &tag("biz_A"), KEEP), ["id1"]);
     }
 
     #[test]
-    fn nothing_goes_when_there_are_few_backups() {
-        let files = vec![file(1, &backup_named(1)), file(2, "other.txt")];
-        assert!(backups_to_delete(&files, KEEP).is_empty());
+    fn nothing_goes_when_there_are_few_copies() {
+        let files = vec![file(1, &copy_named(1)), file(2, "other.txt")];
+        assert!(backups_to_delete(&files, &tag("biz_A"), KEEP).is_empty());
     }
 
     #[test]
@@ -310,13 +401,15 @@ mod tests {
             assert!(!is_drive_id(bad), "{bad}");
         }
         let token = GoogleToken::new("x".into(), vec![SCOPE.into()]);
-        assert_eq!(prune(&token, "x' in parents or '1", KEEP), Err(DriveError::Refused("bad folder id".into())));
+        assert_eq!(prune(&token, "x' in parents or '1", &tag("biz_A"), KEEP), Err(DriveError::Refused("bad folder id".into())));
     }
 
     #[test]
     fn nothing_is_sent_without_the_drive_permission() {
+        use crate::sync::encrypted::{Made, RecoveryCode, encrypt};
         let token = GoogleToken::new("x".into(), vec!["openid".into(), "email".into()]);
-        let file = std::env::temp_dir().join("acervus-drive-test.db");
-        assert_eq!(backup(&token, &file, "b.db", None), Err(DriveError::NotConnected));
+        let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
+        let copy = encrypt(&RecoveryCode::from_secret([1; 16]).key("biz_A"), "biz_A", b"books", &made).unwrap();
+        assert_eq!(backup(&token, &copy, None), Err(DriveError::NotConnected));
     }
 }

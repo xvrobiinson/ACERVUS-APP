@@ -7,6 +7,7 @@ mod cloud;
 mod derived;
 mod dialogs;
 mod drive;
+pub use drive::sweep_drive_temp;
 mod hero;
 pub(crate) mod links;
 pub(crate) mod motion;

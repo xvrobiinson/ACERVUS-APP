@@ -246,6 +246,8 @@ fn main() {
     init_logging();
     log_panics();
     log::info!("starting {} {}", acervus::APP_NAME, env!("CARGO_PKG_VERSION"));
+    // A plain copy a Drive backup left behind (a crash) doesn't stay.
+    acervus::app::sweep_drive_temp();
     match moved {
         Some(Ok(true)) => log::info!("moved the data folder from VZFinance to VZ Labs\\Acervus"),
         Some(Err(e)) => log::warn!("kept the old VZFinance folder for now: {e:#}"),

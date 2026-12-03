@@ -2729,9 +2729,16 @@ mod tests {
         })
     }
 
+    /// The test books' business (`replica::tests::book`) with a recovery
+    /// code kept on this PC (tests keep it in memory, never in Windows).
+    fn with_drive_code() {
+        crate::sync::vault::save_drive_code("biz1", &crate::sync::encrypted::RecoveryCode::from_secret([7; 16])).unwrap();
+    }
+
     #[gpui::test]
     fn drive_backups_wait_for_the_owner_to_turn_them_on(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
+        with_drive_code();
         // On by themselves before: Google connected, never chosen.
         let (app, cx) = drive_app(cx, dir.path(), "owner", Some(true), None);
         assert_eq!(drive_state(&app, cx), (Some(Role::Owner), false, true));
@@ -2749,22 +2756,61 @@ mod tests {
         assert_eq!(drive_state(&app, cx), (Some(Role::Owner), false, false));
     }
 
-    /// The Q9 release gate (owner, 2026-12-02): until Drive copies are
-    /// encrypted, the Owner reads so on the Drive card before turning backups
-    /// on and while they are on. Others can't back up, so they aren't told.
+    /// B3 Q9: Drive backups that were on before encryption pause until the
+    /// Owner sets up a recovery key; no copy goes up without one, and the
+    /// Owner reads why on the Drive card. Others can't back up at all.
     #[gpui::test]
-    fn the_owner_is_told_drive_copies_are_not_encrypted(cx: &mut gpui::TestAppContext) {
-        let notice = |app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext| cx.update(|_, cx| app.read(cx).drive_notice());
-        for (connected, chosen) in [(None, None), (Some(true), None), (Some(true), Some("off")), (Some(true), Some("on"))] {
-            let dir = tempfile::tempdir().unwrap();
-            let (app, cx) = drive_app(cx, dir.path(), "owner", connected, chosen);
-            assert!(notice(&app, cx).is_some(), "{connected:?} {chosen:?}");
-        }
+    fn drive_backups_that_were_on_pause_until_a_recovery_key_is_set_up(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = drive_app(cx, dir.path(), "owner", Some(true), Some("on"));
+        let state = |app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let a = app.read(cx);
+                (a.drive_on(), a.drive_needs_key(), a.drive_notice().is_some())
+            })
+        };
+        assert_eq!(state(&app, cx), (false, true, true), "paused, and the Owner is told");
+        cx.update(|window, cx| app.update(cx, |app, cx| app.drive_backup(false, window, cx)));
+        let (uploading, error) = cx.update(|_, cx| {
+            let d = &app.read(cx).cloud.as_ref().unwrap().drive;
+            (d.uploading, d.error.is_some())
+        });
+        assert_eq!((uploading, error), (false, true), "nothing goes up without a key");
+        with_drive_code();
+        cx.update(|_, cx| app.read(cx).drive_code_changed());
+        assert_eq!(state(&app, cx), (true, false, false), "with the key on this PC, backups go");
         for role in ["admin", "manager", "accountant", "collector"] {
             let dir = tempfile::tempdir().unwrap();
             let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("on"));
-            assert_eq!(notice(&app, cx), None, "{role}");
+            assert_eq!(state(&app, cx), (false, false, false), "{role}");
         }
+    }
+
+    /// What goes to Drive is the books, encrypted for this business: it opens
+    /// with the business's key into the same books, and no plain copy is
+    /// left in the temp folder.
+    #[gpui::test]
+    fn a_drive_copy_is_the_books_encrypted_and_no_plain_copy_stays(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::{RecoveryCode, decrypt};
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = drive_app(cx, dir.path(), "owner", Some(true), Some("on"));
+        let temp = dir.path().join("acervus-drive-test.db");
+        let key = RecoveryCode::from_secret([7; 16]).key("biz1");
+        let clients = |c: &rusqlite::Connection| c.query_row("SELECT COUNT(*) FROM clients", [], |r| r.get::<_, i64>(0)).unwrap();
+        let before = cx.update(|_, cx| {
+            let a = app.read(cx);
+            a.store.backup_to(&temp).unwrap();
+            clients(a.store.conn())
+        });
+        let copy = crate::app::drive::encrypt_file(&temp, &key, "biz1").unwrap();
+        assert!(!temp.exists(), "the plain copy is deleted");
+        assert_eq!(copy.header().business, "biz1");
+        let plain = decrypt(&key, "biz1", copy.bytes()).unwrap();
+        assert!(plain.starts_with(b"SQLite format 3\0"));
+        let opened = dir.path().join("opened.db");
+        std::fs::write(&opened, &plain).unwrap();
+        assert_eq!(clients(&rusqlite::Connection::open(&opened).unwrap()), before);
+        assert!(before > 0);
     }
 
     #[gpui::test]

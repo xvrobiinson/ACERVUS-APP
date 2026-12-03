@@ -6,7 +6,13 @@
 //! away, every day after that, and after each "Back up database". The
 //! choice, and the last upload, are kept in the books open on this PC (one
 //! file per business). The server's own check is S13's token gate.
+//!
+//! Every copy is encrypted before it leaves (B3 Q9) with the business's
+//! recovery code kept on this PC (`vault::drive_code`). Without it nothing
+//! goes up: backups that were on before encryption pause until the Owner
+//! sets one up.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -17,6 +23,7 @@ use super::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
 use crate::sync::drive::{self, DriveError, Uploaded};
+use crate::sync::encrypted::{self, BackupKey, Encrypted, Made, RecoveryCode};
 use crate::sync::vault;
 use crate::sync::wire::Need;
 use crate::tr;
@@ -46,6 +53,47 @@ pub(crate) struct Drive {
     /// once asked (unknown until the cloud answers).
     pub(crate) connected: Option<bool>,
     checking: bool,
+    /// Whether this PC has the recovery code of the business named here, so
+    /// the Drive card doesn't ask Credential Manager each time it's drawn.
+    /// Cleared when a code is kept or forgotten (`drive_code_changed`).
+    code_here: RefCell<Option<(String, bool)>>,
+}
+
+/// The app's own folder for the plain copy made just before encrypting:
+/// swept before each Drive backup and at launch, so a copy left by a
+/// failure or a crash doesn't stay.
+fn drive_temp() -> std::path::PathBuf {
+    std::env::temp_dir().join("acervus-drive")
+}
+
+/// A copy older than this was left behind; a copy in use (another window,
+/// a demo database beside the real one) is seconds old.
+const LEFT_BEHIND: Duration = Duration::from_secs(10 * 60);
+
+/// The plain copy's name: its own for each window and each moment, so a
+/// demo window beside the real one never reads or overwrites the other's
+/// books (a minute's stamp isn't enough).
+fn temp_copy_name(business: &str, process: u32, at: std::time::SystemTime) -> String {
+    let nanos = at.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    format!("{}-{process}-{nanos}.db", drive::tag(business))
+}
+
+/// Deletes what Drive backups left in their temp folder.
+pub fn sweep_drive_temp() {
+    sweep(&drive_temp(), LEFT_BEHIND);
+}
+
+fn sweep(dir: &std::path::Path, older_than: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a < older_than) {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(entry.path()) {
+            log::warn!("a temporary Drive backup was not deleted: {}", e.kind());
+        }
+    }
 }
 
 impl VzApp {
@@ -55,18 +103,63 @@ impl VzApp {
         self.role().is_some_and(|r| r.allows(Need::Owner))
     }
 
-    /// What the Drive card tells the Owner until Drive copies are encrypted
-    /// (the Q9 release gate, owner 2026-12-02). None for anyone who can't
-    /// back up to Drive.
-    pub(crate) fn drive_notice(&self) -> Option<&'static str> {
-        self.drive_allowed()
-            .then(|| t("Copies in Google Drive are not encrypted yet.", "Las copias en Google Drive aún no están cifradas."))
+    /// The business these books follow, and its recovery code on this PC.
+    fn drive_code(&self) -> Option<(String, RecoveryCode)> {
+        let business = self.store.cloud_link().ok().flatten()?.business_id;
+        let code = vault::drive_code(&business)?;
+        Some((business, code))
+    }
+
+    /// Whether the Owner turned backups on for these books.
+    fn drive_chosen(&self) -> bool {
+        self.drive_allowed() && self.store.pref(ON).ok().flatten().as_deref() == Some("on")
+    }
+
+    /// Whether this PC has the recovery code of the business these books
+    /// follow (remembered; see `Drive::code_here`).
+    fn drive_code_here(&self) -> bool {
+        let Some(business) = self.store.cloud_link().ok().flatten().map(|l| l.business_id) else { return false };
+        let Some(c) = &self.cloud else { return vault::drive_code(&business).is_some() };
+        if let Some((known, here)) = &*c.drive.code_here.borrow()
+            && *known == business
+        {
+            return *here;
+        }
+        let here = vault::drive_code(&business).is_some();
+        *c.drive.code_here.borrow_mut() = Some((business, here));
+        here
+    }
+
+    /// A recovery code was kept or forgotten on this PC: asked again.
+    // Called by the turn-on steps (B3 Q9 slice 3b); tests only until then.
+    #[allow(dead_code)]
+    pub(crate) fn drive_code_changed(&self) {
+        if let Some(c) = &self.cloud {
+            c.drive.code_here.borrow_mut().take();
+        }
     }
 
     /// Whether backups go to Drive: for the Owner, once turned on for these
-    /// books.
+    /// books, with the business's recovery code on this PC.
     pub(crate) fn drive_on(&self) -> bool {
-        self.drive_allowed() && self.store.pref(ON).ok().flatten().as_deref() == Some("on")
+        self.drive_chosen() && self.drive_code_here()
+    }
+
+    /// Turned on, but no recovery code on this PC: on before copies were
+    /// encrypted, or a new PC. Paused until the Owner sets one up.
+    pub(crate) fn drive_needs_key(&self) -> bool {
+        self.drive_chosen() && !self.drive_code_here()
+    }
+
+    /// What the Drive card tells the Owner while backups wait for a
+    /// recovery key.
+    pub(crate) fn drive_notice(&self) -> Option<&'static str> {
+        self.drive_needs_key().then(|| {
+            t(
+                "Drive backups are now encrypted. Set up a recovery key to continue.",
+                "Las copias en Google Drive ahora están cifradas. Configura una clave de recuperación para continuar.",
+            )
+        })
     }
 
     /// An Owner whose backups went up by themselves before W9 (Google
@@ -244,16 +337,35 @@ impl VzApp {
         if !self.drive_allowed() {
             return;
         }
-        let name = self.default_backup_name();
+        let code = self.drive_code();
         let Some(c) = &mut self.cloud else { return };
         if c.drive.uploading {
             return;
         }
+        // Never a plain copy: without the business's code, nothing goes.
+        let Some((business, code)) = code else {
+            let msg = t(
+                "Set up a recovery key before backing up to Google Drive.",
+                "Configura una clave de recuperación antes de copiar a Google Drive.",
+            );
+            c.drive.error = Some(msg.to_string());
+            if !quiet {
+                self.notify_error(msg.to_string(), window, cx);
+            }
+            return cx.notify();
+        };
+        let key = code.key(&business);
         let Some(stored) = vault::load(&c.endpoints.cloud) else { return };
-        // A verified copy in the temp folder, deleted once sent.
-        let file = std::env::temp_dir().join(format!("acervus-drive-{}", name));
+        // A verified copy in the app's temp folder, read, deleted and
+        // encrypted before anything is sent.
+        sweep_drive_temp();
+        let file = drive_temp().join(temp_copy_name(&business, std::process::id(), std::time::SystemTime::now()));
         if let Err(e) = self.store.backup_to(&file) {
-            log::error!("Drive backup not made: {e:#}");
+            for left in [file.clone(), file.with_extension("partial")] {
+                let _ = std::fs::remove_file(left);
+            }
+            // The error names the temp folder: its kind only in the log (S7).
+            log::error!("Drive backup not made: {}", crate::services::error_kind(&e));
             let msg = tr!("Backup failed: {e:#}", "La copia falló: {e:#}");
             self.notify_error(msg, window, cx);
             return;
@@ -267,17 +379,14 @@ impl VzApp {
         // The books this copy is of: the upload is recorded only in them.
         let books = self.store.path().to_path_buf();
         let task = cx.background_spawn(async move {
-            let result = auth::google_token(&ep, &stored.session)
+            let copy = encrypt_file(&file, &key, &business).map_err(DriveError::Refused)?;
+            auth::google_token(&ep, &stored.session)
                 .map_err(|e| match e {
                     AuthError::Offline => DriveError::Offline,
                     AuthError::GoogleNotLinked => DriveError::NotConnected,
                     e => DriveError::Refused(e.to_string()),
                 })
-                .and_then(|token| drive::backup(&token, &file, &name, folder.as_deref()));
-            if let Err(e) = std::fs::remove_file(&file) {
-                log::warn!("temporary backup not deleted: {e}");
-            }
-            result
+                .and_then(|token| drive::backup(&token, &copy, folder.as_deref()))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -338,6 +447,37 @@ impl VzApp {
     }
 }
 
+/// Reads the plain copy at `path`, deletes it, and encrypts it for
+/// `business`: what goes to Drive. The plain bytes are cleared once used.
+pub(crate) fn encrypt_file(path: &std::path::Path, key: &BackupKey, business: &str) -> Result<Encrypted, String> {
+    encrypt_file_within(path, key, business, encrypted::MAX_PLAIN)
+}
+
+fn encrypt_file_within(path: &std::path::Path, key: &BackupKey, business: &str, limit: usize) -> Result<Encrypted, String> {
+    let read = std::fs::metadata(path)
+        .map_err(|e| e.to_string())
+        .and_then(|m| {
+            if m.len() > limit as u64 {
+                Err(t(
+                    "The books are over 512 MB, too large to back up to Google Drive.",
+                    "Los registros pasan de 512 MB, demasiado grandes para copiarlos a Google Drive.",
+                )
+                .to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .and_then(|()| std::fs::read(path).map_err(|e| e.to_string()));
+    if let Err(e) = std::fs::remove_file(path) {
+        log::warn!("temporary backup not deleted: {}", e.kind());
+    }
+    let mut plain = read?;
+    let made = Made { at: chrono::Utc::now(), app: crate::sync::CLIENT_VERSION.to_string(), schema: crate::database::SCHEMA_VERSION };
+    let copy = encrypted::encrypt(key, business, &plain, &made).map_err(|e| e.to_string());
+    encrypted::wipe(&mut plain);
+    copy
+}
+
 #[cfg(test)]
 mod tests {
     use ::gpui;
@@ -370,5 +510,53 @@ mod tests {
                 assert!(!app.cloud.as_ref().unwrap().drive.uploading);
             })
         });
+    }
+
+    /// Two windows backing up in the same minute never share a plain copy.
+    #[test]
+    fn each_window_and_moment_has_its_own_plain_copy() {
+        let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let one = temp_copy_name("biz1", 10, at);
+        assert_ne!(one, temp_copy_name("biz1", 11, at), "another window");
+        assert_ne!(one, temp_copy_name("biz2", 10, at), "another business");
+        // Windows' clock counts in 100 ns steps; one window makes one copy at a time.
+        assert_ne!(one, temp_copy_name("biz1", 10, at + Duration::from_micros(1)), "another moment");
+        assert!(!one.contains("biz1"), "the business id itself isn't in the name");
+    }
+
+    /// Copies left in the temp folder go; one being made right now stays.
+    #[test]
+    fn copies_left_behind_are_swept_and_one_in_use_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.db");
+        std::fs::write(&old, b"plain").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        let new = dir.path().join("new.db");
+        std::fs::write(&new, b"plain").unwrap();
+        sweep(dir.path(), LEFT_BEHIND);
+        assert!(!old.exists());
+        assert!(new.exists());
+    }
+
+    /// The plain copy is deleted whatever happens: too large, or gone
+    /// before it could be read.
+    #[test]
+    fn the_plain_copy_is_deleted_when_it_cant_be_encrypted() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = RecoveryCode::from_secret([7; 16]).key("biz1");
+        let big = dir.path().join("big.db");
+        std::fs::write(&big, [1u8; 11]).unwrap();
+        assert!(encrypt_file_within(&big, &key, "biz1", 10).is_err());
+        assert!(!big.exists());
+        assert!(encrypt_file(&dir.path().join("missing.db"), &key, "biz1").is_err());
+        let fits = dir.path().join("fits.db");
+        std::fs::write(&fits, [1u8; 10]).unwrap();
+        assert!(encrypt_file_within(&fits, &key, "biz1", 10).is_ok());
+        assert!(!fits.exists());
     }
 }

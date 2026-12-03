@@ -131,25 +131,26 @@ fn confirmed(answer: windows::Security::Credentials::UI::UserConsentVerification
 /// real one.
 #[cfg(test)]
 mod memory {
+    use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
 
-    fn store() -> &'static Mutex<HashMap<String, Vec<u8>>> {
-        static STORE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
-        STORE.get_or_init(Default::default)
+    thread_local! {
+        /// One store per test (each runs on its own thread), so a code one
+        /// test keeps is never seen by another.
+        static STORE: RefCell<HashMap<String, Vec<u8>>> = RefCell::default();
     }
 
     pub fn write(target: &str, _: &str, blob: &[u8]) -> Result<(), String> {
-        store().lock().unwrap().insert(target.into(), blob.to_vec());
+        STORE.with_borrow_mut(|s| s.insert(target.into(), blob.to_vec()));
         Ok(())
     }
 
     pub fn read(target: &str) -> Option<Vec<u8>> {
-        store().lock().unwrap().get(target).cloned()
+        STORE.with_borrow(|s| s.get(target).cloned())
     }
 
     pub fn delete(target: &str) {
-        store().lock().unwrap().remove(target);
+        STORE.with_borrow_mut(|s| s.remove(target));
     }
 }
 
