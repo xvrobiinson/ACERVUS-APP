@@ -14,6 +14,13 @@
 //! business uses now (`sync::drive_keys`, B3 Q9 5b): a copy goes up only
 //! when it names this PC's; with none named yet, this PC's is registered
 //! first. Otherwise Drive uploads pause; the daily copy on the PC goes on.
+//!
+//! "Make a new recovery key" (5b-4): the Owner, after Windows Hello (or the
+//! current key typed where Hello isn't set up), sees and checks the new key;
+//! this PC keeps the old one (only to open older copies) and the new one
+//! before the cloud is told, over the generation it names now. A PC whose
+//! key the cloud no longer names takes the new one the same way a new PC
+//! does, keeping its old one too.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -26,7 +33,7 @@ use super::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
 use crate::sync::drive::{self, CopiesKey, DriveError, Uploaded};
-use crate::sync::drive_keys::{self, Active, Step, Verdict};
+use crate::sync::drive_keys::{self, Active, Pending, Rotation, Step, Turn, Verdict};
 use crate::sync::encrypted::{self, BackupKey, Encrypted, Made, RecoveryCode};
 use crate::sync::outbox::Outcome;
 use crate::sync::vault::{self, Confirmed};
@@ -70,6 +77,11 @@ pub(crate) struct Drive {
     /// Counts the key checks begun (B3 Q9 5b): an answer for an older one
     /// (signed out and in meanwhile) is dropped.
     flow: u64,
+    /// The business whose last check found the cloud naming another key
+    /// than this PC's: its Drive card offers to enter it.
+    pub(crate) other_key: Option<String>,
+    /// Making a new recovery key: Windows Hello, then the cloud's answers.
+    pub(crate) rotating: bool,
     /// Whether this PC has the recovery code of the business named here, so
     /// the Drive card doesn't ask Credential Manager each time it's drawn.
     /// Cleared when a code is kept or forgotten (`drive_code_changed`).
@@ -311,7 +323,7 @@ impl VzApp {
     /// Asks the cloud which key the business's backups use (B3 Q9 5b): if
     /// it names one, that key is asked for (and only it is taken); with
     /// none named yet, Drive is looked in (`look_in_drive`).
-    fn set_up_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_up_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.store.cloud_link().ok().flatten() else { return };
         if self.cloud.as_ref().is_none_or(|c| c.drive.looking) {
             return;
@@ -332,6 +344,9 @@ impl VzApp {
     fn drive_key_named(&mut self, business: String, name: String, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
         let allowed = self.drive_allowed();
+        // This PC's key for the business, if it has one (5b-4: the cloud
+        // names another now).
+        let mine = self.drive_code().filter(|(b, _)| *b == business).map(|(b, code)| code.key(&b).id());
         let Some(c) = &mut self.cloud else { return };
         c.drive.looking = false;
         cx.notify();
@@ -341,9 +356,17 @@ impl VzApp {
         }
         let msg = match &outcome {
             Outcome::Accepted(v) => match drive_keys::read_active(v) {
-                Some(Active::Key { key_id, .. }) => {
-                    return self.open_drive_key(business, name, Start::Enter { key_id, from: Source::Cloud }, window, cx);
+                // This PC's after all: the next backup goes.
+                Some(Active::Key { key_id, .. }) if mine.as_deref() == Some(key_id.as_str()) => {
+                    c.drive.other_key = None;
+                    return self.drive_backup(false, window, cx);
                 }
+                Some(Active::Key { key_id, .. }) => {
+                    let from = if mine.is_some() { Source::Replace } else { Source::Cloud };
+                    return self.open_drive_key(business, name, Start::Enter { key_id, from }, window, cx);
+                }
+                // A key here and none named: the next backup registers it.
+                Some(Active::NoneYet) if mine.is_some() => return self.drive_backup(false, window, cx),
                 Some(Active::NoneYet) => return self.look_in_drive(business, name, window, cx),
                 None => None,
             },
@@ -396,19 +419,8 @@ impl VzApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.drive_allowed() {
-            return Err(t(
-                "Only the business's Owner can back up to Google Drive.",
-                "Solo el dueño del negocio puede hacer copias en Google Drive.",
-            )
-            .to_string());
-        }
-        if self.store.cloud_link().ok().flatten().map(|l| l.business_id).as_deref() != Some(business) {
-            return Err(
-                t("Another business is open now. Nothing was changed.", "Ahora está abierto otro negocio. No se cambió nada.").to_string()
-            );
-        }
-        if from == Source::Cloud {
+        self.may_set_drive_key(business)?;
+        if from != Source::Drive {
             let mine = code.key(business).id();
             let args = serde_json::json!({ "businessId": business });
             let Some(answer) = self.cloud_query(drive_keys::ACTIVE, args) else { return Err(no_cloud().to_string()) };
@@ -486,18 +498,7 @@ impl VzApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if !self.drive_allowed() {
-            return Err(t(
-                "Only the business's Owner can back up to Google Drive.",
-                "Solo el dueño del negocio puede hacer copias en Google Drive.",
-            )
-            .to_string());
-        }
-        if self.store.cloud_link().ok().flatten().map(|l| l.business_id).as_deref() != Some(business) {
-            return Err(
-                t("Another business is open now. Nothing was changed.", "Ahora está abierto otro negocio. No se cambió nada.").to_string()
-            );
-        }
+        self.may_set_drive_key(business)?;
         // Never replaces another key kept here: it may be the only copy of
         // the key older backups need.
         if vault::drive_code(business).is_some_and(|kept| kept.secret() != code.secret()) {
@@ -530,6 +531,345 @@ impl VzApp {
         self.drive_backup(false, window, cx);
         cx.notify();
         Ok(())
+    }
+
+    /// Only the business's Owner sets its recovery key on this PC, and only
+    /// for the business open.
+    fn may_set_drive_key(&self, business: &str) -> Result<(), String> {
+        if !self.drive_allowed() {
+            return Err(t(
+                "Only the business's Owner can back up to Google Drive.",
+                "Solo el dueño del negocio puede hacer copias en Google Drive.",
+            )
+            .to_string());
+        }
+        if self.store.cloud_link().ok().flatten().map(|l| l.business_id).as_deref() != Some(business) {
+            return Err(
+                t("Another business is open now. Nothing was changed.", "Ahora está abierto otro negocio. No se cambió nada.").to_string()
+            );
+        }
+        Ok(())
+    }
+
+    /// The key the cloud names now, made on another PC (5b-4), typed in
+    /// and checked with the cloud again: it becomes this PC's, and the one
+    /// this PC had is kept to open older copies. Backups go on with it.
+    pub(crate) fn drive_key_replaced(
+        &mut self,
+        business: &str,
+        code: &RecoveryCode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.may_set_drive_key(business)?;
+        let replaced = vault::replace_drive_code(business, code);
+        self.drive_code_changed();
+        if let Err(e) = replaced {
+            log::error!("Drive recovery key not replaced: {e}");
+            return Err(old_not_kept(&e).to_string());
+        }
+        // A new key made here earlier is moot now; kept with the old ones
+        // (its answer may yet land), never lost.
+        retire_new_key(business);
+        if let Some(c) = &mut self.cloud {
+            c.drive.error = None;
+            c.drive.other_key = None;
+        }
+        self.drive_backup(false, window, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// "Make a new recovery key" (5b-4): the Owner, with backups on.
+    /// Windows Hello first (where it isn't set up, the current key is typed
+    /// instead); Hello alone proves only the person at the PC, the cloud
+    /// checks the Owner.
+    pub(crate) fn make_new_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drive_on() {
+            return;
+        }
+        let Some(link) = self.store.cloud_link().ok().flatten() else { return };
+        let waiting = vault::next_drive_code(&link.business_id).is_some();
+        let Some(c) = &mut self.cloud else { return };
+        if c.drive.confirming || c.drive.rotating || c.drive.uploading {
+            return;
+        }
+        // A new key made earlier and not settled: it may be the business's
+        // now. The next check settles it.
+        if waiting {
+            self.notify_error(still_waiting(), window, cx);
+            return self.drive_backup(false, window, cx);
+        }
+        c.drive.rotating = true;
+        cx.notify();
+        let owner = crate::file_picker::owner_of(window);
+        let message = t(
+            "Confirm it's you to make a new recovery key for this business's Google Drive backups.",
+            "Confirma que eres tú para crear una clave de recuperación nueva para las copias de este negocio en Google Drive.",
+        );
+        let task = cx.background_spawn(async move { vault::confirm_it_is_you(owner, message) });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update_in(cx, |app, window, cx| app.rotation_confirmed(link.business_id, link.business_name, answer, window, cx));
+        })
+        .detach();
+    }
+
+    /// Windows Hello answered for a new key: the new key is shown, or
+    /// (Hello not set up) the current key is asked for first.
+    pub(crate) fn rotation_confirmed(
+        &mut self,
+        business: String,
+        name: String,
+        answer: Confirmed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
+        let on = self.drive_on();
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.rotating = false;
+        cx.notify();
+        if !on || open.as_deref() != Some(&business) {
+            return;
+        }
+        let start = match answer {
+            Confirmed::Yes => match RecoveryCode::generate() {
+                Ok(code) => Start::Rotate(code),
+                Err(e) => {
+                    log::error!("no recovery key made: {e}");
+                    return self.notify_error(t("Something went wrong. Try again.", "Algo salió mal. Vuelve a intentarlo."), window, cx);
+                }
+            },
+            Confirmed::NotSetUp => Start::Current,
+            other => {
+                if let Confirmed::Failed(e) = &other {
+                    log::warn!("Windows Hello couldn't ask: {e}");
+                }
+                if let Err(Some(why)) = hello_refusal(&other) {
+                    self.notify_error(why, window, cx);
+                }
+                return;
+            }
+        };
+        self.open_drive_key(business, name, start, window, cx);
+    }
+
+    /// Whether `code`, typed in where Windows Hello isn't set up, is this
+    /// PC's key for `business` now.
+    pub(crate) fn current_drive_key(&self, business: &str, code: &RecoveryCode) -> Result<(), String> {
+        self.may_set_drive_key(business)?;
+        match self.drive_code() {
+            Some((b, kept)) if b == business && kept.secret() == code.secret() => Ok(()),
+            _ => Err(t(
+                "That isn't this business's current recovery key on this PC.",
+                "Esa no es la clave de recuperación actual de este negocio en esta PC.",
+            )
+            .to_string()),
+        }
+    }
+
+    /// Makes `new` the business's key, once the Owner has seen and checked
+    /// it; `form` hears how it went. This PC keeps the old key (to open
+    /// older copies) and the new one before the cloud is told, so whatever
+    /// happens next nothing is lost. The cloud must name this PC's key
+    /// now; the new one is set over that generation, then must be named.
+    pub(crate) fn rotate_drive_key(
+        &mut self,
+        business: &str,
+        new: RecoveryCode,
+        form: WeakEntity<DriveKeyForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.may_set_drive_key(business)?;
+        let Some((_, current)) = self.drive_code().filter(|(b, _)| b == business) else {
+            return Err(t("This PC doesn't have the recovery key.", "Esta PC no tiene la clave de recuperación.").to_string());
+        };
+        let busy = self.cloud.as_ref().is_none_or(|c| c.drive.rotating || c.drive.uploading);
+        if busy {
+            return Err(t(
+                "A backup is going to Google Drive now. Try again in a moment.",
+                "Una copia se está enviando a Google Drive ahora. Vuelve a intentarlo en un momento.",
+            )
+            .to_string());
+        }
+        let (mine, next) = (current.key(business).id(), new.key(business).id());
+        if mine == next {
+            return Err(t("Something went wrong. Try again.", "Algo salió mal. Vuelve a intentarlo.").to_string());
+        }
+        // The same new key again (a retry): the cloud may have heard of it.
+        let waiting = vault::next_drive_code(business);
+        if waiting.as_ref().is_some_and(|waiting| waiting.secret() != new.secret()) {
+            return Err(still_waiting().to_string());
+        }
+        let sent = waiting.is_some();
+        drop(waiting);
+        if let Err(e) = vault::keep_old_drive_code(business, &current) {
+            log::error!("old Drive recovery key not kept: {e}");
+            return Err(old_not_kept(&e).to_string());
+        }
+        drop(current);
+        if let Err(e) = vault::save_next_drive_code(business, &new) {
+            log::error!("new Drive recovery key not kept: {e}");
+            if !sent {
+                vault::forget_next_drive_code(business);
+            }
+            return Err(t(
+                "Windows couldn't keep the new recovery key on this PC. Nothing was changed.",
+                "Windows no pudo guardar la clave de recuperación nueva en esta PC. No se cambió nada.",
+            )
+            .to_string());
+        }
+        drop(new);
+        let Some(answer) = self.cloud_query(drive_keys::ACTIVE, serde_json::json!({ "businessId": business })) else {
+            if !sent {
+                vault::forget_next_drive_code(business);
+            }
+            return Err(no_cloud().to_string());
+        };
+        if let Some(c) = &mut self.cloud {
+            c.drive.rotating = true;
+        }
+        cx.notify();
+        let key = NewKey { business: business.to_string(), mine, next, sent };
+        self.rotation_asked(answer, Turn::Ask, key, form, window, cx);
+        Ok(())
+    }
+
+    fn rotation_asked(
+        &mut self,
+        answer: futures::channel::oneshot::Receiver<Outcome>,
+        turn: Turn,
+        key: NewKey,
+        form: WeakEntity<DriveKeyForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
+            let step = drive_keys::rotation(turn, &outcome, &key.mine, &key.next);
+            let _ = this.update_in(cx, |app, window, cx| app.rotation_step(step, key, form, window, cx));
+        })
+        .detach();
+    }
+
+    /// Goes on with a new key after the cloud's answer, while the same
+    /// Owner, business, key and new key are still here; tells `form` (or,
+    /// closed, a message) how it ended. A new key the cloud may have heard
+    /// of is never dropped: it waits, or goes with the old keys.
+    fn rotation_step(
+        &mut self,
+        step: Rotation,
+        mut key: NewKey,
+        form: WeakEntity<DriveKeyForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let business = key.business.clone();
+        let still = self.may_set_drive_key(&business).is_ok()
+            && self.drive_code().is_some_and(|(b, code)| b == business && code.key(&b).id() == key.mine)
+            && vault::next_drive_code(&business).is_some_and(|code| code.key(&business).id() == key.next);
+        let args = serde_json::json!({ "businessId": business });
+        let result = if !still {
+            // Settled at the next check, if the cloud named it.
+            Err(t(
+                "This business or its recovery key changed meanwhile. Nothing more was done.",
+                "Este negocio o su clave de recuperación cambió mientras tanto. No se hizo nada más.",
+            )
+            .to_string())
+        } else {
+            let asked = match &step {
+                Rotation::Set(generation) => {
+                    let answer = self.cloud_call(drive_keys::SET_ACTIVE, drive_keys::set_key(&business, &key.next, *generation));
+                    // From here the cloud may hear of it, whatever comes back.
+                    key.sent |= answer.is_some();
+                    Some((Turn::Set, answer))
+                }
+                Rotation::Confirm => Some((Turn::Confirm, self.cloud_query(drive_keys::ACTIVE, args))),
+                _ => None,
+            };
+            match (asked, &step) {
+                (Some((turn, Some(answer))), _) => {
+                    return self.rotation_asked(answer, turn, key, form, window, cx);
+                }
+                // Signed out: not sent this time.
+                (Some((Turn::Set, None)), _) => {
+                    key.drop_new();
+                    Err(no_cloud().to_string())
+                }
+                (Some(_), _) => Err(unsure().to_string()),
+                (None, Rotation::Done) => self.next_key_in_use(&business, &key.next),
+                (None, Rotation::Changed) => {
+                    key.drop_new();
+                    Err(t(
+                        "Another PC changed this business's recovery key meanwhile. Nothing was changed here.",
+                        "Otra PC cambió la clave de recuperación de este negocio mientras tanto. Aquí no se cambió nada.",
+                    )
+                    .to_string())
+                }
+                (None, Rotation::Refused) => {
+                    key.drop_new();
+                    Err(t(
+                        "The cloud didn't take the new key. Nothing was changed. Try again later.",
+                        "La nube no aceptó la clave nueva. No se cambió nada. Vuelve a intentarlo más tarde.",
+                    )
+                    .to_string())
+                }
+                (None, Rotation::NoCloud) => {
+                    key.drop_new();
+                    Err(no_cloud().to_string())
+                }
+                (None, _) => Err(unsure().to_string()),
+            }
+        };
+        if let Some(c) = &mut self.cloud {
+            c.drive.rotating = false;
+        }
+        cx.notify();
+        match &result {
+            Ok(()) => {
+                log::info!("new Drive recovery key in use");
+                self.notify_success(t("The new recovery key is in use", "La clave de recuperación nueva está en uso"), window, cx);
+                self.drive_backup(false, window, cx);
+            }
+            Err(why) => log::warn!("new Drive recovery key not in use: {step:?} ({why})"),
+        }
+        let told = form.update(cx, |f, cx| f.rotated(result.clone(), window, cx));
+        if let (Err(_), Err(why)) = (told, result) {
+            self.notify_error(why, window, cx);
+        }
+    }
+
+    /// The cloud names `next_id`, the new key made on this PC: it is this
+    /// PC's key now (the one before is already kept with the old ones).
+    fn next_key_in_use(&mut self, business: &str, next_id: &str) -> Result<(), String> {
+        let Some(next) = vault::next_drive_code(business).filter(|n| n.key(business).id() == next_id) else {
+            return Err(t("Something went wrong. Try again.", "Algo salió mal. Vuelve a intentarlo.").to_string());
+        };
+        let replaced = vault::replace_drive_code(business, &next);
+        self.drive_code_changed();
+        if let Err(e) = replaced {
+            log::error!("new Drive recovery key not made this PC's: {e}");
+            return Err(t(
+                "The cloud uses the new key now, but Windows couldn't keep it on this PC. Enter it again from the Google Drive card.",
+                "La nube ya usa la clave nueva, pero Windows no pudo guardarla en esta PC. Escríbela otra vez desde la tarjeta de Google Drive.",
+            )
+            .to_string());
+        }
+        vault::forget_next_drive_code(business);
+        if let Some(c) = &mut self.cloud {
+            c.drive.error = None;
+            c.drive.other_key = None;
+        }
+        Ok(())
+    }
+
+    /// Whether the cloud named another key than this PC's for the business
+    /// open, at its last check: its Drive card offers to enter it.
+    pub(crate) fn drive_other_key(&self) -> bool {
+        let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
+        self.cloud.as_ref().and_then(|c| c.drive.other_key.as_deref()).is_some_and(|b| open.as_deref() == Some(b))
     }
 
     /// "Show recovery key": Windows Hello first, then the key kept on this PC.
@@ -670,7 +1010,8 @@ impl VzApp {
         }
         let code = self.drive_code();
         let Some(c) = &mut self.cloud else { return };
-        if c.drive.uploading {
+        // While a new key is being set, its own steps ask the cloud.
+        if c.drive.uploading || c.drive.rotating {
             return;
         }
         // Never a plain copy: without the business's code, nothing goes.
@@ -689,10 +1030,13 @@ impl VzApp {
         // anything is made.
         let mine = code.key(&business).id();
         drop(code);
+        // A new key made here and not settled (5b-4): the same answer says
+        // whether it is in use.
+        let next = vault::next_drive_code(&business).map(|n| n.key(&business).id()).filter(|n| *n != mine);
         let books = self.store.path().to_path_buf();
         // Not signed in: nothing to ask, nothing goes.
         let Some(answer) = self.cloud_query(drive_keys::ACTIVE, serde_json::json!({ "businessId": business })) else { return };
-        self.key_asked(answer, Step::Check, quiet, business, mine, books, window, cx);
+        self.key_asked(answer, Step::Check, quiet, business, mine, next, books, window, cx);
     }
 
     /// Waits for the cloud's answer at `step`, then goes on with
@@ -705,6 +1049,7 @@ impl VzApp {
         quiet: bool,
         business: String,
         mine: String,
+        next: Option<String>,
         books: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -718,7 +1063,9 @@ impl VzApp {
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
             let verdict = drive_keys::after(step, &outcome, &mine);
-            let _ = this.update_in(cx, |app, window, cx| app.key_checked(flow, verdict, quiet, &business, &mine, &books, window, cx));
+            let settle = next.map(|n| (drive_keys::pending(&outcome, &n), n));
+            let _ =
+                this.update_in(cx, |app, window, cx| app.key_checked(flow, verdict, settle, quiet, &business, &mine, &books, window, cx));
         })
         .detach();
     }
@@ -726,12 +1073,13 @@ impl VzApp {
     /// Acts on what the cloud said about the key in check `flow`, if it is
     /// still the latest and the same books, business, key and Owner are
     /// still here (and, for the daily copy, backups are still on); returns
-    /// what it did.
+    /// what it did. `settle`: what it said about a new key waiting here.
     #[allow(clippy::too_many_arguments)]
     fn key_checked(
         &mut self,
         flow: u64,
         verdict: Verdict,
+        settle: Option<(Pending, String)>,
         quiet: bool,
         business: &str,
         mine: &str,
@@ -749,6 +1097,29 @@ impl VzApp {
         let code = self.drive_code().filter(|(b, code)| b == business && code.key(b).id() == mine);
         let here = self.drive_allowed() && self.store.path() == books && (!quiet || self.drive_on());
         let Some((_, code)) = code.filter(|_| here) else { return Checked::Dropped };
+        match settle {
+            // The new key made here is the business's: this PC's now, and
+            // the check starts again with it.
+            Some((Pending::InUse, next)) => match self.next_key_in_use(business, &next) {
+                Ok(()) => {
+                    log::info!("new Drive recovery key in use, settled at the backup check");
+                    self.drive_backup(quiet, window, cx);
+                    return Checked::Asked(Step::Check);
+                }
+                Err(e) => log::error!("{e}"),
+            },
+            // Not named: kept with the old keys (a late answer may yet name
+            // it), never lost.
+            Some((Pending::Drop, _)) => retire_new_key(business),
+            Some((Pending::Wait, _)) | None => {}
+        }
+        if let Some(c) = &mut self.cloud {
+            match verdict {
+                Verdict::Upload => c.drive.other_key = None,
+                Verdict::OtherKey => c.drive.other_key = Some(business.to_string()),
+                _ => {}
+            }
+        }
         let asked = match verdict {
             Verdict::Upload => {
                 self.drive_upload(quiet, business.to_string(), code, window, cx);
@@ -760,14 +1131,14 @@ impl VzApp {
         };
         if let Some((step, answer)) = asked {
             let Some(answer) = answer else { return Checked::Dropped };
-            self.key_asked(answer, step, quiet, business.to_string(), mine.to_string(), books.to_path_buf(), window, cx);
+            self.key_asked(answer, step, quiet, business.to_string(), mine.to_string(), None, books.to_path_buf(), window, cx);
             return Checked::Asked(step);
         }
         let pause = match verdict {
             Verdict::Offline => DriveError::Offline.to_string(),
             Verdict::OtherKey => t(
-                "Google Drive backups are paused on this PC: this business uses another recovery key now, set on another PC. Back up from that PC for now; copies on this PC go on.",
-                "Las copias a Google Drive están en pausa en esta PC: este negocio usa ahora otra clave de recuperación, creada en otra PC. Por ahora copia desde esa PC; las copias en esta PC siguen.",
+                "Google Drive backups are paused on this PC: this business uses another recovery key now, made on another PC. Enter the new key to back up from this PC; copies on this PC go on.",
+                "Las copias a Google Drive están en pausa en esta PC: este negocio usa ahora otra clave de recuperación, creada en otra PC. Escribe la clave nueva para copiar desde esta PC; las copias en esta PC siguen.",
             )
             .to_string(),
             _ => t(
@@ -926,6 +1297,68 @@ fn not_confirmed() -> &'static str {
         "The cloud couldn't confirm this business's recovery key, so nothing was set up. Try again later.",
         "La nube no pudo confirmar la clave de recuperación de este negocio, así que no se configuró nada. Vuelve a intentarlo más tarde.",
     )
+}
+
+/// A new key being set (5b-4): the business, this PC's key id, the new
+/// one's, and whether the cloud may have heard of it (this try or an
+/// earlier one).
+struct NewKey {
+    business: String,
+    mine: String,
+    next: String,
+    sent: bool,
+}
+
+impl NewKey {
+    /// The new key won't be this PC's: dropped if the cloud never heard of
+    /// it; else kept with the old keys, since a late answer may yet name it.
+    fn drop_new(&self) {
+        if self.sent {
+            retire_new_key(&self.business);
+        } else {
+            vault::forget_next_drive_code(&self.business);
+        }
+    }
+}
+
+/// Moves the new key waiting here to the old keys; if that fails it keeps
+/// waiting (never lost).
+fn retire_new_key(business: &str) {
+    if let Err(e) = vault::retire_next_drive_code(business) {
+        log::error!("a new Drive recovery key keeps waiting: {e}");
+    }
+}
+
+/// A new key made here earlier still waits for the cloud's word.
+fn still_waiting() -> &'static str {
+    t(
+        "A new recovery key made earlier is still waiting for the cloud's answer. Try again after the next backup.",
+        "Una clave de recuperación nueva creada antes aún espera la respuesta de la nube. Vuelve a intentarlo después de la próxima copia.",
+    )
+}
+
+/// The cloud's word on a new key didn't come: it waits on this PC.
+fn unsure() -> &'static str {
+    t(
+        "The cloud hasn't confirmed the new key yet. Keep the new key you saved: the app finishes this at the next backup.",
+        "La nube aún no confirmó la clave nueva. Conserva la clave nueva que guardaste: la app termina esto en la próxima copia.",
+    )
+}
+
+/// Why this PC couldn't keep its old key with the old ones (`vault`'s
+/// error).
+fn old_not_kept(e: &str) -> &'static str {
+    if e == "full" {
+        t(
+            "This PC already keeps 100 old recovery keys for this business, so no new one can be set. Nothing was changed.",
+            "Esta PC ya guarda 100 claves de recuperación viejas para este negocio, así que no se puede poner una nueva. No se cambió nada.",
+        )
+    } else {
+        t(
+            "Windows couldn't keep the old recovery key on this PC. Nothing was changed.",
+            "Windows no pudo guardar la clave de recuperación vieja en esta PC. No se cambió nada.",
+        )
+    }
 }
 
 /// What `key_checked` did with the cloud's answer.
@@ -1108,7 +1541,7 @@ mod tests {
                     let c = app.cloud.as_mut().unwrap();
                     c.drive.error = None;
                     let flow = c.drive.flow - back;
-                    let did = app.key_checked(flow, verdict, daily, "b1", mine, books, window, cx);
+                    let did = app.key_checked(flow, verdict, None, daily, "b1", mine, books, window, cx);
                     (did, app.cloud.as_ref().unwrap().drive.error.clone())
                 };
                 assert_eq!(answer(app, 0, false, Verdict::Upload, &mine, &owner), (Checked::Upload, None));

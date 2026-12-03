@@ -412,7 +412,20 @@ impl VzApp {
                         ),
                     )
             });
-            card.child(small(last)).children(error).children(old).child(
+            // The cloud names another key now (5b-4): enter it here.
+            let enter = self.drive_other_key().then(|| {
+                h_flex().child(
+                    Button::new("drive-enter-new")
+                        .primary()
+                        .small()
+                        .icon(IconName::KeyRound)
+                        .label(t("Enter the new recovery key", "Escribir la clave de recuperación nueva"))
+                        .loading(d.looking)
+                        .disabled(!c.online)
+                        .on_click(cx.listener(|this, _, w, cx| this.set_up_drive_key(w, cx))),
+                )
+            });
+            card.child(small(last)).children(error).children(enter).children(old).child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(space::S))
@@ -433,6 +446,19 @@ impl VzApp {
                             .loading(d.confirming)
                             .on_click(cx.listener(|this, _, w, cx| this.show_drive_key(w, cx))),
                     )
+                    .children((!self.drive_other_key()).then(|| {
+                        Button::new("drive-new-key")
+                            .ghost()
+                            .small()
+                            .label(t("Make a new recovery key", "Crear una clave de recuperación nueva"))
+                            .tooltip(t(
+                                "New backups use the new key. Other PCs pause their Drive backups until it is entered there.",
+                                "Las copias nuevas usan la clave nueva. Las otras PC pausan sus copias en Drive hasta que se escriba ahí.",
+                            ))
+                            .loading(d.rotating)
+                            .disabled(!c.online || d.uploading)
+                            .on_click(cx.listener(|this, _, w, cx| this.make_new_drive_key(w, cx)))
+                    }))
                     .child(
                         Button::new("drive-off")
                             .ghost()

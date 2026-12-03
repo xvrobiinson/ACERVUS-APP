@@ -524,14 +524,19 @@ impl VzApp {
                                     app.navigate(Route::Settings, window, cx);
                                 }
                                 // The recovery key dialog: a new, made-up key; or
-                                // asking for the key of copies in Drive (B3 Q9).
-                                if start == "drive-key" || start == "drive-enter" {
-                                    use crate::ui::forms::drive_key::Start;
+                                // asking for the key of copies in Drive (B3 Q9); or
+                                // a new key over the business's (5b-4): shown after
+                                // Windows Hello, the current one asked for first, or
+                                // the one made on another PC asked for.
+                                if ["drive-key", "drive-enter", "drive-new", "drive-current", "drive-replace"].contains(&start) {
+                                    use crate::ui::forms::drive_key::{Source, Start};
+                                    let enter = |from| Start::Enter { key_id: "000000000000".into(), from };
                                     let start = match crate::sync::encrypted::RecoveryCode::generate() {
                                         Ok(code) if start == "drive-key" => Start::New(code),
-                                        _ => {
-                                            Start::Enter { key_id: "000000000000".into(), from: crate::ui::forms::drive_key::Source::Drive }
-                                        }
+                                        Ok(code) if start == "drive-new" => Start::Rotate(code),
+                                        _ if start == "drive-current" => Start::Current,
+                                        _ if start == "drive-replace" => enter(Source::Replace),
+                                        _ => enter(Source::Drive),
                                     };
                                     app.open_drive_key("b1".into(), "Préstamos Valdez".into(), start, window, cx);
                                 }

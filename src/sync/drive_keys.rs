@@ -8,6 +8,11 @@
 //! names this PC's key. With no key named yet, this PC's is registered as
 //! the first (the owner's choice A, 2026-12-03). Anything else pauses the
 //! uploads: never a guess, and never a Drive file's word for it.
+//!
+//! A new key (5b-4, "rotation") is set only over the key the cloud names
+//! now, at the generation it says (compare-and-set): two PCs making a new
+//! key at once can't both win. The new key waits on this PC until the
+//! cloud names it; an unanswered try is settled at the next backup check.
 
 use serde_json::{Value, json};
 
@@ -107,7 +112,101 @@ pub fn after(step: Step, outcome: &Outcome, mine: &str) -> Verdict {
 
 /// The arguments registering `key_id` as `business`'s first key.
 pub fn first_key(business: &str, key_id: &str) -> Value {
-    json!({ "businessId": business, "keyId": key_id, "expectedGeneration": 0 })
+    set_key(business, key_id, 0)
+}
+
+/// The arguments setting `key_id` as `business`'s key, over the key at
+/// generation `expected` (0: none yet).
+pub fn set_key(business: &str, key_id: &str, expected: u64) -> Value {
+    json!({ "businessId": business, "keyId": key_id, "expectedGeneration": expected })
+}
+
+/// Which answer a new key (5b-4) waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// `ACTIVE`: the key in use now, and its generation.
+    Ask,
+    /// `SET_ACTIVE`: the new key over that generation.
+    Set,
+    /// `ACTIVE` again: the cloud must name the new key.
+    Confirm,
+}
+
+/// What a new key's try does after an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rotation {
+    /// The cloud names this PC's key at this generation: set the new one
+    /// over it.
+    Set(u64),
+    /// Set: ask again.
+    Confirm,
+    /// The cloud names the new key: it is the one in use now.
+    Done,
+    /// Another key, or none: nothing changes (another PC got there first,
+    /// or this PC's key isn't the business's).
+    Changed,
+    /// Refused, or (asking first) an answer that doesn't read: nothing was
+    /// set, nothing changes.
+    Refused,
+    /// No connection while asking first: nothing was set.
+    NoCloud,
+    /// The new key may have been set, but the cloud's word didn't come:
+    /// it waits on this PC, and the next backup check settles it.
+    Unsure,
+}
+
+/// What the answer awaited at `turn` means for a new key `next` over this
+/// PC's key `mine`.
+pub fn rotation(turn: Turn, outcome: &Outcome, mine: &str, next: &str) -> Rotation {
+    let named = match outcome {
+        Outcome::Accepted(v) => read_active(v),
+        _ => None,
+    };
+    let offline = matches!(outcome, Outcome::NoAnswer | Outcome::NotSent);
+    match turn {
+        Turn::Ask => match named {
+            // An earlier try went through after all.
+            Some(Active::Key { key_id, .. }) if key_id == next => Rotation::Done,
+            Some(Active::Key { key_id, generation }) if key_id == mine => Rotation::Set(generation),
+            Some(_) => Rotation::Changed,
+            None if offline => Rotation::NoCloud,
+            None => Rotation::Refused,
+        },
+        Turn::Set if registered(outcome) => Rotation::Confirm,
+        // Refused (`stale`: the generation moved): nothing was set.
+        Turn::Set if matches!(outcome, Outcome::Refused(_)) => Rotation::Refused,
+        // No answer, or one that doesn't read: it may have been set.
+        Turn::Set => Rotation::Unsure,
+        Turn::Confirm => match named {
+            Some(Active::Key { key_id, .. }) if key_id == next => Rotation::Done,
+            Some(_) => Rotation::Changed,
+            None => Rotation::Unsure,
+        },
+    }
+}
+
+/// What the cloud's answer before a backup means for a new key `next`
+/// waiting on this PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    /// The cloud names it: it is the one in use now.
+    InUse,
+    /// The cloud names another key, or none: it was never set, or was
+    /// replaced since; it is dropped.
+    Drop,
+    /// No word: it waits.
+    Wait,
+}
+
+pub fn pending(outcome: &Outcome, next: &str) -> Pending {
+    match outcome {
+        Outcome::Accepted(v) => match read_active(v) {
+            Some(Active::Key { key_id, .. }) if key_id == next => Pending::InUse,
+            Some(_) => Pending::Drop,
+            None => Pending::Wait,
+        },
+        _ => Pending::Wait,
+    }
 }
 
 /// Whether `SET_ACTIVE`'s outcome registered the key: a generation came
@@ -166,6 +265,51 @@ mod tests {
         assert_eq!(after(Step::Confirm, &ok(json!({ "keyId": "ffffffffffff", "generation": 1 })), MINE), Verdict::OtherKey);
         assert_eq!(after(Step::Confirm, &ok(Value::Null), MINE), Verdict::Unchecked);
         assert_eq!(after(Step::Confirm, &Outcome::NotSent, MINE), Verdict::Offline);
+    }
+
+    const NEXT: &str = "abcdefabcdef";
+
+    /// A new key is set only over this PC's key at the generation the
+    /// cloud gives, counts only once the cloud names it, and an unanswered
+    /// set waits instead of being dropped.
+    #[test]
+    fn a_new_key_is_set_over_this_pcs_and_counts_once_named() {
+        let ok = |v: Value| Outcome::Accepted(v);
+        let names = |k: &str, g: u64| ok(json!({ "keyId": k, "generation": g }));
+        let r = |turn, o: &Outcome| rotation(turn, o, MINE, NEXT);
+        assert_eq!(r(Turn::Ask, &names(MINE, 4)), Rotation::Set(4));
+        assert_eq!(r(Turn::Ask, &names(NEXT, 5)), Rotation::Done, "an earlier try went through");
+        assert_eq!(r(Turn::Ask, &names("ffffffffffff", 5)), Rotation::Changed);
+        assert_eq!(r(Turn::Ask, &ok(Value::Null)), Rotation::Changed);
+        assert_eq!(r(Turn::Ask, &ok(json!({ "keyId": MINE }))), Rotation::Refused);
+        assert_eq!(r(Turn::Ask, &Outcome::Refused(json!({ "code": "forbidden" }))), Rotation::Refused);
+        assert_eq!(r(Turn::Ask, &Outcome::NoAnswer), Rotation::NoCloud);
+        assert_eq!(r(Turn::Ask, &Outcome::NotSent), Rotation::NoCloud);
+        assert_eq!(r(Turn::Set, &ok(json!({ "generation": 5 }))), Rotation::Confirm);
+        assert_eq!(r(Turn::Set, &Outcome::Refused(json!({ "code": "stale" }))), Rotation::Refused);
+        assert_eq!(r(Turn::Set, &Outcome::Refused(json!({ "code": "forbidden" }))), Rotation::Refused);
+        for unsure in [Outcome::NoAnswer, Outcome::NotSent, ok(json!({})), ok(json!({ "generation": 0 }))] {
+            assert_eq!(r(Turn::Set, &unsure), Rotation::Unsure, "{unsure:?}");
+        }
+        assert_eq!(r(Turn::Confirm, &names(NEXT, 5)), Rotation::Done);
+        assert_eq!(r(Turn::Confirm, &names(MINE, 4)), Rotation::Changed);
+        assert_eq!(r(Turn::Confirm, &names("ffffffffffff", 6)), Rotation::Changed);
+        assert_eq!(r(Turn::Confirm, &ok(Value::Null)), Rotation::Changed);
+        for unsure in [Outcome::NoAnswer, Outcome::Refused(json!({ "code": "forbidden" })), ok(json!({ "keyId": NEXT }))] {
+            assert_eq!(r(Turn::Confirm, &unsure), Rotation::Unsure, "{unsure:?}");
+        }
+        assert_eq!(set_key("b1", NEXT, 4), json!({ "businessId": "b1", "keyId": NEXT, "expectedGeneration": 4 }));
+    }
+
+    #[test]
+    fn a_waiting_key_is_settled_only_by_the_clouds_word() {
+        let names = |k: &str| Outcome::Accepted(json!({ "keyId": k, "generation": 2 }));
+        assert_eq!(pending(&names(NEXT), NEXT), Pending::InUse);
+        assert_eq!(pending(&names(MINE), NEXT), Pending::Drop);
+        assert_eq!(pending(&Outcome::Accepted(Value::Null), NEXT), Pending::Drop);
+        for wait in [Outcome::NoAnswer, Outcome::NotSent, Outcome::Refused(json!({})), Outcome::Accepted(json!({ "keyId": NEXT }))] {
+            assert_eq!(pending(&wait, NEXT), Pending::Wait, "{wait:?}");
+        }
     }
 
     #[test]

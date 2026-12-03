@@ -134,12 +134,13 @@ fn not_opened(e: OpenError) -> String {
     .to_string()
 }
 
-/// Opens the copy at `path` for `business` with `code`, into `dir`.
-pub(crate) fn open_copy(path: &Path, business: &str, code: Option<&RecoveryCode>, dir: &Path) -> Result<Opened, String> {
-    open_copy_within(path, business, code, dir, encrypted::MAX_PLAIN)
+/// Opens the copy at `path` for `business` with whichever of `codes` it
+/// was made with, into `dir`.
+pub(crate) fn open_copy(path: &Path, business: &str, codes: &[RecoveryCode], dir: &Path) -> Result<Opened, String> {
+    open_copy_within(path, business, codes, dir, encrypted::MAX_PLAIN)
 }
 
-fn open_copy_within(path: &Path, business: &str, code: Option<&RecoveryCode>, dir: &Path, limit: usize) -> Result<Opened, String> {
+fn open_copy_within(path: &Path, business: &str, codes: &[RecoveryCode], dir: &Path, limit: usize) -> Result<Opened, String> {
     let unread = |e: std::io::Error| {
         let why = e.kind().to_string();
         tr!("This backup couldn't be read ({why}). Nothing changed.", "No se pudo leer esta copia ({why}). Nada cambió.")
@@ -150,17 +151,19 @@ fn open_copy_within(path: &Path, business: &str, code: Option<&RecoveryCode>, di
         return Err(not_opened(OpenError::TooLarge));
     }
     let file = std::fs::read(path).map_err(unread)?;
-    open_bytes(&file, business, code, dir)
+    open_bytes(&file, business, codes, dir)
 }
 
-/// Opens a copy's bytes for `business` with `code`, into `dir`.
-fn open_bytes(file: &[u8], business: &str, code: Option<&RecoveryCode>, dir: &Path) -> Result<Opened, String> {
+/// Opens a copy's bytes for `business` with whichever of `codes` its
+/// header names (the one in use, or an old one kept after a new key),
+/// into `dir`. The decryption itself proves it.
+fn open_bytes(file: &[u8], business: &str, codes: &[RecoveryCode], dir: &Path) -> Result<Opened, String> {
     // Not yet authenticated: only used to refuse early and pick the key.
     let header = encrypted::read_header(file).map_err(not_opened)?;
     if header.business != business {
         return Err(not_opened(OpenError::OtherBusiness));
     }
-    let Some(key) = code.map(|c| c.key(business)).filter(|k| k.id() == header.key_id) else {
+    let Some(key) = codes.iter().map(|c| c.key(business)).find(|k| k.id() == header.key_id) else {
         return Ok(Opened::NeedsKey(header.key_id));
     };
     let mut plain = encrypted::decrypt(&key, business, file).map_err(not_opened)?;
@@ -214,7 +217,7 @@ pub(crate) fn recoverable(
             }
             Err(e) => return Err(e),
         };
-        let Ok(Opened::Plain(opened)) = open_bytes(&copy, business, Some(code), dir) else { continue };
+        let Ok(Opened::Plain(opened)) = open_bytes(&copy, business, std::slice::from_ref(code), dir) else { continue };
         let whole = crate::services::Store::inspect_backup(opened.path()).is_ok();
         let ours = crate::sync::replica::file_link(opened.path()).ok().flatten().is_some_and(|l| l.business_id == business);
         if whole && ours {
@@ -232,30 +235,31 @@ impl VzApp {
     }
 
     /// Restores an encrypted Drive copy over the cloud business open here,
-    /// with this PC's recovery key for it if it opens the copy.
+    /// with this PC's recovery key for it, or an old one kept here after a
+    /// new key, if one opens the copy.
     pub(crate) fn restore_encrypted(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(business) = self.open_business() else {
             return self.notify_error(crate::sync::refusal::cloud_backup_here(), window, cx);
         };
-        let code = vault::drive_code(&business);
-        self.open_encrypted(path, business, code, false, window, cx);
+        let codes = vault::drive_codes(&business);
+        self.open_encrypted(path, business, codes, false, window, cx);
     }
 
-    /// Opens the copy at `path` with `code` (`typed`: the Owner entered it)
-    /// on a background thread, then the two-step restore.
+    /// Opens the copy at `path` with one of `codes` (`typed`: the Owner
+    /// entered it) on a background thread, then the two-step restore.
     pub(crate) fn open_encrypted(
         &mut self,
         path: PathBuf,
         business: String,
-        code: Option<RecoveryCode>,
+        codes: Vec<RecoveryCode>,
         typed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let dir = restore_temp();
-        // The code goes to the background thread and is wiped there.
+        // The codes go to the background thread and are wiped there.
         let task = cx.background_spawn(async move {
-            let opened = open_copy(&path, &business, code.as_ref(), &dir);
+            let opened = open_copy(&path, &business, &codes, &dir);
             (path, business, opened)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -329,7 +333,7 @@ pub(crate) mod tests {
         let (path, temp) = (dir.path().join("copy.acvb"), dir.path().join("temp"));
         let code = RecoveryCode::generate().unwrap();
         copy_at(&path, "biz1", &code, b"the books");
-        let Ok(Opened::Plain(copy)) = open_copy(&path, "biz1", Some(&code), &temp) else { panic!("opened") };
+        let Ok(Opened::Plain(copy)) = open_copy(&path, "biz1", std::slice::from_ref(&code), &temp) else { panic!("opened") };
         assert!(copy.path().starts_with(&temp));
         assert_eq!(std::fs::read(copy.path()).unwrap(), b"the books");
         assert_eq!(copy.made().to_rfc3339(), "2026-11-30T13:45:00+00:00");
@@ -347,7 +351,7 @@ pub(crate) mod tests {
         let (path, temp) = (dir.path().join("copy.acvb"), dir.path().join("temp"));
         let code = RecoveryCode::generate().unwrap();
         copy_at(&path, "biz2", &code, b"the books");
-        for key in [None, Some(&code)] {
+        for key in [&[][..], std::slice::from_ref(&code)] {
             let Err(why) = open_copy(&path, "biz1", key, &temp) else { panic!("refused") };
             assert!(why.contains("another business"), "{why}");
         }
@@ -362,13 +366,28 @@ pub(crate) mod tests {
         let code = RecoveryCode::generate().unwrap();
         let key_id = copy_at(&path, "biz1", &code, b"the books");
         let other = RecoveryCode::generate().unwrap();
-        for key in [None, Some(&other)] {
+        for key in [&[][..], std::slice::from_ref(&other)] {
             match open_copy(&path, "biz1", key, &temp) {
                 Ok(Opened::NeedsKey(id)) => assert_eq!(id, key_id),
                 _ => panic!("the key is asked for"),
             }
         }
         assert!(!temp.exists(), "nothing written");
+    }
+
+    /// B3 Q9 5b-4: after a new key, a copy made with an old one opens with
+    /// that old one, kept on this PC, whichever comes first.
+    #[test]
+    fn an_old_copy_opens_with_the_old_key_kept_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, temp) = (dir.path().join("copy.acvb"), dir.path().join("temp"));
+        let (old, new) = (RecoveryCode::generate().unwrap(), RecoveryCode::generate().unwrap());
+        copy_at(&path, "biz1", &old, b"the books");
+        let codes = [RecoveryCode::from_secret(*new.secret()), RecoveryCode::from_secret(*old.secret())];
+        let Ok(Opened::Plain(copy)) = open_copy(&path, "biz1", &codes, &temp) else { panic!("opened") };
+        assert_eq!(std::fs::read(copy.path()).unwrap(), b"the books");
+        drop(copy);
+        let Ok(Opened::NeedsKey(_)) = open_copy(&path, "biz1", std::slice::from_ref(&new), &temp) else { panic!("asked") };
     }
 
     /// A copy changed anywhere (header or books), cut short, or not a copy
@@ -389,7 +408,7 @@ pub(crate) mod tests {
         }
         for bad in cases {
             std::fs::write(&path, &bad).unwrap();
-            assert!(open_copy(&path, "biz1", Some(&code), &temp).is_err());
+            assert!(open_copy(&path, "biz1", std::slice::from_ref(&code), &temp).is_err());
         }
         assert!(!temp.exists(), "nothing written");
     }
@@ -403,9 +422,9 @@ pub(crate) mod tests {
         copy_at(&path, "biz1", &code, &[7u8; 8192]);
         let len = std::fs::metadata(&path).unwrap().len() as usize;
         let limit = len - encrypted::HEAD - 16 - 1;
-        let Err(why) = open_copy_within(&path, "biz1", Some(&code), &temp, limit) else { panic!("refused") };
+        let Err(why) = open_copy_within(&path, "biz1", std::slice::from_ref(&code), &temp, limit) else { panic!("refused") };
         assert!(why.contains("512 MB"), "{why}");
-        assert!(matches!(open_copy_within(&path, "biz1", Some(&code), &temp, limit + 1), Ok(Opened::Plain(_))));
+        assert!(matches!(open_copy_within(&path, "biz1", std::slice::from_ref(&code), &temp, limit + 1), Ok(Opened::Plain(_))));
     }
 
     /// Books linked to cloud business `business`, as a backup's bytes.

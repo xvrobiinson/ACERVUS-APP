@@ -5,7 +5,10 @@
 //! - ID photos kept for offline use, encrypted with DPAPI, so a copied file
 //!   or another Windows user on the same PC can't read them;
 //! - each business's Google Drive recovery code (B3 Q9), in Credential
-//!   Manager, shown again only after Windows Hello says it's this user.
+//!   Manager, shown again only after Windows Hello says it's this user;
+//!   after a new key (B3 Q9 5b-4), the old ones in an entry of their own,
+//!   kept only to open older copies, and the new one, until the cloud
+//!   confirms it, in another.
 //!
 //! Tests keep Credential Manager entries in memory, never in Windows.
 
@@ -79,13 +82,22 @@ pub fn drive_code(business: &str) -> Option<RecoveryCode> {
     if business.is_empty() {
         return None;
     }
-    let mut bytes = cred_read(&drive_key_target(business))?;
-    let mut secret = [0u8; 16];
-    let code = (bytes.len() == 16).then(|| {
-        secret.copy_from_slice(&bytes);
-        RecoveryCode::from_secret(secret)
-    });
+    read_code(&drive_key_target(business))
+}
+
+/// The one code in the entry `target`, or `None`.
+fn read_code(target: &str) -> Option<RecoveryCode> {
+    let mut bytes = cred_read(target)?;
+    let code = (bytes.len() == 16).then(|| code_of(&bytes));
     encrypted::wipe(&mut bytes);
+    code
+}
+
+/// The code of 16 bytes.
+fn code_of(bytes: &[u8]) -> RecoveryCode {
+    let mut secret = [0u8; 16];
+    secret.copy_from_slice(bytes);
+    let code = RecoveryCode::from_secret(secret);
     encrypted::wipe(&mut secret);
     code
 }
@@ -94,6 +106,126 @@ pub fn forget_drive_code(business: &str) {
     if !business.is_empty() {
         cred_delete(&drive_key_target(business));
     }
+}
+
+/// How many old codes a business keeps: far more than anyone makes, and
+/// well inside what one Credential Manager entry holds (2,560 bytes).
+pub const OLD_MAX: usize = 100;
+
+/// The entry for `business`'s old codes, one after another, 16 bytes each.
+fn old_target(business: &str) -> String {
+    format!("Acervus Finance/drive-key-old/{business}")
+}
+
+/// The entry for the new code made on this PC, until the cloud names it.
+fn next_target(business: &str) -> String {
+    format!("Acervus Finance/drive-key-next/{business}")
+}
+
+/// `business`'s old codes, kept after a new key only to open older copies
+/// (nothing is encrypted with them again). An entry that isn't a list of
+/// codes is an error, never read as none: it is never written over.
+pub fn old_drive_codes(business: &str) -> Result<Vec<RecoveryCode>, String> {
+    if business.is_empty() {
+        return Err("no business".into());
+    }
+    let Some(mut bytes) = cred_read(&old_target(business)) else { return Ok(Vec::new()) };
+    let codes = (bytes.len() % 16 == 0 && bytes.len() <= OLD_MAX * 16)
+        .then(|| bytes.as_chunks::<16>().0.iter().map(|c| code_of(c)).collect())
+        .ok_or_else(|| "the old recovery keys can't be read".to_string());
+    encrypted::wipe(&mut bytes);
+    codes
+}
+
+/// Adds `code` to `business`'s old codes (once), read back before it
+/// counts. Refused when the list is full or can't be read: an old code is
+/// never dropped to make room.
+pub fn keep_old_drive_code(business: &str, code: &RecoveryCode) -> Result<(), String> {
+    let old = old_drive_codes(business)?;
+    if old.iter().any(|c| c.secret() == code.secret()) {
+        return Ok(());
+    }
+    if old.len() >= OLD_MAX {
+        return Err("full".into());
+    }
+    let mut bytes: Vec<u8> = old.iter().flat_map(|c| *c.secret()).chain(*code.secret()).collect();
+    let written = cred_write(&old_target(business), "Google Drive backups (old keys)", &bytes);
+    encrypted::wipe(&mut bytes);
+    written?;
+    match old_drive_codes(business) {
+        Ok(read) if read.len() == old.len() + 1 && read.iter().any(|c| c.secret() == code.secret()) => Ok(()),
+        _ => Err("not read back".into()),
+    }
+}
+
+/// Every code that may open `business`'s copies: the one in use first,
+/// then the old ones. For opening copies only, never for making them.
+pub fn drive_codes(business: &str) -> Vec<RecoveryCode> {
+    let old = old_drive_codes(business).unwrap_or_else(|e| {
+        log::warn!("old Drive recovery keys not read: {e}");
+        Vec::new()
+    });
+    drive_code(business).into_iter().chain(old).collect()
+}
+
+/// Makes `code` the one in use for `business`. The one in use before, if
+/// another, is added to the old codes first, so it is never lost; the new
+/// one is read back before it counts.
+pub fn replace_drive_code(business: &str, code: &RecoveryCode) -> Result<(), String> {
+    if let Some(current) = drive_code(business) {
+        if current.secret() == code.secret() {
+            return Ok(());
+        }
+        keep_old_drive_code(business, &current)?;
+    }
+    save_drive_code(business, code)?;
+    match drive_code(business) {
+        Some(read) if read.secret() == code.secret() => Ok(()),
+        _ => Err("not read back".into()),
+    }
+}
+
+/// Keeps the new code made on this PC (B3 Q9 5b-4) until the cloud names
+/// it, read back before it counts.
+pub fn save_next_drive_code(business: &str, code: &RecoveryCode) -> Result<(), String> {
+    if business.is_empty() {
+        return Err("no business".into());
+    }
+    cred_write(&next_target(business), "Google Drive backups (new key)", code.secret())?;
+    match next_drive_code(business) {
+        Some(read) if read.secret() == code.secret() => Ok(()),
+        _ => Err("not read back".into()),
+    }
+}
+
+/// The new code made on this PC that the cloud hasn't confirmed yet.
+pub fn next_drive_code(business: &str) -> Option<RecoveryCode> {
+    if business.is_empty() {
+        return None;
+    }
+    read_code(&next_target(business))
+}
+
+pub fn forget_next_drive_code(business: &str) {
+    if !business.is_empty() {
+        cred_delete(&next_target(business));
+    }
+}
+
+/// Tests only: the app never forgets old codes.
+#[cfg(test)]
+pub fn forget_old_drive_codes(business: &str) {
+    cred_delete(&old_target(business));
+}
+
+/// Moves the new code waiting here to the old codes: one the cloud may
+/// yet name (an answer can land late) is never dropped. It stays waiting
+/// if it can't be kept with them.
+pub fn retire_next_drive_code(business: &str) -> Result<(), String> {
+    let Some(next) = next_drive_code(business) else { return Ok(()) };
+    keep_old_drive_code(business, &next)?;
+    forget_next_drive_code(business);
+    Ok(())
 }
 
 /// What Windows Hello said when asked whether this is the PC's user.
@@ -370,6 +502,76 @@ mod tests {
         assert!(save_drive_code("", &RecoveryCode::from_secret([5; 16])).is_err());
         assert!(cred_read("Acervus Finance/drive-key/").is_none());
         assert!(drive_code("").is_none());
+    }
+
+    /// B3 Q9 5b-4: old codes are added once, read back, never dropped to
+    /// make room, and an entry that isn't a list is never written over.
+    #[test]
+    fn old_codes_are_kept_once_and_never_dropped() {
+        let code = |n: u8| RecoveryCode::from_secret([n; 16]);
+        assert!(old_drive_codes("q9_old_a").unwrap().is_empty());
+        keep_old_drive_code("q9_old_a", &code(1)).unwrap();
+        keep_old_drive_code("q9_old_a", &code(2)).unwrap();
+        keep_old_drive_code("q9_old_a", &code(1)).unwrap();
+        let secrets = |b: &str| old_drive_codes(b).unwrap().iter().map(|c| *c.secret()).collect::<Vec<_>>();
+        assert_eq!(secrets("q9_old_a"), vec![[1; 16], [2; 16]]);
+        assert!(old_drive_codes("q9_old_b").unwrap().is_empty(), "per business");
+        // Full: refused, nothing dropped.
+        for n in 0..OLD_MAX as u8 {
+            let mut secret = [7u8; 16];
+            secret[0] = n;
+            keep_old_drive_code("q9_old_c", &RecoveryCode::from_secret(secret)).unwrap();
+        }
+        assert_eq!(keep_old_drive_code("q9_old_c", &code(200)), Err("full".into()));
+        assert_eq!(old_drive_codes("q9_old_c").unwrap().len(), OLD_MAX);
+        // An entry that isn't a list: an error, and left as it is.
+        cred_write("Acervus Finance/drive-key-old/q9_old_d", "x", &[9; 17]).unwrap();
+        assert!(old_drive_codes("q9_old_d").is_err());
+        assert!(keep_old_drive_code("q9_old_d", &code(3)).is_err());
+        assert_eq!(cred_read("Acervus Finance/drive-key-old/q9_old_d").unwrap(), vec![9; 17]);
+        assert!(old_drive_codes("").is_err() && keep_old_drive_code("", &code(1)).is_err());
+    }
+
+    /// A new code in use: the one before goes to the old codes first, and
+    /// both still open copies (the one in use first).
+    #[test]
+    fn a_replaced_code_is_kept_as_an_old_one_first() {
+        let (a, b, c) = (RecoveryCode::from_secret([1; 16]), RecoveryCode::from_secret([2; 16]), RecoveryCode::from_secret([3; 16]));
+        replace_drive_code("q9_rep", &a).unwrap();
+        assert!(old_drive_codes("q9_rep").unwrap().is_empty(), "none before");
+        replace_drive_code("q9_rep", &a).unwrap();
+        assert!(old_drive_codes("q9_rep").unwrap().is_empty(), "the same one: nothing to keep");
+        replace_drive_code("q9_rep", &b).unwrap();
+        replace_drive_code("q9_rep", &c).unwrap();
+        assert_eq!(drive_code("q9_rep").unwrap().secret(), c.secret());
+        let all: Vec<_> = drive_codes("q9_rep").iter().map(|c| *c.secret()).collect();
+        assert_eq!(all, vec![[3; 16], [1; 16], [2; 16]]);
+        // The old list can't be read: the one in use stays.
+        cred_write("Acervus Finance/drive-key-old/q9_rep", "x", &[9; 5]).unwrap();
+        assert!(replace_drive_code("q9_rep", &a).is_err());
+        assert_eq!(drive_code("q9_rep").unwrap().secret(), c.secret());
+    }
+
+    #[test]
+    fn a_new_code_waits_in_its_own_entry() {
+        let code = RecoveryCode::from_secret([4; 16]);
+        assert!(next_drive_code("q9_next").is_none());
+        save_next_drive_code("q9_next", &code).unwrap();
+        assert_eq!(next_drive_code("q9_next").unwrap().secret(), code.secret());
+        assert!(drive_code("q9_next").is_none(), "not the one in use");
+        forget_next_drive_code("q9_next");
+        assert!(next_drive_code("q9_next").is_none());
+        assert!(save_next_drive_code("", &code).is_err());
+        // Retired: with the old codes, never lost; kept waiting if it can't be.
+        save_next_drive_code("q9_next", &code).unwrap();
+        retire_next_drive_code("q9_next").unwrap();
+        assert!(next_drive_code("q9_next").is_none());
+        assert_eq!(old_drive_codes("q9_next").unwrap().iter().map(|c| *c.secret()).collect::<Vec<_>>(), vec![[4; 16]]);
+        save_next_drive_code("q9_next_b", &code).unwrap();
+        cred_write("Acervus Finance/drive-key-old/q9_next_b", "x", &[9; 3]).unwrap();
+        assert!(retire_next_drive_code("q9_next_b").is_err());
+        assert_eq!(next_drive_code("q9_next_b").unwrap().secret(), code.secret());
+        assert_eq!(retire_next_drive_code("q9_none"), Ok(()));
     }
 
     #[test]

@@ -67,7 +67,7 @@ impl BackupKeyForm {
         self.typed.update(cx, |s, cx| s.set_value(String::new(), window, cx));
         window.close_dialog(cx);
         let (path, business) = (self.path.clone(), self.business.clone());
-        let _ = self.app.update(cx, |app, cx| app.open_encrypted(path, business, Some(code), true, window, cx));
+        let _ = self.app.update(cx, |app, cx| app.open_encrypted(path, business, vec![code], true, window, cx));
     }
 }
 

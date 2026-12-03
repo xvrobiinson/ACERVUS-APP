@@ -2829,7 +2829,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let code = crate::sync::encrypted::RecoveryCode::generate().unwrap();
         let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
-        let Ok(Opened::Plain(opened)) = open_copy(&copy, "biz1", Some(&code), &dir.path().join("temp")) else { panic!("opened") };
+        let Ok(Opened::Plain(opened)) = open_copy(&copy, "biz1", std::slice::from_ref(&code), &dir.path().join("temp")) else {
+            panic!("opened")
+        };
         let made = opened.made().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
         let form = cx.update(|window, cx| {
             let (weak, path) = (app.downgrade(), opened.path().to_path_buf());
@@ -2907,7 +2909,7 @@ mod tests {
         cx.update(|window, cx| {
             window.close_dialog(cx);
             let typed = RecoveryCode::from_secret(*code.secret());
-            app.update(cx, |a, cx| a.open_encrypted(copy.clone(), "biz1".into(), Some(typed), true, window, cx));
+            app.update(cx, |a, cx| a.open_encrypted(copy.clone(), "biz1".into(), vec![typed], true, window, cx));
         });
         cx.run_until_parked();
         restore_previewed(&mut handed, cx);
@@ -3243,6 +3245,331 @@ mod tests {
         });
         assert!(refused.unwrap_err().contains("Owner"));
         assert!(handed.next_ask().is_none());
+    }
+
+    // ----- B3 Q9 5b-4: a new recovery key ----------------------------------
+
+    /// The next `driveKeys:active` question; others meanwhile (the support
+    /// access check) go unanswered.
+    fn key_ask(handed: &mut StandIn) -> Option<crate::sync::worker::Handed> {
+        std::iter::from_fn(|| handed.next_ask()).find(|h| h.mutation == "driveKeys:active")
+    }
+
+    /// Starts a new key `new` over this PC's, as the form does once the
+    /// Owner typed two groups back; the form waits for the answer.
+    fn rotate(
+        app: &gpui::Entity<VzApp>,
+        cx: &mut gpui::VisualTestContext,
+        new: &crate::sync::encrypted::RecoveryCode,
+    ) -> gpui::Entity<crate::ui::forms::drive_key::DriveKeyForm> {
+        use crate::sync::encrypted::RecoveryCode;
+        use crate::ui::forms::drive_key::{DriveKeyForm, Start};
+        cx.update(|window, cx| {
+            let start = Start::Rotate(RecoveryCode::from_secret(*new.secret()));
+            let form = cx.new(|cx| DriveKeyForm::new(app.downgrade(), "biz1".into(), "Cobros del Este".into(), start, window, cx));
+            form.update(cx, |f, _| f.checking = true);
+            let copy = RecoveryCode::from_secret(*new.secret());
+            app.update(cx, |app, cx| app.rotate_drive_key("biz1", copy, form.downgrade(), window, cx)).expect("started");
+            form
+        })
+    }
+
+    /// This PC's key in use, the new one waiting, and the old ones.
+    type Kept = (Option<[u8; 16]>, Option<[u8; 16]>, Vec<[u8; 16]>);
+
+    fn secrets() -> Kept {
+        use crate::sync::vault;
+        (
+            vault::drive_code("biz1").map(|c| *c.secret()),
+            vault::next_drive_code("biz1").map(|c| *c.secret()),
+            vault::old_drive_codes("biz1").unwrap().iter().map(|c| *c.secret()).collect(),
+        )
+    }
+
+    /// A new key: the cloud must name this PC's key, the new one is set over
+    /// that generation and kept only once the cloud names it. This PC keeps
+    /// the old key for older copies before the cloud hears of the new one;
+    /// a refusal (`stale`: another PC first) or another key named changes
+    /// nothing, and the new key doesn't wait.
+    #[gpui::test]
+    fn a_new_key_is_set_over_this_pcs_and_the_old_one_kept(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        let (old, new) = (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]));
+        let (mine, next) = (old.key("biz1").id(), new.key("biz1").id());
+        let names = |k: &str, g: u64| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": g }));
+        // (what the cloud names first, the answer to setting it, in use?,
+        // said, the old keys after: a new key the cloud may have heard of
+        // goes with them, never lost)
+        let other = "ffffffffffff";
+        let cases = [
+            (names(&mine, 3), Some(Outcome::Accepted(serde_json::json!({ "generation": 4 }))), true, "", vec![[7; 16]]),
+            (names(&mine, 3), Some(Outcome::Refused(serde_json::json!({ "code": "stale" }))), false, "didn't take", vec![[7; 16], [8; 16]]),
+            (names(other, 5), None, false, "Another PC", vec![[7; 16]]),
+            (Outcome::NoAnswer, None, false, "connection", vec![[7; 16]]),
+        ];
+        for (first, set, in_use, said, olds) in cases {
+            crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+            let form = rotate(&app, cx, &new);
+            assert_eq!(secrets(), (Some([7; 16]), Some([8; 16]), vec![[7; 16]]), "both kept before the cloud hears");
+            assert!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().drive.rotating));
+            let ask = key_ask(&mut handed).expect("the key in use is asked first");
+            assert_eq!(ask.mutation, "driveKeys:active");
+            ask.reply.send(first.clone()).unwrap();
+            cx.run_until_parked();
+            if let Some(set) = set {
+                let call = handed.next_call().expect("set over the generation named");
+                assert_eq!(call.mutation, "driveKeys:setActive");
+                assert_eq!(call.args, serde_json::json!({ "businessId": "biz1", "keyId": next, "expectedGeneration": 3 }));
+                call.reply.send(set).unwrap();
+                cx.run_until_parked();
+            }
+            if in_use {
+                let again = key_ask(&mut handed).expect("asked again");
+                assert_eq!(again.mutation, "driveKeys:active");
+                again.reply.send(names(&next, 4)).unwrap();
+                cx.run_until_parked();
+                assert_eq!(secrets(), (Some([8; 16]), None, vec![[7; 16]]), "the new key in use, the old one kept");
+                let backup = key_ask(&mut handed).expect("a backup with the new key");
+                assert_eq!(backup.mutation, "driveKeys:active");
+                assert!(cx.update(|window, cx| !window.has_active_dialog(cx)));
+            } else {
+                assert!(handed.next_call().is_none(), "{first:?}");
+                assert_eq!(secrets(), (Some([7; 16]), None, olds), "{first:?}");
+                let error = cx.update(|_, cx| form.read(cx).error.clone());
+                assert!(error.as_deref().is_some_and(|e| e.contains(said)), "{error:?}");
+            }
+            assert!(!cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().drive.rotating));
+            for forget in [
+                crate::sync::vault::forget_drive_code,
+                crate::sync::vault::forget_next_drive_code,
+                crate::sync::vault::forget_old_drive_codes,
+            ] {
+                forget("biz1");
+            }
+        }
+    }
+
+    /// No answer to setting the new key: it may have been set, so it waits
+    /// on this PC, and the next backup check settles it by the cloud's word
+    /// alone: named, it is this PC's key; another named, it is dropped.
+    #[gpui::test]
+    fn an_unanswered_new_key_waits_and_the_next_check_settles_it(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        let (old, new) = (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]));
+        let (mine, next) = (old.key("biz1").id(), new.key("biz1").id());
+        let names = |k: &str| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": 4 }));
+        for (named, in_use) in [(next.clone(), true), (mine.clone(), false)] {
+            crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+            let form = rotate(&app, cx, &new);
+            key_ask(&mut handed).unwrap().reply.send(names(&mine)).unwrap();
+            cx.run_until_parked();
+            drop(handed.next_call().expect("set").reply);
+            cx.run_until_parked();
+            assert_eq!(secrets(), (Some([7; 16]), Some([8; 16]), vec![[7; 16]]), "waits");
+            let error = cx.update(|_, cx| form.read(cx).error.clone());
+            assert!(error.as_deref().is_some_and(|e| e.contains("hasn't confirmed")), "{error:?}");
+            // Another new key meanwhile: refused while this one waits.
+            cx.update(|window, cx| {
+                let f = cx.new(|cx| {
+                    crate::ui::forms::drive_key::DriveKeyForm::new(
+                        app.downgrade(),
+                        "biz1".into(),
+                        "x".into(),
+                        crate::ui::forms::drive_key::Start::Current,
+                        window,
+                        cx,
+                    )
+                });
+                let refused =
+                    app.update(cx, |app, cx| app.rotate_drive_key("biz1", RecoveryCode::from_secret([9; 16]), f.downgrade(), window, cx));
+                assert!(refused.unwrap_err().contains("still waiting"));
+                app.update(cx, |app, cx| app.drive_backup(false, window, cx));
+            });
+            let check = key_ask(&mut handed).expect("the backup check");
+            check.reply.send(names(&named)).unwrap();
+            cx.run_until_parked();
+            if in_use {
+                assert_eq!(secrets(), (Some([8; 16]), None, vec![[7; 16]]), "settled: the new key");
+                let again = key_ask(&mut handed).expect("checked again with the new key");
+                assert_eq!(again.mutation, "driveKeys:active");
+            } else {
+                assert_eq!(secrets(), (Some([7; 16]), None, vec![[7; 16], [8; 16]]), "settled: not in use, kept with the old keys");
+                let (_, error) = drive_error_now(&app, cx);
+                assert_eq!(error, None, "the copy goes with this PC's key (no Google here)");
+            }
+            for forget in [
+                crate::sync::vault::forget_drive_code,
+                crate::sync::vault::forget_next_drive_code,
+                crate::sync::vault::forget_old_drive_codes,
+            ] {
+                forget("biz1");
+            }
+        }
+    }
+
+    /// A new key the cloud may have heard of is never lost: a retry after
+    /// no answer, refused because the first set landed meanwhile, keeps it
+    /// with the old keys. The Owner's role changing mid-way stops it with
+    /// the key still waiting; a full list of old keys refuses a new one
+    /// before anything changes.
+    #[gpui::test]
+    fn a_new_key_is_never_lost_on_a_retry_a_role_change_or_a_full_list(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        let (old, new) = (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]));
+        let mine = old.key("biz1").id();
+        let names = |k: &str| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": 3 }));
+        // A retry, refused `stale`: the first try's set landed late.
+        crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        rotate(&app, cx, &new);
+        key_ask(&mut handed).unwrap().reply.send(names(&mine)).unwrap();
+        cx.run_until_parked();
+        drop(handed.next_call().expect("set").reply);
+        cx.run_until_parked();
+        let form = rotate(&app, cx, &new);
+        key_ask(&mut handed).unwrap().reply.send(names(&mine)).unwrap();
+        cx.run_until_parked();
+        handed.next_call().expect("set again").reply.send(Outcome::Refused(serde_json::json!({ "code": "stale" }))).unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| form.read(cx).error.clone()).is_some_and(|e| e.contains("didn't take")));
+        assert_eq!(secrets(), (Some([7; 16]), None, vec![[7; 16], [8; 16]]), "kept with the old keys");
+        for forget in
+            [crate::sync::vault::forget_drive_code, crate::sync::vault::forget_next_drive_code, crate::sync::vault::forget_old_drive_codes]
+        {
+            forget("biz1");
+        }
+        // No longer the Owner while the cloud answers: stopped, the new key
+        // still waiting for the next check.
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = RecoveryCode::from_secret([9; 16]);
+        crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        let form = rotate(&app, cx, &fresh);
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                let mut b = replica::tests::book();
+                b["me"]["role"] = serde_json::json!("admin");
+                app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+            })
+        });
+        key_ask(&mut handed).unwrap().reply.send(names(&mine)).unwrap();
+        cx.run_until_parked();
+        assert!(handed.next_call().is_none(), "nothing set");
+        assert!(cx.update(|_, cx| form.read(cx).error.clone()).is_some_and(|e| e.contains("changed meanwhile")));
+        assert_eq!(secrets().1, Some([9; 16]), "still waiting");
+        for forget in
+            [crate::sync::vault::forget_drive_code, crate::sync::vault::forget_next_drive_code, crate::sync::vault::forget_old_drive_codes]
+        {
+            forget("biz1");
+        }
+        // 100 old keys kept: refused before anything changes.
+        let dir = tempfile::tempdir().unwrap();
+        crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+        for n in 0..crate::sync::vault::OLD_MAX as u8 {
+            let mut secret = [1u8; 16];
+            secret[0] = n;
+            crate::sync::vault::keep_old_drive_code("biz1", &RecoveryCode::from_secret(secret)).unwrap();
+        }
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        let refused = cx.update(|window, cx| {
+            let f = cx.new(|cx| {
+                crate::ui::forms::drive_key::DriveKeyForm::new(
+                    app.downgrade(),
+                    "biz1".into(),
+                    "x".into(),
+                    crate::ui::forms::drive_key::Start::Current,
+                    window,
+                    cx,
+                )
+            });
+            app.update(cx, |app, cx| app.rotate_drive_key("biz1", RecoveryCode::from_secret([8; 16]), f.downgrade(), window, cx))
+        });
+        assert!(refused.unwrap_err().contains("100 old"));
+        let (kept, waiting, olds) = secrets();
+        assert_eq!((kept, waiting, olds.len()), (Some([7; 16]), None, crate::sync::vault::OLD_MAX));
+        assert!(key_ask(&mut handed).is_none(), "the cloud isn't asked");
+    }
+
+    /// Another PC made a new key: this PC's uploads pause and the card
+    /// offers to enter it. The key the cloud names, typed in and named
+    /// again, replaces this PC's, which is kept for older copies; backups
+    /// go on with it.
+    #[gpui::test]
+    fn a_paused_pc_takes_the_new_key_and_keeps_its_old_one(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        use crate::ui::forms::drive_key::{DriveKeyForm, Source, Start};
+        let (old, new) = (RecoveryCode::from_secret([7; 16]), RecoveryCode::from_secret([8; 16]));
+        let next = new.key("biz1").id();
+        let names = |k: &str| Outcome::Accepted(serde_json::json!({ "keyId": k, "generation": 4 }));
+        crate::sync::vault::save_drive_code("biz1", &old).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+        cx.update(|window, cx| app.update(cx, |app, cx| app.drive_backup(false, window, cx)));
+        key_ask(&mut handed).unwrap().reply.send(names(&next)).unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| app.read(cx).drive_other_key()), "paused, and the card offers the new key");
+        // "Enter the new recovery key": the cloud is asked which.
+        cx.update(|window, cx| app.update(cx, |app, cx| app.set_up_drive_key(window, cx)));
+        key_ask(&mut handed).unwrap().reply.send(names(&next)).unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the new key is asked for");
+        cx.update(|window, cx| window.close_dialog(cx));
+        let form = cx.update(|window, cx| {
+            let start = Start::Enter { key_id: next.clone(), from: Source::Replace };
+            let form = cx.new(|cx| DriveKeyForm::new(app.downgrade(), "biz1".into(), "Cobros del Este".into(), start, window, cx));
+            let typed = form.read(cx).typed.clone();
+            typed.update(cx, |s, cx| s.set_value(new.shown(), window, cx));
+            form.update(cx, |f, cx| f.submit(window, cx));
+            form
+        });
+        let ask = key_ask(&mut handed).expect("named again before it is kept");
+        assert_eq!(secrets(), (Some([7; 16]), None, vec![]), "nothing yet");
+        ask.reply.send(names(&next)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| form.read(cx).error.clone()), None);
+        assert_eq!(secrets(), (Some([8; 16]), None, vec![[7; 16]]), "the new key in use, the old one kept");
+        assert!(!cx.update(|_, cx| app.read(cx).drive_other_key()));
+        let backup = key_ask(&mut handed).expect("a backup with the new key");
+        assert_eq!(backup.mutation, "driveKeys:active");
+    }
+
+    /// Windows Hello's answer before a new key: confirmed, the new key is
+    /// shown; not set up, the current key is asked for; cancelled or
+    /// refused, nothing opens.
+    #[gpui::test]
+    fn a_new_key_needs_windows_hello_or_the_current_key(cx: &mut gpui::TestAppContext) {
+        use crate::sync::vault::Confirmed;
+        crate::sync::vault::save_drive_code("biz1", &crate::sync::encrypted::RecoveryCode::from_secret([7; 16])).unwrap();
+        for (answer, opens) in [(Confirmed::Yes, true), (Confirmed::NotSetUp, true), (Confirmed::Cancelled, false), (Confirmed::No, false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, _handed) = owner_with_cloud(cx, dir.path(), "on");
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| app.rotation_confirmed("biz1".into(), "Cobros del Este".into(), answer.clone(), window, cx))
+            });
+            assert_eq!(cx.update(|window, cx| window.has_active_dialog(cx)), opens, "{answer:?}");
+        }
+        // Backups off, or not the Owner: nothing, whatever Hello said.
+        for (role, chosen) in [("owner", "off"), ("admin", "on")] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, _handed) = owner_with_cloud(cx, dir.path(), chosen);
+            if role == "admin" {
+                cx.update(|_, cx| {
+                    app.update(cx, |app, _| {
+                        let mut b = replica::tests::book();
+                        b["me"]["role"] = serde_json::json!("admin");
+                        app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+                    })
+                });
+            }
+            cx.update(|window, cx| app.update(cx, |app, cx| app.rotation_confirmed("biz1".into(), "x".into(), Confirmed::Yes, window, cx)));
+            assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "{role} {chosen}");
+        }
     }
 
     /// `linked_app` with `role`, keeping the stand-in cloud.

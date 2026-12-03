@@ -6,6 +6,11 @@
 //! The key to enter (B3 Q9 5b) is the one the cloud names for the business,
 //! and only that one is taken; with none named yet, the one the copies in
 //! Drive name, taken only once it opens one of them (`VzApp::check_drive_key`).
+//!
+//! A new key (5b-4): after Windows Hello, or the current key typed where
+//! Hello isn't set up, the new key is shown and two groups typed back like
+//! any new key; then `VzApp::rotate_drive_key` sets it with the cloud. A PC
+//! whose key the cloud no longer names enters the new one (`Source::Replace`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -32,6 +37,11 @@ pub enum Start {
     Unreadable,
     /// The key kept on this PC, after Windows Hello.
     Reveal(RecoveryCode),
+    /// A new key to replace the business's, after Windows Hello.
+    Rotate(RecoveryCode),
+    /// A new key to replace the business's, where Windows Hello isn't set
+    /// up: the current key is typed first.
+    Current,
 }
 
 /// Who named the key to enter.
@@ -43,6 +53,9 @@ pub enum Source {
     /// The newest copies in Drive, with none named by the cloud yet: taken
     /// only once it opens one of them.
     Drive,
+    /// The cloud, naming a new key made on another PC: this PC's key is
+    /// replaced (and kept to open older copies).
+    Replace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +65,8 @@ pub enum Step {
     Enter,
     Warn,
     Reveal,
+    /// The current key, typed in before a new one is made.
+    Current,
 }
 
 pub struct DriveKeyForm {
@@ -62,8 +77,11 @@ pub struct DriveKeyForm {
     /// The key id to enter, and who named it.
     key_id: Option<String>,
     from: Option<Source>,
-    /// Checking the key entered: with the cloud, or by opening a copy.
+    /// Checking the key entered: with the cloud, or by opening a copy; or
+    /// setting a new key with the cloud.
     pub checking: bool,
+    /// Making a new key to replace the business's.
+    rotating: bool,
     /// The two groups to type back.
     asks: (usize, usize),
     pub step: Step,
@@ -166,11 +184,13 @@ impl DriveKeyForm {
                 })
             })
             .collect();
+        let rotating = matches!(start, Start::Rotate(_) | Start::Current);
         let (step, code, key_id, from) = match start {
-            Start::New(code) => (Step::Show, Some(code), None, None),
+            Start::New(code) | Start::Rotate(code) => (Step::Show, Some(code), None, None),
             Start::Enter { key_id, from } => (Step::Enter, None, Some(key_id), Some(from)),
             Start::Unreadable => (Step::Warn, None, None, None),
             Start::Reveal(code) => (Step::Reveal, Some(code), None, None),
+            Start::Current => (Step::Current, None, None, None),
         };
         Self {
             app,
@@ -180,6 +200,7 @@ impl DriveKeyForm {
             key_id,
             from,
             checking: false,
+            rotating,
             asks: (1, 2),
             step,
             first,
@@ -192,11 +213,13 @@ impl DriveKeyForm {
 
     pub fn title(&self) -> &'static str {
         match self.step {
+            Step::Show if self.rotating => t("Your new recovery key", "Tu clave de recuperación nueva"),
             Step::Show => t("Your recovery key", "Tu clave de recuperación"),
             Step::Confirm => t("Check your recovery key", "Comprueba tu clave de recuperación"),
             Step::Enter => t("Enter your recovery key", "Escribe tu clave de recuperación"),
             Step::Warn => t("Make a new recovery key?", "¿Crear una clave de recuperación nueva?"),
             Step::Reveal => t("Recovery key", "Clave de recuperación"),
+            Step::Current => t("Make a new recovery key", "Crear una clave de recuperación nueva"),
         }
     }
 
@@ -204,7 +227,7 @@ impl DriveKeyForm {
     pub fn first_input(&self) -> Option<&Entity<InputState>> {
         match self.step {
             Step::Confirm => Some(&self.first),
-            Step::Enter => Some(&self.typed),
+            Step::Enter | Step::Current => Some(&self.typed),
             _ => None,
         }
     }
@@ -249,7 +272,75 @@ impl DriveKeyForm {
             return cx.notify();
         }
         let code = self.code.take().expect("checked above");
+        if self.rotating {
+            return self.rotate(code, window, cx);
+        }
         self.keep(code, window, cx);
+    }
+
+    /// The current key, typed where Windows Hello isn't set up: if it is
+    /// this PC's, the new key is made and shown.
+    fn check_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = match typed_code(&super::value(&self.typed, cx)) {
+            Ok(code) => code,
+            Err(why) => {
+                self.error = Some(why.to_string());
+                return cx.notify();
+            }
+        };
+        let business = self.business.clone();
+        match self.app.update(cx, |app, _| app.current_drive_key(&business, &code)) {
+            Ok(Ok(())) => {
+                self.typed.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                self.make_new(window, cx);
+            }
+            Ok(Err(why)) => {
+                self.error = Some(why);
+                cx.notify();
+            }
+            Err(_) => window.close_dialog(cx),
+        }
+    }
+
+    /// The new key, checked by the Owner: set with the cloud
+    /// (`VzApp::rotate_drive_key`); `rotated` hears how it went.
+    fn rotate(&mut self, code: RecoveryCode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.checking {
+            self.code = Some(code);
+            return;
+        }
+        let copy = RecoveryCode::from_secret(*code.secret());
+        self.code = Some(code);
+        let form = cx.entity().downgrade();
+        let business = self.business.clone();
+        match self.app.update(cx, |app, cx| app.rotate_drive_key(&business, copy, form, window, cx)) {
+            Ok(Ok(())) => {
+                self.checking = true;
+                self.error = None;
+            }
+            Ok(Err(why)) => self.error = Some(why),
+            Err(_) => return window.close_dialog(cx),
+        }
+        cx.notify();
+    }
+
+    /// How setting the new key ended: closed when it is in use; else why
+    /// not (the key stays shown to try again or to keep).
+    pub(crate) fn rotated(&mut self, result: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.checking) {
+            return;
+        }
+        match result {
+            Ok(()) => {
+                self.code = None;
+                for input in [&self.first, &self.second, &self.typed] {
+                    input.update(cx, |s, cx| s.set_value(String::new(), window, cx));
+                }
+                return window.close_dialog(cx);
+            }
+            Err(why) => self.error = Some(why),
+        }
+        cx.notify();
     }
 
     fn check_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,7 +406,11 @@ impl DriveKeyForm {
 
     fn keep(&mut self, code: RecoveryCode, window: &mut Window, cx: &mut Context<Self>) {
         let business = self.business.clone();
-        match self.app.update(cx, |app, cx| app.drive_key_kept(&business, &code, window, cx)) {
+        let replace = self.from == Some(Source::Replace);
+        let kept = self.app.update(cx, |app, cx| {
+            if replace { app.drive_key_replaced(&business, &code, window, cx) } else { app.drive_key_kept(&business, &code, window, cx) }
+        });
+        match kept {
             Ok(Ok(())) => {
                 // What was typed of the key goes with the dialog.
                 for input in [&self.first, &self.second, &self.typed] {
@@ -340,6 +435,7 @@ impl DriveKeyForm {
             Step::Enter => self.check_entered(window, cx),
             Step::Warn => self.make_new(window, cx),
             Step::Reveal => window.close_dialog(cx),
+            Step::Current => self.check_current(window, cx),
         }
     }
 
@@ -404,6 +500,15 @@ impl Render for DriveKeyForm {
         );
         let banner = |error: Option<String>| super::error_banner(&p, &error);
         match self.step {
+            Step::Show if self.rotating => body
+                .child(say(tr!(
+                    "New backups of {name} in Google Drive will be encrypted with this new recovery key. This PC keeps the old key to open older backups. Other PCs pause their Drive backups until the new key is entered there.",
+                    "Las copias nuevas de {name} en Google Drive se cifrarán con esta clave de recuperación nueva. Esta PC guarda la clave vieja para abrir las copias anteriores. Las otras PC pausan sus copias en Drive hasta que se escriba ahí la clave nueva."
+                )))
+                .children(self.key_panel(cx))
+                .child(div().typeset(text::BODY).text_color(p.text).child(away))
+                .children(banner(error))
+                .child(footer(&p, t("I've saved it", "Ya la guardé"), !self.checking, false, submit)),
             Step::Show => body
                 .child(say(tr!(
                     "The copies of {name} in Google Drive are encrypted with this recovery key.",
@@ -424,6 +529,10 @@ impl Render for DriveKeyForm {
                         .child(grow_field(field(&p, &tr!("Group {a}", "Grupo {a}"), Input::new(&self.first), None, None)))
                         .child(grow_field(field(&p, &tr!("Group {b}", "Grupo {b}"), Input::new(&self.second), None, None))),
                 )
+                .children(
+                    self.checking
+                        .then(|| say(t("Setting the new key with the cloud…", "Poniendo la clave nueva con la nube…").to_string())),
+                )
                 .children(banner(error))
                 .child(footer_with(
                     &p,
@@ -431,19 +540,40 @@ impl Render for DriveKeyForm {
                         .ghost()
                         .small()
                         .label(t("Show the key again", "Ver la clave de nuevo"))
-                        .on_click(cx.listener(|this, _, w, cx| this.go(Step::Show, w, cx))),
-                    t("Turn on backups", "Activar las copias"),
-                    true,
-                    false,
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            if !this.checking {
+                                this.go(Step::Show, w, cx)
+                            }
+                        })),
+                    if self.rotating { t("Use the new key", "Usar la clave nueva") } else { t("Turn on backups", "Activar las copias") },
+                    !self.checking,
+                    self.checking,
                     submit,
                 ))
             }
-            Step::Enter if self.from == Some(Source::Cloud) => body
+            Step::Current => body
                 .child(say(
                     t(
-                        "This business's backups in Google Drive use a recovery key, set on another PC. Enter it so this PC's backups use it too.",
-                        "Las copias de este negocio en Google Drive usan una clave de recuperación, creada en otra PC. Escríbela para que las copias de esta PC también la usen.",
+                        "Windows Hello isn't set up on this PC. To make a new recovery key, type this business's current one.",
+                        "Windows Hello no está configurado en esta PC. Para crear una clave de recuperación nueva, escribe la actual de este negocio.",
                     )
+                    .to_string(),
+                ))
+                .child(field(&p, t("Current recovery key", "Clave de recuperación actual"), Input::new(&self.typed), None, error))
+                .child(footer(&p, t("Continue", "Continuar"), true, false, submit)),
+            Step::Enter if self.from != Some(Source::Drive) => body
+                .child(say(
+                    if self.from == Some(Source::Replace) {
+                        t(
+                            "This business's backups in Google Drive use a new recovery key now, made on another PC. Enter it so this PC's backups use it too. This PC keeps its old key to open older backups.",
+                            "Las copias de este negocio en Google Drive usan ahora una clave de recuperación nueva, creada en otra PC. Escríbela para que las copias de esta PC también la usen. Esta PC guarda su clave vieja para abrir las copias anteriores.",
+                        )
+                    } else {
+                        t(
+                            "This business's backups in Google Drive use a recovery key, set on another PC. Enter it so this PC's backups use it too.",
+                            "Las copias de este negocio en Google Drive usan una clave de recuperación, creada en otra PC. Escríbela para que las copias de esta PC también la usen.",
+                        )
+                    }
                     .to_string(),
                 ))
                 .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, error))
@@ -687,6 +817,57 @@ mod tests {
         cx.update(|window, cx| f.update(cx, |f, cx| f.checked(Ok(()), window, cx)));
         assert_eq!(vault::drive_code("b1").map(|c| *c.secret()), Some([4; 16]));
         assert!(backups_on(&app, cx));
+    }
+
+    /// B3 Q9 5b-4, where Windows Hello isn't set up: the current key is
+    /// typed first; then the new key is shown and two of its groups typed
+    /// back, and only then is it set with the cloud (the round with the
+    /// cloud: `a_new_key_is_set_over_this_pcs_and_the_old_one_kept`). A
+    /// failed try leaves the new key shown to try again.
+    #[gpui::test]
+    fn a_new_key_is_set_only_after_the_current_one_and_two_groups(cx: &mut TestAppContext) {
+        let (app, cx, _dir) = owner_app(cx, "owner");
+        let current = RecoveryCode::from_secret([2; 16]);
+        vault::save_drive_code("b1", &current).unwrap();
+        let f = form(&app, cx, Start::Current);
+        assert_eq!(cx.update(|_, cx| f.read(cx).step), Step::Current);
+        type_in(cx, &f, |f| &f.typed, &RecoveryCode::from_secret([3; 16]).shown());
+        submit(cx, &f);
+        let error = cx.update(|_, cx| f.read(cx).error.clone());
+        assert!(error.is_some_and(|e| e.contains("isn't this business's current")));
+        assert_eq!(cx.update(|_, cx| f.read(cx).step), Step::Current);
+        type_in(cx, &f, |f| &f.typed, &current.shown());
+        submit(cx, &f);
+        let (step, new, typed) = cx.update(|_, cx| {
+            let f = f.read(cx);
+            (f.step, f.code.as_ref().map(|c| *c.secret()), crate::ui::forms::value(&f.typed, cx))
+        });
+        assert_eq!(step, Step::Show);
+        assert!(typed.is_empty(), "the current key typed goes");
+        let new = new.expect("a new key shown");
+        assert_ne!(new, [2; 16]);
+        submit(cx, &f);
+        let code = RecoveryCode::from_secret(new);
+        let (a, b) = cx.update(|_, cx| f.read(cx).asks);
+        type_in(cx, &f, |f| &f.first, &code.group(a));
+        type_in(cx, &f, |f| &f.second, &code.group(b));
+        submit(cx, &f);
+        assert!(cx.update(|_, cx| f.read(cx).checking), "set with the cloud");
+        assert_eq!(vault::next_drive_code("b1").map(|c| *c.secret()), Some(new), "kept before the cloud hears");
+        assert_eq!(vault::old_drive_codes("b1").unwrap().iter().map(|c| *c.secret()).collect::<Vec<_>>(), vec![[2; 16]]);
+        assert_eq!(vault::drive_code("b1").map(|c| *c.secret()), Some([2; 16]), "not in use yet");
+        // A second press while it waits does nothing more.
+        submit(cx, &f);
+        assert!(cx.update(|_, cx| f.read(cx).checking));
+        cx.update(|window, cx| f.update(cx, |f, cx| f.rotated(Err("refused".into()), window, cx)));
+        let (checking, error, shown) = cx.update(|_, cx| {
+            let f = f.read(cx);
+            (f.checking, f.error.clone(), f.code.as_ref().map(|c| *c.secret()))
+        });
+        assert_eq!((checking, error.as_deref(), shown), (false, Some("refused"), Some(new)));
+        // An answer nobody waits for does nothing.
+        cx.update(|window, cx| f.update(cx, |f, cx| f.rotated(Ok(()), window, cx)));
+        assert_eq!(cx.update(|_, cx| f.read(cx).code.as_ref().map(|c| *c.secret())), Some(new));
     }
 
     /// B3 Q9 5b, the owner's choice A: with no key named by the cloud, a
