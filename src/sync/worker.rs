@@ -323,6 +323,12 @@ fn to_convex(v: serde_json::Value) -> Value {
 /// How long to wait for the cloud's answer to a change.
 const ANSWER: Duration = Duration::from_secs(25);
 
+/// The log line for a client's photo the cloud didn't save: the answer's code
+/// only, never the reply's body (S7).
+fn photo_not_saved(mutation: &str, done: &Outcome) -> String {
+    format!("sync: the photo change after {mutation} wasn't saved: {}", super::refusal::code_only(done))
+}
+
 /// Sends one change. A photo or logo goes to the cloud's file storage first
 /// (`upload` in the arguments); the mutation then names the stored file.
 /// Until the mutation itself is sent nothing has changed in the cloud, so a
@@ -354,7 +360,7 @@ async fn send_change(mut client: ConvexClient, mutation: &str, mut args: serde_j
             None => call(&mut client, "clients:removePhoto", serde_json::json!({ "businessId": business, "clientId": client_id })).await,
         };
         if !matches!(done, Outcome::Accepted(_)) {
-            log::info!("sync: the photo change after {mutation} wasn't saved: {done:?}");
+            log::info!("{}", photo_not_saved(mutation, &done));
             // The client is saved; the app says the photo needs doing again.
             result["photoNotSaved"] = true.into();
         }
@@ -831,6 +837,19 @@ mod tests {
 
     // An address with no scheme: ureq refuses it before any network call and its own text repeats it.
     const SECRET_URL: &str = "/storage/SECRETKEY?token=SECRETTOKEN";
+
+    /// S7: a client's photo the cloud didn't save is logged by the answer's
+    /// code only, never the reply's body (names, figures).
+    #[test]
+    fn a_photo_not_saved_is_logged_without_the_clouds_reply() {
+        let reply =
+            Outcome::Refused(serde_json::json!({ "code": "invalid", "reason": "photo", "name": "Maria Lopez", "available": 123456 }));
+        assert_eq!(photo_not_saved("clients:create", &reply), "sync: the photo change after clients:create wasn't saved: refused: invalid");
+        assert_eq!(
+            photo_not_saved("clients:update", &Outcome::NoAnswer),
+            "sync: the photo change after clients:update wasn't saved: no answer"
+        );
+    }
 
     fn a_change() -> Queued {
         let op = super::super::change::Op { mutation: "loans:create", args: serde_json::json!({ "principal": 100 }) };
