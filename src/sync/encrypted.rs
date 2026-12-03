@@ -53,7 +53,7 @@ const CRC_POLY: u32 = 0x9;
 const CRC_MASK: u32 = 0xF_FFFF;
 
 /// Overwrites secret bytes before their memory is given back.
-fn wipe(bytes: &mut [u8]) {
+pub(crate) fn wipe(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: `b` is a valid, aligned `&mut u8`; the write is volatile so
         // the compiler can't drop it as a dead store.
