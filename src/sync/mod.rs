@@ -17,6 +17,7 @@
 pub mod auth;
 pub mod change;
 pub mod drive;
+pub mod drive_keys;
 pub mod encrypted;
 pub mod figures;
 mod google_page;

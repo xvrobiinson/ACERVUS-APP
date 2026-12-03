@@ -429,6 +429,8 @@
 "Good evening":["Bon nochi","Goedenavond"],
 "Good morning":["Bon dia","Goedemorgen"],
 "Good night":["Bon nochi","Goedenacht"],
+"Google Drive backups are paused on this PC: this business uses another recovery key now, set on another PC. Back up from that PC for now; copies on this PC go on.":["E kopianan na Google Drive ta pousá den e PC aki: e negoshi aki ta usa awor otro yabi di rekuperashon, traha riba otro PC. Pa awor traha kopia for di e otro PC ei; e kopianan riba e PC aki ta sigui.", "Back-ups naar Google Drive zijn gepauzeerd op deze pc: dit bedrijf gebruikt nu een andere herstelsleutel, gemaakt op een andere pc. Maak voorlopig back-ups vanaf die pc; kopieën op deze pc gaan door."],
+"Google Drive backups are paused: the cloud couldn't confirm this business's recovery key. The app tries again later; copies on this PC go on.":["E kopianan na Google Drive ta pousá: e nube no por a konfirmá e yabi di rekuperashon di e negoshi aki. E app ta purba atrobe despues; e kopianan riba e PC aki ta sigui.", "Back-ups naar Google Drive zijn gepauzeerd: de cloud kon de herstelsleutel van dit bedrijf niet bevestigen. De app probeert het later opnieuw; kopieën op deze pc gaan door."],
 "Google Drive isn't connected. Turn Drive backups on again.":["Google Drive no ta konektá. Aktivá kopianan na Drive atrobe.","Google Drive is niet verbonden. Zet Drive-back-ups opnieuw aan."],
 "Google Drive refused the backup":["Google Drive a rechasá e kopia","Google Drive heeft de back-up geweigerd"],
 "Google is connected":["Google ta konektá","Google is verbonden"],

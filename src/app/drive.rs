@@ -10,7 +10,10 @@
 //! Every copy is encrypted before it leaves (B3 Q9) with the business's
 //! recovery code kept on this PC (`vault::drive_code`). Without it nothing
 //! goes up: backups that were on before encryption pause until the Owner
-//! sets one up.
+//! sets one up. Before every upload the cloud is asked which key the
+//! business uses now (`sync::drive_keys`, B3 Q9 5b): a copy goes up only
+//! when it names this PC's; with none named yet, this PC's is registered
+//! first. Otherwise Drive uploads pause; the daily copy on the PC goes on.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -23,7 +26,9 @@ use super::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
 use crate::sync::drive::{self, CopiesKey, DriveError, Uploaded};
+use crate::sync::drive_keys::{self, Step, Verdict};
 use crate::sync::encrypted::{self, BackupKey, Encrypted, Made, RecoveryCode};
+use crate::sync::outbox::Outcome;
 use crate::sync::vault::{self, Confirmed};
 use crate::sync::wire::Need;
 use crate::tr;
@@ -62,6 +67,9 @@ pub(crate) struct Drive {
     pub(crate) confirming: bool,
     /// Listing or moving old plain copies to Drive's trash.
     pub(crate) trashing: bool,
+    /// Counts the key checks begun (B3 Q9 5b): an answer for an older one
+    /// (signed out and in meanwhile) is dropped.
+    flow: u64,
     /// Whether this PC has the recovery code of the business named here, so
     /// the Drive card doesn't ask Credential Manager each time it's drawn.
     /// Cleared when a code is kept or forgotten (`drive_code_changed`).
@@ -574,7 +582,113 @@ impl VzApp {
             }
             return cx.notify();
         };
+        // B3 Q9 5b: the cloud says which key the business uses now, before
+        // anything is made.
+        let mine = code.key(&business).id();
+        drop(code);
+        let books = self.store.path().to_path_buf();
+        // Not signed in: nothing to ask, nothing goes.
+        let Some(answer) = self.cloud_query(drive_keys::ACTIVE, serde_json::json!({ "businessId": business })) else { return };
+        self.key_asked(answer, Step::Check, quiet, business, mine, books, window, cx);
+    }
+
+    /// Waits for the cloud's answer at `step`, then goes on with
+    /// `key_checked`. Uploads stay blocked meanwhile.
+    #[allow(clippy::too_many_arguments)]
+    fn key_asked(
+        &mut self,
+        answer: futures::channel::oneshot::Receiver<Outcome>,
+        step: Step,
+        quiet: bool,
+        business: String,
+        mine: String,
+        books: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.flow += 1;
+        let flow = c.drive.flow;
+        c.drive.uploading = true;
+        c.drive.last_try = Some(Instant::now());
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
+            let verdict = drive_keys::after(step, &outcome, &mine);
+            let _ = this.update_in(cx, |app, window, cx| app.key_checked(flow, verdict, quiet, &business, &mine, &books, window, cx));
+        })
+        .detach();
+    }
+
+    /// Acts on what the cloud said about the key in check `flow`, if it is
+    /// still the latest and the same books, business, key and Owner are
+    /// still here (and, for the daily copy, backups are still on); returns
+    /// what it did.
+    #[allow(clippy::too_many_arguments)]
+    fn key_checked(
+        &mut self,
+        flow: u64,
+        verdict: Verdict,
+        quiet: bool,
+        business: &str,
+        mine: &str,
+        books: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Checked {
+        let Some(c) = &mut self.cloud else { return Checked::Dropped };
+        // An older check's answer: the newer one owns `uploading`.
+        if c.drive.flow != flow {
+            return Checked::Dropped;
+        }
+        c.drive.uploading = false;
+        cx.notify();
+        let code = self.drive_code().filter(|(b, code)| b == business && code.key(b).id() == mine);
+        let here = self.drive_allowed() && self.store.path() == books && (!quiet || self.drive_on());
+        let Some((_, code)) = code.filter(|_| here) else { return Checked::Dropped };
+        let asked = match verdict {
+            Verdict::Upload => {
+                self.drive_upload(quiet, business.to_string(), code, window, cx);
+                return Checked::Upload;
+            }
+            Verdict::Register => Some((Step::Register, self.cloud_call(drive_keys::SET_ACTIVE, drive_keys::first_key(business, mine)))),
+            Verdict::Confirm => Some((Step::Confirm, self.cloud_query(drive_keys::ACTIVE, serde_json::json!({ "businessId": business })))),
+            _ => None,
+        };
+        if let Some((step, answer)) = asked {
+            let Some(answer) = answer else { return Checked::Dropped };
+            self.key_asked(answer, step, quiet, business.to_string(), mine.to_string(), books.to_path_buf(), window, cx);
+            return Checked::Asked(step);
+        }
+        let pause = match verdict {
+            Verdict::Offline => DriveError::Offline.to_string(),
+            Verdict::OtherKey => t(
+                "Google Drive backups are paused on this PC: this business uses another recovery key now, set on another PC. Back up from that PC for now; copies on this PC go on.",
+                "Las copias a Google Drive están en pausa en esta PC: este negocio usa ahora otra clave de recuperación, creada en otra PC. Por ahora copia desde esa PC; las copias en esta PC siguen.",
+            )
+            .to_string(),
+            _ => t(
+                "Google Drive backups are paused: the cloud couldn't confirm this business's recovery key. The app tries again later; copies on this PC go on.",
+                "Las copias a Google Drive están en pausa: la nube no pudo confirmar la clave de recuperación de este negocio. La app lo intenta de nuevo más tarde; las copias en esta PC siguen.",
+            )
+            .to_string(),
+        };
+        log::warn!("Drive backup paused: {verdict:?}");
+        let Some(c) = &mut self.cloud else { return Checked::Paused };
+        // The daily copy says it once; the card keeps saying it.
+        let again = c.drive.error.as_deref() == Some(pause.as_str());
+        c.drive.error = Some(pause.clone());
+        if !quiet || (verdict != Verdict::Offline && !again) {
+            self.notify_error(pause, window, cx);
+        }
+        Checked::Paused
+    }
+
+    /// Makes, encrypts and uploads the copy, once the cloud named this
+    /// PC's key.
+    fn drive_upload(&mut self, quiet: bool, business: String, code: RecoveryCode, window: &mut Window, cx: &mut Context<Self>) {
         let key = code.key(&business);
+        let Some(c) = &mut self.cloud else { return };
         let Some(stored) = vault::load(&c.endpoints.cloud) else { return };
         // A verified copy in the app's temp folder, read, deleted and
         // encrypted before anything is sent.
@@ -667,6 +781,17 @@ impl VzApp {
         }
         cx.notify();
     }
+}
+
+/// What `key_checked` did with the cloud's answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Checked {
+    Upload,
+    /// Asked the cloud again: registering, or confirming the registration.
+    Asked(Step),
+    Paused,
+    /// The books, business, key or Owner changed meanwhile: nothing.
+    Dropped,
 }
 
 /// Why the cloud gave no Google token, as a Drive failure.
@@ -797,6 +922,113 @@ mod tests {
                 assert_eq!(app.store.pref(ON).unwrap(), None);
                 assert!(!app.drive_on());
             })
+        });
+    }
+
+    /// Books of business `b1` kept with `role`.
+    fn books_of(dir: &std::path::Path, name: &str, role: &str) -> std::path::PathBuf {
+        let path = dir.join(name);
+        drop(Store::open(path.clone()).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, 'b1', 'Cobros del Este', 'America/Santo_Domingo', 'u1', ?1, '2026-11-04', '2026-11-04T12:00:00Z')",
+                [role],
+            )
+            .unwrap();
+        path
+    }
+
+    /// B3 Q9 5b: only the cloud naming this PC's key lets a copy go; no key
+    /// yet registers this PC's; anything else pauses Drive uploads with a
+    /// reason. An answer that arrives after the books, the business's key
+    /// or the Owner changed does nothing.
+    #[gpui::test]
+    fn a_copy_goes_only_when_the_cloud_names_this_pcs_key(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = books_of(dir.path(), "b1.db", "owner");
+        let admin = books_of(dir.path(), "b1-admin.db", "admin");
+        let code = RecoveryCode::generate().unwrap();
+        vault::save_drive_code("b1", &code).unwrap();
+        let mine = code.key("b1").id();
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(owner.clone()).unwrap());
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(Vec::new(), Vec::new(), window, cx);
+                app.cloud.as_mut().unwrap().linked = Some("b1".into());
+                assert!(app.drive_allowed());
+                // Answering the check `back` checks ago; `daily` for the
+                // daily copy, else Back up now.
+                let mut answer = |app: &mut VzApp, back: u64, daily: bool, verdict: Verdict, mine: &str, books: &std::path::Path| {
+                    let c = app.cloud.as_mut().unwrap();
+                    c.drive.error = None;
+                    let flow = c.drive.flow - back;
+                    let did = app.key_checked(flow, verdict, daily, "b1", mine, books, window, cx);
+                    (did, app.cloud.as_ref().unwrap().drive.error.clone())
+                };
+                assert_eq!(answer(app, 0, false, Verdict::Upload, &mine, &owner), (Checked::Upload, None));
+                assert_eq!(answer(app, 0, false, Verdict::Register, &mine, &owner).0, Checked::Asked(Step::Register));
+                assert!(app.cloud.as_ref().unwrap().drive.uploading, "waits for the registration");
+                assert_eq!(answer(app, 0, false, Verdict::Confirm, &mine, &owner).0, Checked::Asked(Step::Confirm));
+                assert!(app.cloud.as_ref().unwrap().drive.uploading, "waits for the confirmation");
+                // An older check's answer: dropped, and the newer check still
+                // holds uploads.
+                assert_eq!(answer(app, 1, false, Verdict::Upload, &mine, &owner), (Checked::Dropped, None));
+                assert!(app.cloud.as_ref().unwrap().drive.uploading);
+                // The daily copy, with backups turned off meanwhile: nothing.
+                assert!(!app.drive_on());
+                assert_eq!(answer(app, 0, true, Verdict::Upload, &mine, &owner), (Checked::Dropped, None));
+                assert!(!app.cloud.as_ref().unwrap().drive.uploading);
+                let (did, said) = answer(app, 0, false, Verdict::OtherKey, &mine, &owner);
+                assert_eq!(did, Checked::Paused);
+                assert!(said.unwrap().contains("another recovery key"));
+                assert!(!app.cloud.as_ref().unwrap().drive.uploading);
+                let (did, said) = answer(app, 0, false, Verdict::Unchecked, &mine, &owner);
+                assert_eq!(did, Checked::Paused);
+                assert!(said.unwrap().contains("couldn't confirm"));
+                assert_eq!(
+                    answer(app, 0, false, Verdict::Offline, &mine, &owner),
+                    (Checked::Paused, Some(DriveError::Offline.to_string()))
+                );
+                // Asked for another key than this PC's now: nothing.
+                assert_eq!(answer(app, 0, false, Verdict::Upload, "ffffffffffff", &owner), (Checked::Dropped, None));
+                // Other books opened meanwhile: nothing.
+                assert_eq!(answer(app, 0, false, Verdict::Upload, &mine, &admin), (Checked::Dropped, None));
+                // No longer the Owner: nothing.
+                app.store = Store::open(admin.clone()).unwrap();
+                assert!(!app.drive_allowed());
+                assert_eq!(answer(app, 0, false, Verdict::Upload, &mine, &admin), (Checked::Dropped, None));
+                assert_eq!(answer(app, 0, false, Verdict::Register, &mine, &admin), (Checked::Dropped, None));
+                // The code forgotten on this PC: nothing.
+                app.store = Store::open(owner.clone()).unwrap();
+                vault::forget_drive_code("b1");
+                assert_eq!(answer(app, 0, false, Verdict::Upload, &mine, &owner), (Checked::Dropped, None));
+            })
+        });
+    }
+
+    /// Back up now with no answer from the cloud about the key: nothing goes,
+    /// uploads aren't left blocked, and the card says why.
+    #[gpui::test]
+    fn no_answer_about_the_key_sends_nothing_and_says_so(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = books_of(dir.path(), "b1.db", "owner");
+        vault::save_drive_code("b1", &RecoveryCode::generate().unwrap()).unwrap();
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(owner).unwrap());
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(Vec::new(), Vec::new(), window, cx);
+                app.cloud.as_mut().unwrap().linked = Some("b1".into());
+                app.drive_backup(false, window, cx);
+                assert!(app.cloud.as_ref().unwrap().drive.uploading, "waits for the cloud");
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let c = app.read(cx).cloud.as_ref().unwrap();
+            assert!(!c.drive.uploading);
+            assert_eq!(c.drive.error, Some(DriveError::Offline.to_string()));
+            assert_eq!(app.read(cx).store.pref(LAST).unwrap(), None, "nothing recorded as sent");
         });
     }
 
