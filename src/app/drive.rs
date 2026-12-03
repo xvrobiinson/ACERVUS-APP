@@ -26,13 +26,13 @@ use super::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
 use crate::sync::drive::{self, CopiesKey, DriveError, Uploaded};
-use crate::sync::drive_keys::{self, Step, Verdict};
+use crate::sync::drive_keys::{self, Active, Step, Verdict};
 use crate::sync::encrypted::{self, BackupKey, Encrypted, Made, RecoveryCode};
 use crate::sync::outbox::Outcome;
 use crate::sync::vault::{self, Confirmed};
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::forms::drive_key::Start;
+use crate::ui::forms::drive_key::{DriveKeyForm, Source, Start};
 
 /// "on" or "off" once the Owner chose for these books; unset is off (before
 /// W9 it followed the Google connection).
@@ -308,10 +308,57 @@ impl VzApp {
         self.drive_backup(false, window, cx);
     }
 
-    /// Looks in Drive for this business's copies: the key they were made
-    /// with is asked for, or, with none there, a new key is made and shown.
+    /// Asks the cloud which key the business's backups use (B3 Q9 5b): if
+    /// it names one, that key is asked for (and only it is taken); with
+    /// none named yet, Drive is looked in (`look_in_drive`).
     fn set_up_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(link) = self.store.cloud_link().ok().flatten() else { return };
+        if self.cloud.as_ref().is_none_or(|c| c.drive.looking) {
+            return;
+        }
+        let args = serde_json::json!({ "businessId": link.business_id });
+        let Some(answer) = self.cloud_query(drive_keys::ACTIVE, args) else { return };
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.looking = true;
+        c.drive.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
+            let _ = this.update_in(cx, |app, window, cx| app.drive_key_named(link.business_id, link.business_name, outcome, window, cx));
+        })
+        .detach();
+    }
+
+    fn drive_key_named(&mut self, business: String, name: String, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
+        let allowed = self.drive_allowed();
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.looking = false;
+        cx.notify();
+        // Another business opened meanwhile, or not the Owner any more.
+        if !allowed || open.as_deref() != Some(&business) {
+            return;
+        }
+        let msg = match &outcome {
+            Outcome::Accepted(v) => match drive_keys::read_active(v) {
+                Some(Active::Key { key_id, .. }) => {
+                    return self.open_drive_key(business, name, Start::Enter { key_id, from: Source::Cloud }, window, cx);
+                }
+                Some(Active::NoneYet) => return self.look_in_drive(business, name, window, cx),
+                None => None,
+            },
+            Outcome::NoAnswer | Outcome::NotSent => Some(no_cloud().to_string()),
+            Outcome::Refused(_) => None,
+        };
+        let msg = msg.unwrap_or_else(|| not_confirmed().to_string());
+        c.drive.error = Some(msg.clone());
+        self.notify_error(msg, window, cx);
+    }
+
+    /// No key named by the cloud yet: looks in Drive for this business's
+    /// copies. The key they were made with is asked for (and must open one
+    /// before it is kept), or, with none there, a new key is made and shown.
+    fn look_in_drive(&mut self, business: String, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self.store.pref(FOLDER).ok().flatten();
         let Some(c) = &mut self.cloud else { return };
         if c.drive.looking {
@@ -319,19 +366,75 @@ impl VzApp {
         }
         let Some(stored) = vault::load(&c.endpoints.cloud) else { return };
         c.drive.looking = true;
-        c.drive.error = None;
         cx.notify();
         let ep = c.endpoints.clone();
-        let business = link.business_id.clone();
+        let id = business.clone();
         let task = cx.background_spawn(async move {
             let token = auth::google_token(&ep, &stored.session).map_err(drive_error)?;
-            drive::newest_key_id(&token, folder.as_deref(), &business)
+            drive::newest_key_id(&token, folder.as_deref(), &id)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |app, window, cx| app.drive_key_found(link.business_id, link.business_name, result, window, cx));
+            let _ = this.update_in(cx, |app, window, cx| app.drive_key_found(business, name, result, window, cx));
         })
         .detach();
+    }
+
+    /// Checks a typed key before it is kept; `form` hears how it went (`Ok`:
+    /// keep it). Named by the cloud: the cloud must still name it (another
+    /// PC may have made a new key while the dialog was open). Named only by
+    /// the copies in Drive, with none named by the cloud yet (the owner's
+    /// choice A, 2026-12-03): the business's newest copies are downloaded
+    /// and one must open with it into this business's books. A Drive file's
+    /// header alone never decides the key the cloud is then told about.
+    pub(crate) fn check_drive_key(
+        &mut self,
+        business: &str,
+        code: RecoveryCode,
+        from: Source,
+        form: WeakEntity<DriveKeyForm>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.drive_allowed() {
+            return Err(t(
+                "Only the business's Owner can back up to Google Drive.",
+                "Solo el dueño del negocio puede hacer copias en Google Drive.",
+            )
+            .to_string());
+        }
+        if self.store.cloud_link().ok().flatten().map(|l| l.business_id).as_deref() != Some(business) {
+            return Err(
+                t("Another business is open now. Nothing was changed.", "Ahora está abierto otro negocio. No se cambió nada.").to_string()
+            );
+        }
+        if from == Source::Cloud {
+            let mine = code.key(business).id();
+            let args = serde_json::json!({ "businessId": business });
+            let Some(answer) = self.cloud_query(drive_keys::ACTIVE, args) else { return Err(no_cloud().to_string()) };
+            cx.spawn_in(window, async move |_, cx| {
+                let result = still_named(&answer.await.unwrap_or(Outcome::NoAnswer), &mine);
+                let _ = form.update_in(cx, |f, window, cx| f.checked(result, window, cx));
+            })
+            .detach();
+            return Ok(());
+        }
+        let folder = self.store.pref(FOLDER).ok().flatten();
+        let stored = self.cloud.as_ref().and_then(|c| vault::load(&c.endpoints.cloud).map(|s| (c.endpoints.clone(), s)));
+        let Some((ep, stored)) = stored else { return Err(DriveError::Offline.to_string()) };
+        let business = business.to_string();
+        let dir = super::drive_restore::restore_temp();
+        let task = cx.background_spawn(async move {
+            let token = auth::google_token(&ep, &stored.session).map_err(drive_error)?;
+            let copies = drive::newest_copies(&token, folder.as_deref(), &business)?;
+            super::drive_restore::recoverable(copies, &business, &code, &dir)
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let result = opened(task.await);
+            let _ = form.update_in(cx, |f, window, cx| f.checked(result, window, cx));
+        })
+        .detach();
+        Ok(())
     }
 
     fn drive_key_found(
@@ -352,7 +455,7 @@ impl VzApp {
             return;
         }
         let start = match result {
-            Ok(CopiesKey::Key(key_id)) => Start::Enter(key_id),
+            Ok(CopiesKey::Key(key_id)) => Start::Enter { key_id, from: Source::Drive },
             Ok(CopiesKey::Unreadable) => Start::Unreadable,
             Ok(CopiesKey::NoCopies) => match RecoveryCode::generate() {
                 Ok(code) => Start::New(code),
@@ -783,6 +886,48 @@ impl VzApp {
     }
 }
 
+/// Whether the cloud still names the key `mine` (`Ok`: keep it), else why
+/// nothing is kept.
+fn still_named(outcome: &Outcome, mine: &str) -> Result<(), String> {
+    match drive_keys::verdict(outcome, mine) {
+        Verdict::Upload => Ok(()),
+        Verdict::Offline => Err(no_cloud().to_string()),
+        Verdict::OtherKey | Verdict::Register => Err(t(
+            "This business's recovery key changed meanwhile. Nothing was changed. Close this and turn backups on again.",
+            "La clave de recuperación de este negocio cambió mientras tanto. No se cambió nada. Cierra esto y vuelve a activar las copias.",
+        )
+        .to_string()),
+        _ => Err(not_confirmed().to_string()),
+    }
+}
+
+/// Whether a copy in Drive opened with the key (`Ok`: keep it), else why
+/// nothing is kept.
+fn opened(result: Result<Option<chrono::DateTime<chrono::Utc>>, DriveError>) -> Result<(), String> {
+    match result {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(t(
+            "This key doesn't open the backups in Google Drive. Nothing was changed.",
+            "Esta clave no abre las copias en Google Drive. No se cambió nada.",
+        )
+        .to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// No connection to the cloud while setting up a key.
+fn no_cloud() -> &'static str {
+    t("No connection to the cloud. Try again when you're online.", "No hay conexión con la nube. Inténtalo de nuevo cuando estés en línea.")
+}
+
+/// The cloud refused, or its answer didn't read, while setting up a key.
+fn not_confirmed() -> &'static str {
+    t(
+        "The cloud couldn't confirm this business's recovery key, so nothing was set up. Try again later.",
+        "La nube no pudo confirmar la clave de recuperación de este negocio, así que no se configuró nada. Vuelve a intentarlo más tarde.",
+    )
+}
+
 /// What `key_checked` did with the cloud's answer.
 #[derive(Debug, PartialEq, Eq)]
 enum Checked {
@@ -1030,6 +1175,23 @@ mod tests {
             assert_eq!(c.drive.error, Some(DriveError::Offline.to_string()));
             assert_eq!(app.read(cx).store.pref(LAST).unwrap(), None, "nothing recorded as sent");
         });
+    }
+
+    /// B3 Q9 5b-3: a typed key is kept only if the cloud still names it, or
+    /// (named only by Drive) a copy opened with it; anything else says why.
+    #[test]
+    fn a_typed_key_is_kept_only_on_the_clouds_or_a_copys_word() {
+        const MINE: &str = "0a1b2c3d4e5f";
+        let named = |v: serde_json::Value| still_named(&Outcome::Accepted(v), MINE);
+        assert_eq!(named(serde_json::json!({ "keyId": MINE, "generation": 2 })), Ok(()));
+        assert!(named(serde_json::json!({ "keyId": "ffffffffffff", "generation": 3 })).unwrap_err().contains("changed meanwhile"));
+        assert!(named(serde_json::Value::Null).unwrap_err().contains("changed meanwhile"));
+        assert!(named(serde_json::json!({ "keyId": MINE })).unwrap_err().contains("couldn't confirm"));
+        assert!(still_named(&Outcome::Refused(serde_json::json!({ "code": "forbidden" })), MINE).unwrap_err().contains("couldn't confirm"));
+        assert!(still_named(&Outcome::NotSent, MINE).unwrap_err().contains("No connection"));
+        assert_eq!(opened(Ok(Some(chrono::Utc::now()))), Ok(()));
+        assert!(opened(Ok(None)).unwrap_err().contains("doesn't open"));
+        assert_eq!(opened(Err(DriveError::Offline)), Err(DriveError::Offline.to_string()));
     }
 
     /// Two windows backing up in the same minute never share a plain copy.

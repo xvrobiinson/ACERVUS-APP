@@ -3093,6 +3093,175 @@ mod tests {
         }
     }
 
+    // ----- B3 Q9 5b: the cloud names the Drive key ---------------------------
+
+    /// Signed in to "biz1" as its Owner with Google connected, Drive backups
+    /// `chosen`, and the stand-in cloud to answer.
+    fn owner_with_cloud<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        chosen: &str,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn) {
+        let (app, cx, handed) = linked_app(cx, dir);
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                let mut b = replica::tests::book();
+                b["me"]["role"] = serde_json::json!("owner");
+                app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+                app.store.set_pref("drive_backups", Some(chosen)).unwrap();
+                app.cloud.as_mut().unwrap().drive.connected = Some(true);
+            })
+        });
+        (app, cx, handed)
+    }
+
+    fn drive_error_now(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> (bool, Option<String>) {
+        cx.update(|_, cx| {
+            let c = app.read(cx).cloud.as_ref().unwrap();
+            (c.drive.uploading, c.drive.error.clone())
+        })
+    }
+
+    /// Back up now with no key named yet: this PC's key is registered at
+    /// generation 0, the cloud is asked again, and only its naming this
+    /// PC's key lets the copy go (here it stops before Google). Naming
+    /// another key then pauses Drive uploads instead.
+    #[gpui::test]
+    fn the_first_key_is_registered_then_confirmed_before_a_copy_goes(cx: &mut gpui::TestAppContext) {
+        with_drive_code();
+        let mine = crate::sync::encrypted::RecoveryCode::from_secret([7; 16]).key("biz1").id();
+        for (confirmed, paused) in [(mine.clone(), false), ("ffffffffffff".to_string(), true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "on");
+            cx.update(|window, cx| app.update(cx, |app, cx| app.drive_backup(false, window, cx)));
+            let ask = handed.next_ask().expect("the key is asked about first");
+            assert_eq!((ask.mutation, ask.args.clone()), ("driveKeys:active", serde_json::json!({ "businessId": "biz1" })));
+            ask.reply.send(Outcome::Accepted(serde_json::Value::Null)).unwrap();
+            cx.run_until_parked();
+            let call = handed.next_call().expect("this PC's key is registered");
+            assert_eq!(call.mutation, "driveKeys:setActive");
+            assert_eq!(call.args, serde_json::json!({ "businessId": "biz1", "keyId": mine, "expectedGeneration": 0 }));
+            call.reply.send(Outcome::Accepted(serde_json::json!({ "generation": 1 }))).unwrap();
+            cx.run_until_parked();
+            let again = handed.next_ask().expect("asked again after registering");
+            assert_eq!(again.mutation, "driveKeys:active");
+            again.reply.send(Outcome::Accepted(serde_json::json!({ "keyId": confirmed, "generation": 1 }))).unwrap();
+            cx.run_until_parked();
+            let (uploading, error) = drive_error_now(&app, cx);
+            assert!(!uploading);
+            assert_eq!(error.is_some_and(|e| e.contains("another recovery key")), paused, "{confirmed}");
+            assert!(handed.next_call().is_none(), "never registered twice");
+        }
+    }
+
+    /// Turning Drive backups on with no key on this PC: the cloud is asked
+    /// first. A key it names is asked for; none named looks in Drive; no
+    /// answer or a refusal sets nothing up and says why.
+    #[gpui::test]
+    fn turning_on_asks_the_cloud_which_key_first(cx: &mut gpui::TestAppContext) {
+        let named = serde_json::json!({ "keyId": "0a1b2c3d4e5f", "generation": 2 });
+        for (answer, asked, said) in [
+            (Some(Outcome::Accepted(named)), true, None),
+            // Looks in Drive (no Google here: nothing more).
+            (Some(Outcome::Accepted(serde_json::Value::Null)), false, None),
+            (Some(Outcome::Refused(serde_json::json!({ "code": "forbidden" }))), false, Some("couldn't confirm")),
+            (Some(Outcome::Accepted(serde_json::json!({ "keyId": "x" }))), false, Some("couldn't confirm")),
+            (None, false, Some("connection")),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "off");
+            cx.update(|window, cx| app.update(cx, |app, cx| app.turn_on_drive(window, cx)));
+            let ask = handed.next_ask().expect("the cloud is asked first");
+            assert_eq!(ask.mutation, "driveKeys:active");
+            match answer.clone() {
+                Some(outcome) => ask.reply.send(outcome).unwrap(),
+                None => drop(ask.reply),
+            }
+            cx.run_until_parked();
+            assert_eq!(cx.update(|window, cx| window.has_active_dialog(cx)), asked, "{answer:?}");
+            let (_, error) = drive_error_now(&app, cx);
+            match said {
+                Some(words) => assert!(error.as_deref().is_some_and(|e| e.to_lowercase().contains(words)), "{error:?}"),
+                None => assert_eq!(error, None, "{answer:?}"),
+            }
+            assert!(crate::sync::vault::drive_code("biz1").is_none(), "nothing kept");
+            assert!(!cx.update(|_, cx| app.read(cx).drive_on()));
+            cx.update(|window, cx| window.close_dialog(cx));
+        }
+    }
+
+    /// The key the cloud named, typed in: the cloud is asked again, and the
+    /// key is kept only if it still names it (another PC may have made a
+    /// new one while the dialog was open). Only the Owner, for the business
+    /// open, gets that far.
+    #[gpui::test]
+    fn a_key_the_cloud_names_is_asked_again_before_it_is_kept(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        use crate::ui::forms::drive_key::{DriveKeyForm, Source, Start};
+        let code = RecoveryCode::from_secret([6; 16]);
+        let mine = code.key("biz1").id();
+        for (now, kept) in [(mine.clone(), true), ("ffffffffffff".to_string(), false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx, mut handed) = owner_with_cloud(cx, dir.path(), "off");
+            let form = cx.update(|window, cx| {
+                let weak = app.downgrade();
+                let start = Start::Enter { key_id: mine.clone(), from: Source::Cloud };
+                cx.new(|cx| DriveKeyForm::new(weak, "biz1".into(), "Cobros del Este".into(), start, window, cx))
+            });
+            cx.update(|window, cx| {
+                let typed = form.read(cx).typed.clone();
+                typed.update(cx, |s, cx| s.set_value(code.shown(), window, cx));
+                form.update(cx, |f, cx| f.submit(window, cx));
+            });
+            let ask = handed.next_ask().expect("asked again");
+            assert_eq!((ask.mutation, ask.args.clone()), ("driveKeys:active", serde_json::json!({ "businessId": "biz1" })));
+            assert!(crate::sync::vault::drive_code("biz1").is_none());
+            ask.reply.send(Outcome::Accepted(serde_json::json!({ "keyId": now, "generation": 2 }))).unwrap();
+            cx.run_until_parked();
+            assert_eq!(crate::sync::vault::drive_code("biz1").is_some(), kept, "{now}");
+            let error = cx.update(|_, cx| form.read(cx).error.clone());
+            assert_eq!(error.is_some_and(|e| e.contains("changed meanwhile")), !kept);
+            crate::sync::vault::forget_drive_code("biz1");
+        }
+        // Not the Owner: refused before anything is asked.
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx, mut handed) = drive_app_with(cx, dir.path(), "admin");
+        let refused = cx.update(|window, cx| {
+            let form = cx.new(|cx| {
+                DriveKeyForm::new(
+                    app.downgrade(),
+                    "biz1".into(),
+                    "x".into(),
+                    Start::Enter { key_id: mine.clone(), from: Source::Cloud },
+                    window,
+                    cx,
+                )
+            });
+            app.update(cx, |app, cx| {
+                app.check_drive_key("biz1", RecoveryCode::from_secret([6; 16]), Source::Cloud, form.downgrade(), window, cx)
+            })
+        });
+        assert!(refused.unwrap_err().contains("Owner"));
+        assert!(handed.next_ask().is_none());
+    }
+
+    /// `linked_app` with `role`, keeping the stand-in cloud.
+    fn drive_app_with<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        role: &str,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn) {
+        let (app, cx, handed) = linked_app(cx, dir);
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                let mut b = replica::tests::book();
+                b["me"]["role"] = serde_json::json!(role);
+                app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+            })
+        });
+        (app, cx, handed)
+    }
+
     /// Signing in with Google asks for nothing on top of signing in; the
     /// Drive permission is asked for when the Owner turns Drive backups on.
     #[test]

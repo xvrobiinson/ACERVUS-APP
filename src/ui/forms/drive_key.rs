@@ -2,6 +2,10 @@
 //! key shown, then two of its groups typed back before backups turn on; the
 //! key of copies already in Drive typed in; or, after Windows Hello, the
 //! key shown again. The key itself is kept by `VzApp::drive_key_kept`.
+//!
+//! The key to enter (B3 Q9 5b) is the one the cloud names for the business,
+//! and only that one is taken; with none named yet, the one the copies in
+//! Drive name, taken only once it opens one of them (`VzApp::check_drive_key`).
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -20,13 +24,25 @@ use crate::ui::theme::{Typeset as _, palette, space, tabular, text};
 pub enum Start {
     /// A new key, for a business with no copies in Drive yet.
     New(RecoveryCode),
-    /// Copies are in Drive already, made with the key of this id.
-    Enter(String),
+    /// The key of this id is to be entered: the one the cloud names, or the
+    /// one the copies already in Drive name.
+    Enter { key_id: String, from: Source },
     /// Copies are in Drive, but none could be read: the key they need isn't
     /// known. Straight to the warning before a new key.
     Unreadable,
     /// The key kept on this PC, after Windows Hello.
     Reveal(RecoveryCode),
+}
+
+/// Who named the key to enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The cloud: the business's key now. Only it is taken; no new key is
+    /// made here (that would replace the business's key).
+    Cloud,
+    /// The newest copies in Drive, with none named by the cloud yet: taken
+    /// only once it opens one of them.
+    Drive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +59,11 @@ pub struct DriveKeyForm {
     business: String,
     name: String,
     code: Option<RecoveryCode>,
-    /// The key id of the copies already in Drive.
+    /// The key id to enter, and who named it.
     key_id: Option<String>,
+    from: Option<Source>,
+    /// Checking the key entered: with the cloud, or by opening a copy.
+    pub checking: bool,
     /// The two groups to type back.
     asks: (usize, usize),
     pub step: Step,
@@ -147,13 +166,28 @@ impl DriveKeyForm {
                 })
             })
             .collect();
-        let (step, code, key_id) = match start {
-            Start::New(code) => (Step::Show, Some(code), None),
-            Start::Enter(key_id) => (Step::Enter, None, Some(key_id)),
-            Start::Unreadable => (Step::Warn, None, None),
-            Start::Reveal(code) => (Step::Reveal, Some(code), None),
+        let (step, code, key_id, from) = match start {
+            Start::New(code) => (Step::Show, Some(code), None, None),
+            Start::Enter { key_id, from } => (Step::Enter, None, Some(key_id), Some(from)),
+            Start::Unreadable => (Step::Warn, None, None, None),
+            Start::Reveal(code) => (Step::Reveal, Some(code), None, None),
         };
-        Self { app, business, name, code, key_id, asks: (1, 2), step, first, second, typed, error: None, _subs: subs }
+        Self {
+            app,
+            business,
+            name,
+            code,
+            key_id,
+            from,
+            checking: false,
+            asks: (1, 2),
+            step,
+            first,
+            second,
+            typed,
+            error: None,
+            _subs: subs,
+        }
     }
 
     pub fn title(&self) -> &'static str {
@@ -220,13 +254,48 @@ impl DriveKeyForm {
 
     fn check_entered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key_id) = &self.key_id else { return };
+        if self.checking {
+            return;
+        }
         match entered_key(&super::value(&self.typed, cx), &self.business, key_id) {
-            Ok(code) => self.keep(code, window, cx),
+            Ok(code) => self.check(code, window, cx),
             Err(why) => {
                 self.error = Some(why.to_string());
                 cx.notify();
             }
         }
+    }
+
+    /// The key typed is the one named: checked once more before it is kept
+    /// (`VzApp::check_drive_key`).
+    fn check(&mut self, code: RecoveryCode, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.from else { return };
+        let copy = RecoveryCode::from_secret(*code.secret());
+        let form = cx.entity().downgrade();
+        let business = self.business.clone();
+        match self.app.update(cx, |app, cx| app.check_drive_key(&business, copy, from, form, window, cx)) {
+            Ok(Ok(())) => {
+                self.code = Some(code);
+                self.checking = true;
+                self.error = None;
+            }
+            Ok(Err(why)) => self.error = Some(why),
+            Err(_) => return window.close_dialog(cx),
+        }
+        cx.notify();
+    }
+
+    /// How the check went: kept only on `Ok`; else why not.
+    pub(crate) fn checked(&mut self, result: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.checking) {
+            return;
+        }
+        let Some(code) = self.code.take() else { return };
+        match result {
+            Ok(()) => return self.keep(code, window, cx),
+            Err(why) => self.error = Some(why),
+        }
+        cx.notify();
     }
 
     /// "I don't have it", confirmed: a new key, shown like any new one.
@@ -369,6 +438,20 @@ impl Render for DriveKeyForm {
                     submit,
                 ))
             }
+            Step::Enter if self.from == Some(Source::Cloud) => body
+                .child(say(
+                    t(
+                        "This business's backups in Google Drive use a recovery key, set on another PC. Enter it so this PC's backups use it too.",
+                        "Las copias de este negocio en Google Drive usan una clave de recuperación, creada en otra PC. Escríbela para que las copias de esta PC también la usen.",
+                    )
+                    .to_string(),
+                ))
+                .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, error))
+                .children(
+                    self.checking
+                        .then(|| say(t("Checking this key with the cloud…", "Comprobando esta clave con la nube…").to_string())),
+                )
+                .child(footer(&p, t("Continue", "Continuar"), !self.checking, self.checking, submit)),
             Step::Enter => body
                 .child(say(
                     t(
@@ -378,16 +461,23 @@ impl Render for DriveKeyForm {
                     .to_string(),
                 ))
                 .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, error))
+                .children(self.checking.then(|| {
+                    say(t("Opening a backup in Google Drive with this key…", "Abriendo una copia en Google Drive con esta clave…").to_string())
+                }))
                 .child(footer_with(
                     &p,
                     Button::new("key-none")
                         .ghost()
                         .small()
                         .label(t("I don't have it", "No la tengo"))
-                        .on_click(cx.listener(|this, _, w, cx| this.go(Step::Warn, w, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            if !this.checking {
+                                this.go(Step::Warn, w, cx)
+                            }
+                        })),
                     t("Continue", "Continuar"),
-                    true,
-                    false,
+                    !self.checking,
+                    self.checking,
                     submit,
                 )),
             Step::Warn => {
@@ -575,19 +665,67 @@ mod tests {
         assert!(backups_on(&app, cx), "backups turn on");
     }
 
-    /// Copies are in Drive already: only the key that opens them is kept.
+    /// The cloud names the business's key: only that key is taken, and
+    /// only once the cloud, asked again, still names it (the whole round
+    /// with the cloud: `a_key_the_cloud_names_is_asked_again_before_it_is_kept`).
     #[gpui::test]
-    fn the_key_of_the_copies_in_drive_is_the_only_one_taken(cx: &mut TestAppContext) {
+    fn the_key_the_cloud_names_is_the_only_one_taken(cx: &mut TestAppContext) {
         let (app, cx, _dir) = owner_app(cx, "owner");
         let code = RecoveryCode::from_secret([4; 16]);
-        let f = form(&app, cx, Start::Enter(code.key("b1").id()));
+        let f = form(&app, cx, Start::Enter { key_id: code.key("b1").id(), from: Source::Cloud });
         type_in(cx, &f, |f| &f.typed, &RecoveryCode::from_secret([3; 16]).shown());
         submit(cx, &f);
         assert!(cx.update(|_, cx| f.read(cx).error.is_some()));
-        assert!(vault::drive_code("b1").is_none());
+        assert!(!cx.update(|_, cx| f.read(cx).checking), "a wrong key isn't even asked about");
         type_in(cx, &f, |f| &f.typed, &code.shown());
         submit(cx, &f);
+        assert!(cx.update(|_, cx| f.read(cx).checking), "asked again first");
+        assert!(vault::drive_code("b1").is_none());
+        // A second Continue while it waits does nothing more.
+        submit(cx, &f);
+        assert!(vault::drive_code("b1").is_none());
+        cx.update(|window, cx| f.update(cx, |f, cx| f.checked(Ok(()), window, cx)));
         assert_eq!(vault::drive_code("b1").map(|c| *c.secret()), Some([4; 16]));
+        assert!(backups_on(&app, cx));
+    }
+
+    /// B3 Q9 5b, the owner's choice A: with no key named by the cloud, a
+    /// key matching the copies' header is kept only once a copy in Drive
+    /// opened with it; not opening, no connection, or an answer nobody
+    /// waits for keep nothing.
+    #[gpui::test]
+    fn a_key_named_only_by_drive_is_kept_once_it_opens_a_copy(cx: &mut TestAppContext) {
+        use crate::sync::drive::DriveError;
+        let (app, cx, _dir) = owner_app(cx, "owner");
+        let code = RecoveryCode::from_secret([5; 16]);
+        let f = form(&app, cx, Start::Enter { key_id: code.key("b1").id(), from: Source::Drive });
+        // The right key, but Drive can't be reached here (no session in
+        // tests): nothing kept, and it says why.
+        type_in(cx, &f, |f| &f.typed, &code.shown());
+        submit(cx, &f);
+        assert_eq!(cx.update(|_, cx| f.read(cx).error.clone()), Some(DriveError::Offline.to_string()));
+        assert!(!cx.update(|_, cx| f.read(cx).checking));
+        assert!(vault::drive_code("b1").is_none());
+        // How opening a copy went, as `check_drive_key` reports it.
+        let answer = |cx: &mut VisualTestContext, result: Result<(), String>| {
+            cx.update(|window, cx| {
+                f.update(cx, |f, cx| {
+                    f.code = Some(RecoveryCode::from_secret([5; 16]));
+                    f.checking = true;
+                    f.checked(result, window, cx)
+                })
+            })
+        };
+        answer(cx, Err("doesn't open".into()));
+        assert_eq!(cx.update(|_, cx| f.read(cx).error.clone()).as_deref(), Some("doesn't open"));
+        assert!(!cx.update(|_, cx| f.read(cx).checking));
+        assert!(vault::drive_code("b1").is_none());
+        // An answer nobody waits for (not checking): nothing.
+        cx.update(|window, cx| f.update(cx, |f, cx| f.checked(Ok(()), window, cx)));
+        assert!(vault::drive_code("b1").is_none());
+        // A copy opened: kept, and backups turn on.
+        answer(cx, Ok(()));
+        assert_eq!(vault::drive_code("b1").map(|c| *c.secret()), Some([5; 16]));
         assert!(backups_on(&app, cx));
     }
 
@@ -595,7 +733,7 @@ mod tests {
     #[gpui::test]
     fn without_the_old_key_a_new_one_is_made_after_a_warning(cx: &mut TestAppContext) {
         let (app, cx, _dir) = owner_app(cx, "owner");
-        let f = form(&app, cx, Start::Enter("000000000000".into()));
+        let f = form(&app, cx, Start::Enter { key_id: "000000000000".into(), from: Source::Drive });
         cx.update(|window, cx| f.update(cx, |f, cx| f.go(Step::Warn, window, cx)));
         assert!(cx.update(|_, cx| f.read(cx).code.is_none()), "nothing made before the warning is accepted");
         submit(cx, &f);

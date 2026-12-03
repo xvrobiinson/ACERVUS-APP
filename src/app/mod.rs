@@ -529,7 +529,9 @@ impl VzApp {
                                     use crate::ui::forms::drive_key::Start;
                                     let start = match crate::sync::encrypted::RecoveryCode::generate() {
                                         Ok(code) if start == "drive-key" => Start::New(code),
-                                        _ => Start::Enter("000000000000".into()),
+                                        _ => {
+                                            Start::Enter { key_id: "000000000000".into(), from: crate::ui::forms::drive_key::Source::Drive }
+                                        }
                                     };
                                     app.open_drive_key("b1".into(), "Préstamos Valdez".into(), start, window, cx);
                                 }
