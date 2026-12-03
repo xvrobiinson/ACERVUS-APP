@@ -40,9 +40,42 @@ mod session_text {
     }
 }
 
+/// The start of every Credential Manager entry's name. Debug builds can
+/// play a second PC on the same Windows user (`ACERVUS_PC`, a short name
+/// of lowercase letters, digits and dashes): its entries, the session and
+/// the Drive keys, are kept apart from the first's (its books need a
+/// folder of their own too: `ACERVUS_DB`). It is also the window's title,
+/// so the two windows can be told apart. Release builds and unit tests
+/// never read it; a debug run of the integration tests with it set would
+/// use the second PC's entries.
+pub(crate) fn prefix() -> &'static str {
+    static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PREFIX.get_or_init(|| {
+        let pc = if cfg!(debug_assertions) && !cfg!(test) { std::env::var("ACERVUS_PC").ok() } else { None };
+        if let Some(pc) = &pc {
+            log::warn!("playing another PC ({pc}): Credential Manager entries of its own");
+        }
+        prefix_for(pc.as_deref())
+    })
+}
+
+/// The prefix for the PC named `pc` (see `prefix`); a name that isn't
+/// short lowercase letters, digits and dashes is refused, so the app stops
+/// rather than mixing two PCs' keys.
+fn prefix_for(pc: Option<&str>) -> String {
+    match pc {
+        None => "Acervus Finance".into(),
+        Some(pc) => {
+            let fine = (1..=16).contains(&pc.len()) && pc.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            assert!(fine, "ACERVUS_PC must be 1 to 16 lowercase letters, digits or dashes");
+            format!("Acervus Finance (pc {pc})")
+        }
+    }
+}
+
 /// The Credential Manager entry for a deployment.
 fn target(cloud: &str) -> String {
-    format!("Acervus Finance/sync/{cloud}")
+    format!("{}/sync/{cloud}", prefix())
 }
 
 pub fn save(cloud: &str, stored: &Stored) -> Result<(), String> {
@@ -63,7 +96,7 @@ pub fn forget(cloud: &str) {
 /// The Credential Manager entry for a business's Google Drive recovery
 /// code: never in the database, so never inside a backup.
 fn drive_key_target(business: &str) -> String {
-    format!("Acervus Finance/drive-key/{business}")
+    format!("{}/drive-key/{business}", prefix())
 }
 
 /// Keeps `business`'s recovery code on this PC, for this Windows user.
@@ -114,12 +147,12 @@ pub const OLD_MAX: usize = 100;
 
 /// The entry for `business`'s old codes, one after another, 16 bytes each.
 fn old_target(business: &str) -> String {
-    format!("Acervus Finance/drive-key-old/{business}")
+    format!("{}/drive-key-old/{business}", prefix())
 }
 
 /// The entry for the new code made on this PC, until the cloud names it.
 fn next_target(business: &str) -> String {
-    format!("Acervus Finance/drive-key-next/{business}")
+    format!("{}/drive-key-next/{business}", prefix())
 }
 
 /// `business`'s old codes, kept after a new key only to open older copies
@@ -472,6 +505,18 @@ mod imp {
 mod tests {
     use super::*;
     use crate::sync::encrypted::RecoveryCode;
+
+    /// A debug build playing a second PC (`ACERVUS_PC`) keeps its entries
+    /// apart; tests and the first PC keep the usual names.
+    #[test]
+    fn a_second_pc_in_a_debug_build_keeps_its_own_entries() {
+        assert_eq!(prefix(), "Acervus Finance", "tests never read ACERVUS_PC");
+        assert_eq!(prefix_for(None), "Acervus Finance");
+        assert_eq!(prefix_for(Some("pc2")), "Acervus Finance (pc pc2)");
+        for bad in ["", "PC2", "pc 2", "pc/2", "a-very-long-pc-name"] {
+            assert!(std::panic::catch_unwind(|| prefix_for(Some(bad))).is_err(), "{bad:?}");
+        }
+    }
 
     /// B3 Q9: each business's Drive code has its own entry, read back as it
     /// was saved; forgetting one leaves the others. (Tests use a store in

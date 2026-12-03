@@ -270,7 +270,8 @@ impl VzApp {
             }
         };
         i18n::set(snap.settings.language);
-        window.set_window_title(crate::APP_NAME);
+        // "Acervus Finance", or a debug build playing another PC's name.
+        window.set_window_title(crate::sync::vault::prefix());
         let client_search = cx.new(|cx| InputState::new(window, cx));
         let global_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("Search clients & loans…", "Buscar clientes y préstamos…")));
