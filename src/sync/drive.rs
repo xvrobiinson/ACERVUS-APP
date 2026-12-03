@@ -194,22 +194,162 @@ fn encode(s: &str) -> String {
 /// The backups folder: the one from last time if it's still there, else
 /// one found by name among the app's files, else a new one.
 fn ensure_folder(token: &GoogleToken, known: Option<&str>) -> Result<String, DriveError> {
+    if let Some(id) = find_folder(token, known)? {
+        return Ok(id);
+    }
+    let made =
+        send(token, "POST", &format!("{API}/files?fields=id"), Some(Body::Json(json!({ "name": FOLDER, "mimeType": FOLDER_TYPE }))))?;
+    made.body.get("id").and_then(|i| i.as_str()).map(str::to_string).ok_or_else(|| DriveError::Refused("no folder id".into()))
+}
+
+/// The backups folder if there is one: the one from last time if it's
+/// still there, else one found by name among the app's files.
+fn find_folder(token: &GoogleToken, known: Option<&str>) -> Result<Option<String>, DriveError> {
     if let Some(id) = known.filter(|id| is_drive_id(id)) {
         match send(token, "GET", &format!("{API}/files/{id}?fields=id,trashed"), None) {
-            Ok(r) if r.body.get("trashed") == Some(&Value::Bool(false)) => return Ok(id.to_string()),
+            Ok(r) if r.body.get("trashed") == Some(&Value::Bool(false)) => return Ok(Some(id.to_string())),
             Ok(_) | Err(DriveError::Refused(_)) => {}
             Err(e) => return Err(e),
         }
     }
     let q = format!("name = '{FOLDER}' and mimeType = '{FOLDER_TYPE}' and trashed = false");
     let found = send(token, "GET", &format!("{API}/files?q={}&fields=files(id)&pageSize=1", encode(&q)), None)?;
-    if let Some(id) = found.body.pointer("/files/0/id").and_then(|i| i.as_str()) {
+    match found.body.pointer("/files/0/id").and_then(|i| i.as_str()) {
         // It goes into a later search, so it must look like an id.
-        return if is_drive_id(id) { Ok(id.to_string()) } else { Err(DriveError::Refused("bad folder id".into())) };
+        Some(id) if is_drive_id(id) => Ok(Some(id.to_string())),
+        Some(_) => Err(DriveError::Refused("bad folder id".into())),
+        None => Ok(None),
     }
-    let made =
-        send(token, "POST", &format!("{API}/files?fields=id"), Some(Body::Json(json!({ "name": FOLDER, "mimeType": FOLDER_TYPE }))))?;
-    made.body.get("id").and_then(|i| i.as_str()).map(str::to_string).ok_or_else(|| DriveError::Refused("no folder id".into()))
+}
+
+/// How many of a business's newest copies are read to find its key.
+const LOOK_AT: usize = 5;
+
+/// What a business's copies in Drive say about their recovery key.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CopiesKey {
+    /// No copy of the business there (no folder, or none in it).
+    NoCopies,
+    /// The key id its newest readable copy names.
+    Key(String),
+    /// Copies by name, but none reads as one of the business's: damaged,
+    /// made by a newer version, or a stranger's files. The key they need
+    /// isn't known; a new one is made only after the Owner is warned.
+    Unreadable,
+}
+
+/// Which recovery key `business`'s copies in Drive need. Only the first
+/// 4 KB of its newest few copies are fetched. The header isn't
+/// authenticated: it only says which key to ask the Owner for, and a typed
+/// code is taken only when its own key id matches (`RecoveryCode::key`).
+/// Nothing is created or changed in Drive.
+pub fn newest_key_id(token: &GoogleToken, folder: Option<&str>, business: &str) -> Result<CopiesKey, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let Some(folder) = find_folder(token, folder)? else { return Ok(CopiesKey::NoCopies) };
+    let tag = tag(business);
+    // Only this business's copies are listed, so other files can't push them
+    // out. How Drive's `contains` treats the dashes isn't something the app
+    // can be sure of: an empty answer is checked against the plain listing
+    // before it can mean "no copies".
+    let mut files = list_folder(token, &folder, Some(&format!("{ENCRYPTED_PREFIX}{tag}")))?;
+    if copies_to_read(&files, &tag).is_empty() {
+        files = list_folder(token, &folder, None)?;
+    }
+    first_key_id(copies_to_read(&files, &tag).into_iter().map(|id| fetch_head(token, id)), business)
+}
+
+/// The ids of the newest `LOOK_AT` encrypted copies of the business tagged
+/// `tag` in `files` (newest first).
+fn copies_to_read<'a>(files: &'a [(String, String)], tag: &str) -> Vec<&'a str> {
+    files
+        .iter()
+        .filter(|(id, name)| is_encrypted_backup_name(name, tag) && is_drive_id(id))
+        .take(LOOK_AT)
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+/// The key id in the first copy of `heads` that reads as one of
+/// `business`'s; later copies aren't fetched. A copy that isn't one, or
+/// couldn't be fetched, is passed over. Never "no copies" when there were
+/// some: a new key made then would leave the copies under the old one
+/// behind. If none names a key, a failed fetch is the answer (try again),
+/// else the copies are unreadable.
+fn first_key_id(heads: impl IntoIterator<Item = Result<Vec<u8>, DriveError>>, business: &str) -> Result<CopiesKey, DriveError> {
+    let mut failed = None;
+    let mut seen = false;
+    for head in heads {
+        seen = true;
+        match head {
+            Ok(head) => {
+                if let Some(key) = key_id_in(&head, business) {
+                    return Ok(CopiesKey::Key(key));
+                }
+            }
+            Err(e @ DriveError::Refused(_)) => failed = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    match failed {
+        Some(e) => Err(e),
+        None if seen => Ok(CopiesKey::Unreadable),
+        None => Ok(CopiesKey::NoCopies),
+    }
+}
+
+/// The key id a copy's first bytes name, if they are a copy of `business`.
+fn key_id_in(head: &[u8], business: &str) -> Option<String> {
+    let header = crate::sync::encrypted::read_header(head).ok()?;
+    let id = header.key_id;
+    (header.business == business && id.len() == 12 && id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))).then_some(id)
+}
+
+/// The first 4 KB of a file (a copy's header), never more.
+fn fetch_head(token: &GoogleToken, id: &str) -> Result<Vec<u8>, DriveError> {
+    use std::io::Read as _;
+    const HEAD: usize = crate::sync::encrypted::HEAD;
+    let url = format!("{API}/files/{}?alt=media", encode(id));
+    let mut res =
+        agent().get(&url).header("Authorization", &token.bearer()).header("Range", format!("bytes=0-{}", HEAD - 1)).call().map_err(
+            |e| {
+                log::info!("Drive request failed: {}", crate::sync::auth::request_failure(&e));
+                DriveError::Offline
+            },
+        )?;
+    let status = res.status().as_u16();
+    // An empty file has no first byte to send: unreadable, not a failure.
+    if status == 416 {
+        return Ok(Vec::new());
+    }
+    if status >= 400 {
+        let body = res.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        return Err(refusal(status, &body));
+    }
+    let mut head = Vec::with_capacity(HEAD);
+    res.body_mut().as_reader().take(HEAD as u64).read_to_end(&mut head).map_err(|_| DriveError::Offline)?;
+    Ok(head)
+}
+
+/// The folder's newest 200 files (id, name), newest first; only those whose
+/// name contains `named` when given (letters, digits and `-` only).
+fn list_folder(token: &GoogleToken, folder: &str, named: Option<&str>) -> Result<Vec<(String, String)>, DriveError> {
+    if !is_drive_id(folder) || named.is_some_and(|n| !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+        return Err(DriveError::Refused("bad folder id".into()));
+    }
+    let mut q = format!("'{folder}' in parents and trashed = false");
+    if let Some(named) = named {
+        q.push_str(&format!(" and name contains '{named}'"));
+    }
+    let url = format!("{API}/files?q={}&orderBy=createdTime%20desc&fields=files(id,name)&pageSize=200", encode(&q));
+    let list = send(token, "GET", &url, None)?;
+    Ok(list
+        .body
+        .get("files")
+        .and_then(|f| f.as_array())
+        .map(|a| a.iter().filter_map(|f| Some((f.get("id")?.as_str()?.to_string(), f.get("name")?.as_str()?.to_string()))).collect())
+        .unwrap_or_default())
 }
 
 /// A resumable upload: the details first, then the bytes to the address
@@ -255,18 +395,7 @@ fn backups_to_delete<'a>(files: &'a [(String, String)], tag: &str, keep: usize) 
 /// so a folder full of other files can hide old copies (they are then
 /// kept, never deleted by mistake).
 fn prune(token: &GoogleToken, folder: &str, tag: &str, keep: usize) -> Result<usize, DriveError> {
-    if !is_drive_id(folder) {
-        return Err(DriveError::Refused("bad folder id".into()));
-    }
-    let q = format!("'{folder}' in parents and trashed = false");
-    let url = format!("{API}/files?q={}&orderBy=createdTime%20desc&fields=files(id,name)&pageSize=200", encode(&q));
-    let list = send(token, "GET", &url, None)?;
-    let files: Vec<(String, String)> = list
-        .body
-        .get("files")
-        .and_then(|f| f.as_array())
-        .map(|a| a.iter().filter_map(|f| Some((f.get("id")?.as_str()?.to_string(), f.get("name")?.as_str()?.to_string()))).collect())
-        .unwrap_or_default();
+    let files = list_folder(token, folder, None)?;
     let mut pruned = 0;
     for id in backups_to_delete(&files, tag, keep) {
         match send(token, "DELETE", &format!("{API}/files/{}", encode(id)), None) {
@@ -411,5 +540,75 @@ mod tests {
         let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
         let copy = encrypt(&RecoveryCode::from_secret([1; 16]).key("biz_A"), "biz_A", b"books", &made).unwrap();
         assert_eq!(backup(&token, &copy, None), Err(DriveError::NotConnected));
+        assert_eq!(newest_key_id(&token, None, "biz_A"), Err(DriveError::NotConnected));
+    }
+
+    /// B3 Q9 slice 3b: a copy of `business` made with `secret`, as Drive
+    /// would hand back its first 4 KB.
+    fn head_of(business: &str, secret: u8) -> Vec<u8> {
+        use crate::sync::encrypted::{HEAD, Made, RecoveryCode, encrypt};
+        let made = Made { at: chrono::Utc::now(), app: "0.17.0".into(), schema: 12 };
+        let copy = encrypt(&RecoveryCode::from_secret([secret; 16]).key(business), business, &[7u8; 9000], &made).unwrap();
+        copy.bytes()[..HEAD].to_vec()
+    }
+
+    /// The first 4 KB of a copy say which key it needs, only for a copy of
+    /// this business; anything else says nothing.
+    #[test]
+    fn a_copys_first_4_kb_name_its_key_for_its_own_business_only() {
+        use crate::sync::encrypted::RecoveryCode;
+        let want = RecoveryCode::from_secret([3; 16]).key("biz_A").id();
+        assert_eq!(key_id_in(&head_of("biz_A", 3), "biz_A"), Some(want));
+        assert_eq!(key_id_in(&head_of("biz_B", 3), "biz_A"), None, "another business's copy");
+        let mut plain = b"SQLite format 3\0".to_vec();
+        plain.resize(4096, 0);
+        for other in [plain, vec![], b"ACVRBK01".to_vec(), head_of("biz_A", 3)[..12].to_vec()] {
+            assert_eq!(key_id_in(&other, "biz_A"), None);
+        }
+    }
+
+    /// Only this business's encrypted copies are read, newest first, and
+    /// only the newest few.
+    #[test]
+    fn only_the_newest_few_of_this_business_copies_are_read() {
+        let mut files = vec![file(100, "tax-return.pdf"), file(101, &backup_named(1))];
+        files.push(file(
+            102,
+            &encrypted_backup_name("biz_B", chrono::NaiveDate::from_ymd_opt(2026, 10, 9).unwrap().and_hms_opt(0, 0, 0).unwrap()),
+        ));
+        files.extend((1..=9).rev().map(|d| file(d, &copy_named(d))));
+        files.push(("bad id'".into(), copy_named(1)));
+        assert_eq!(copies_to_read(&files, &tag("biz_A")), ["id9", "id8", "id7", "id6", "id5"]);
+    }
+
+    /// The newest readable copy's key; an unreadable one (a stranger's
+    /// file, a damaged one) is passed over. A copy that couldn't be fetched
+    /// never makes the app think there is none: a new key then would be
+    /// made while copies under the old one exist.
+    #[test]
+    fn the_newest_readable_copy_names_the_key_and_copies_there_are_never_none() {
+        use crate::sync::encrypted::RecoveryCode;
+        let key = |s: u8| RecoveryCode::from_secret([s; 16]).key("biz_A").id();
+        let junk = || Ok(b"not a copy".to_vec());
+        let refused = || Err(DriveError::Refused("HTTP 500".into()));
+        assert_eq!(first_key_id([junk(), Ok(head_of("biz_A", 4)), Ok(head_of("biz_A", 5))], "biz_A"), Ok(CopiesKey::Key(key(4))));
+        assert_eq!(first_key_id([refused(), Ok(head_of("biz_A", 4))], "biz_A"), Ok(CopiesKey::Key(key(4))));
+        assert_eq!(first_key_id(Vec::new(), "biz_A"), Ok(CopiesKey::NoCopies));
+        // Copies there, none readable (damaged, a stranger's, empty): never "no copies".
+        assert_eq!(first_key_id([junk(), Ok(head_of("biz_B", 4)), Ok(Vec::new())], "biz_A"), Ok(CopiesKey::Unreadable));
+        assert_eq!(first_key_id([junk(), refused()], "biz_A"), Err(DriveError::Refused("HTTP 500".into())));
+        assert_eq!(first_key_id([Err(DriveError::Offline), Ok(head_of("biz_A", 4))], "biz_A"), Err(DriveError::Offline));
+    }
+
+    /// Stops at the first copy that names a key: the rest aren't fetched.
+    #[test]
+    fn copies_after_the_one_that_names_the_key_are_not_fetched() {
+        let fetched = std::cell::Cell::new(0);
+        let heads = (0..5).map(|_| {
+            fetched.set(fetched.get() + 1);
+            Ok(head_of("biz_A", 4))
+        });
+        assert!(matches!(first_key_id(heads, "biz_A"), Ok(CopiesKey::Key(_))));
+        assert_eq!(fetched.get(), 1);
     }
 }

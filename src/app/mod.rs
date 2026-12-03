@@ -486,7 +486,7 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "restore" | "update" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -512,12 +512,22 @@ impl VzApp {
                             };
                             app.demo_gate(list, invites, window, cx);
                             // The demo database stands in for the first business.
-                            if start == "switcher" || start == "drive" || start == "restore" || start == "update" {
+                            if start == "switcher" || start.starts_with("drive") || start == "restore" || start == "update" {
                                 if let Some(c) = &mut app.cloud {
                                     c.linked = Some("b1".into());
                                 }
                                 if start == "drive" {
                                     app.navigate(Route::Settings, window, cx);
+                                }
+                                // The recovery key dialog: a new, made-up key; or
+                                // asking for the key of copies in Drive (B3 Q9).
+                                if start == "drive-key" || start == "drive-enter" {
+                                    use crate::ui::forms::drive_key::Start;
+                                    let start = match crate::sync::encrypted::RecoveryCode::generate() {
+                                        Ok(code) if start == "drive-key" => Start::New(code),
+                                        _ => Start::Enter("000000000000".into()),
+                                    };
+                                    app.open_drive_key("b1".into(), "Préstamos Valdez".into(), start, window, cx);
                                 }
                                 // Restoring the demo database over itself (give it a
                                 // sync_state row for business b1 first).

@@ -2826,6 +2826,9 @@ mod tests {
 
     #[gpui::test]
     fn only_the_owner_can_turn_drive_backups_on(cx: &mut gpui::TestAppContext) {
+        // With the recovery key on this PC (without it, see
+        // `turning_on_without_a_recovery_key_leaves_backups_off`).
+        with_drive_code();
         for (role, turned_on) in [("owner", true), ("admin", false), ("collector", false)] {
             let dir = tempfile::tempdir().unwrap();
             let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("off"));

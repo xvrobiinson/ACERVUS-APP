@@ -22,11 +22,12 @@ use gpui_kit::*;
 use super::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::{self, AuthError, GoogleDone};
-use crate::sync::drive::{self, DriveError, Uploaded};
+use crate::sync::drive::{self, CopiesKey, DriveError, Uploaded};
 use crate::sync::encrypted::{self, BackupKey, Encrypted, Made, RecoveryCode};
-use crate::sync::vault;
+use crate::sync::vault::{self, Confirmed};
 use crate::sync::wire::Need;
 use crate::tr;
+use crate::ui::forms::drive_key::Start;
 
 /// "on" or "off" once the Owner chose for these books; unset is off (before
 /// W9 it followed the Google connection).
@@ -53,6 +54,10 @@ pub(crate) struct Drive {
     /// once asked (unknown until the cloud answers).
     pub(crate) connected: Option<bool>,
     checking: bool,
+    /// Looking in Drive for the key this business's copies need.
+    pub(crate) looking: bool,
+    /// Waiting for Windows Hello before the key is shown again.
+    pub(crate) confirming: bool,
     /// Whether this PC has the recovery code of the business named here, so
     /// the Drive card doesn't ask Credential Manager each time it's drawn.
     /// Cleared when a code is kept or forgotten (`drive_code_changed`).
@@ -131,8 +136,6 @@ impl VzApp {
     }
 
     /// A recovery code was kept or forgotten on this PC: asked again.
-    // Called by the turn-on steps (B3 Q9 slice 3b); tests only until then.
-    #[allow(dead_code)]
     pub(crate) fn drive_code_changed(&self) {
         if let Some(c) = &self.cloud {
             c.drive.code_here.borrow_mut().take();
@@ -220,12 +223,10 @@ impl VzApp {
         if c.drive.linking.is_some() {
             return;
         }
-        // Already connected (turned off for these books): on again at once.
+        // Already connected (turned off for these books, or waiting for a
+        // recovery key): no browser.
         if c.drive.connected == Some(true) {
-            if let Err(e) = self.store.set_pref(ON, Some("on")) {
-                log::error!("Drive backups not turned on: {e:#}");
-            }
-            self.drive_backup(false, window, cx);
+            self.drive_connected(window, cx);
             return cx.notify();
         }
         let Some(stored) = vault::load(&c.endpoints.cloud) else { return };
@@ -264,24 +265,239 @@ impl VzApp {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
-                // Still the Owner after the wait in the browser.
-                let allowed = app.drive_allowed();
                 let Some(c) = &mut app.cloud else { return };
                 c.drive.linking = None;
                 match result {
                     Ok(()) => {
                         c.drive.connected = Some(true);
-                        if !allowed {
-                            return cx.notify();
-                        }
-                        if let Err(e) = app.store.set_pref(ON, Some("on")) {
-                            log::error!("Drive backups not turned on: {e:#}");
-                        }
-                        app.drive_backup(false, window, cx);
+                        // Checks it's still the Owner after the wait in the browser.
+                        app.drive_connected(window, cx);
                     }
                     Err(e) => c.drive.error = Some(e.to_string()),
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Google Drive is connected: backups turn on at once when this PC has
+    /// the business's recovery key, else once it is set up.
+    fn drive_connected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drive_allowed() {
+            return;
+        }
+        if !self.drive_code_here() {
+            return self.set_up_drive_key(window, cx);
+        }
+        if let Err(e) = self.store.set_pref(ON, Some("on")) {
+            log::error!("Drive backups not turned on: {e:#}");
+        }
+        self.drive_backup(false, window, cx);
+    }
+
+    /// Looks in Drive for this business's copies: the key they were made
+    /// with is asked for, or, with none there, a new key is made and shown.
+    fn set_up_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.store.cloud_link().ok().flatten() else { return };
+        let folder = self.store.pref(FOLDER).ok().flatten();
+        let Some(c) = &mut self.cloud else { return };
+        if c.drive.looking {
+            return;
+        }
+        let Some(stored) = vault::load(&c.endpoints.cloud) else { return };
+        c.drive.looking = true;
+        c.drive.error = None;
+        cx.notify();
+        let ep = c.endpoints.clone();
+        let business = link.business_id.clone();
+        let task = cx.background_spawn(async move {
+            let token = auth::google_token(&ep, &stored.session).map_err(drive_error)?;
+            drive::newest_key_id(&token, folder.as_deref(), &business)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |app, window, cx| app.drive_key_found(link.business_id, link.business_name, result, window, cx));
+        })
+        .detach();
+    }
+
+    fn drive_key_found(
+        &mut self,
+        business: String,
+        name: String,
+        result: Result<CopiesKey, DriveError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
+        let allowed = self.drive_allowed();
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.looking = false;
+        cx.notify();
+        // Another business opened meanwhile, or not the Owner any more.
+        if !allowed || open.as_deref() != Some(&business) {
+            return;
+        }
+        let start = match result {
+            Ok(CopiesKey::Key(key_id)) => Start::Enter(key_id),
+            Ok(CopiesKey::Unreadable) => Start::Unreadable,
+            Ok(CopiesKey::NoCopies) => match RecoveryCode::generate() {
+                Ok(code) => Start::New(code),
+                Err(e) => {
+                    log::error!("no recovery key made: {e}");
+                    let msg = t("Something went wrong. Try again.", "Algo salió mal. Vuelve a intentarlo.");
+                    c.drive.error = Some(msg.to_string());
+                    return self.notify_error(msg, window, cx);
+                }
+            },
+            Err(e) => {
+                log::warn!("Drive copies not looked at: {e}");
+                let msg = e.to_string();
+                c.drive.error = Some(msg.clone());
+                return self.notify_error(msg, window, cx);
+            }
+        };
+        self.open_drive_key(business, name, start, window, cx);
+    }
+
+    /// Keeps `code` on this PC as `business`'s recovery key and turns its
+    /// backups on, the first going up now. Refused unless `business` is
+    /// still the one open and this person its Owner.
+    pub(crate) fn drive_key_kept(
+        &mut self,
+        business: &str,
+        code: &RecoveryCode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.drive_allowed() {
+            return Err(t(
+                "Only the business's Owner can back up to Google Drive.",
+                "Solo el dueño del negocio puede hacer copias en Google Drive.",
+            )
+            .to_string());
+        }
+        if self.store.cloud_link().ok().flatten().map(|l| l.business_id).as_deref() != Some(business) {
+            return Err(
+                t("Another business is open now. Nothing was changed.", "Ahora está abierto otro negocio. No se cambió nada.").to_string()
+            );
+        }
+        // Never replaces another key kept here: it may be the only copy of
+        // the key older backups need.
+        if vault::drive_code(business).is_some_and(|kept| kept.secret() != code.secret()) {
+            self.drive_code_changed();
+            return Err(t(
+                "This PC already has another recovery key for this business. Nothing was changed.",
+                "Esta PC ya tiene otra clave de recuperación para este negocio. No se cambió nada.",
+            )
+            .to_string());
+        }
+        let kept = vault::save_drive_code(business, code).and_then(|()| match vault::drive_code(business) {
+            Some(read) if read.secret() == code.secret() => Ok(()),
+            _ => Err("not read back".to_string()),
+        });
+        self.drive_code_changed();
+        if let Err(e) = kept {
+            log::error!("Drive recovery key not kept: {e}");
+            return Err(t(
+                "Windows couldn't keep the recovery key on this PC. Backups stay off. Try again.",
+                "Windows no pudo guardar la clave de recuperación en esta PC. Las copias siguen desactivadas. Vuelve a intentarlo.",
+            )
+            .to_string());
+        }
+        if let Err(e) = self.store.set_pref(ON, Some("on")) {
+            log::error!("Drive backups not turned on: {e:#}");
+        }
+        if let Some(c) = &mut self.cloud {
+            c.drive.error = None;
+        }
+        self.drive_backup(false, window, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// "Show recovery key": Windows Hello first, then the key kept on this PC.
+    pub(crate) fn show_drive_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.drive_allowed() {
+            return;
+        }
+        let Some(link) = self.store.cloud_link().ok().flatten() else { return };
+        let Some(c) = &mut self.cloud else { return };
+        if c.drive.confirming {
+            return;
+        }
+        c.drive.confirming = true;
+        cx.notify();
+        let owner = crate::file_picker::owner_of(window);
+        let message = t(
+            "Confirm it's you to see the recovery key of this business's Google Drive backups.",
+            "Confirma que eres tú para ver la clave de recuperación de las copias de este negocio en Google Drive.",
+        );
+        let task = cx.background_spawn(async move { vault::confirm_it_is_you(owner, message) });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = task.await;
+            let _ = this.update_in(cx, |app, window, cx| app.drive_key_confirmed(link.business_id, link.business_name, answer, window, cx));
+        })
+        .detach();
+    }
+
+    fn drive_key_confirmed(&mut self, business: String, name: String, answer: Confirmed, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.store.cloud_link().ok().flatten().map(|l| l.business_id);
+        let allowed = self.drive_allowed();
+        let Some(c) = &mut self.cloud else { return };
+        c.drive.confirming = false;
+        cx.notify();
+        if !allowed || open.as_deref() != Some(&business) {
+            return;
+        }
+        if let Confirmed::Failed(e) = &answer {
+            log::warn!("Windows Hello couldn't ask: {e}");
+        }
+        match hello_refusal(&answer) {
+            Ok(()) => match vault::drive_code(&business) {
+                Some(code) => self.open_drive_key(business, name, Start::Reveal(code), window, cx),
+                None => {
+                    self.drive_code_changed();
+                    self.notify_error(
+                        t("This PC doesn't have the recovery key.", "Esta PC no tiene la clave de recuperación."),
+                        window,
+                        cx,
+                    );
+                }
+            },
+            Err(Some(why)) => self.notify_error(why, window, cx),
+            Err(None) => {}
+        }
+    }
+
+    /// "Save as a file…": the recovery key in a text file where the Owner
+    /// chooses. Never saved anywhere without asking.
+    pub(crate) fn save_drive_key_file(&mut self, file: String, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.begin_file_dialog("recovery key", window, cx) {
+            return;
+        }
+        let dir = dirs::document_dir().or_else(dirs::home_dir).unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(&file));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update_in(cx, |app, window, cx| match app.end_file_dialog("recovery key", result) {
+                Ok(Some(path)) => match std::fs::write(&path, text.as_bytes()) {
+                    Ok(()) => app.notify_success(t("Recovery key saved", "Clave de recuperación guardada"), window, cx),
+                    Err(e) => {
+                        log::warn!("recovery key file not saved: {}", e.kind());
+                        app.notify_error(tr!("The file wasn't saved: {e}", "El archivo no se guardó: {e}"), window, cx);
+                    }
+                },
+                Ok(None) => {}
+                Err(why) => app.notify_error(
+                    tr!(
+                        "The Save window couldn't open ({why}). Copy the key instead.",
+                        "La ventana Guardar no se pudo abrir ({why}). Copia la clave en su lugar."
+                    ),
+                    window,
+                    cx,
+                ),
             });
         })
         .detach();
@@ -380,13 +596,7 @@ impl VzApp {
         let books = self.store.path().to_path_buf();
         let task = cx.background_spawn(async move {
             let copy = encrypt_file(&file, &key, &business).map_err(DriveError::Refused)?;
-            auth::google_token(&ep, &stored.session)
-                .map_err(|e| match e {
-                    AuthError::Offline => DriveError::Offline,
-                    AuthError::GoogleNotLinked => DriveError::NotConnected,
-                    e => DriveError::Refused(e.to_string()),
-                })
-                .and_then(|token| drive::backup(&token, &copy, folder.as_deref()))
+            auth::google_token(&ep, &stored.session).map_err(drive_error).and_then(|token| drive::backup(&token, &copy, folder.as_deref()))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -444,6 +654,31 @@ impl VzApp {
             }
         }
         cx.notify();
+    }
+}
+
+/// Why the cloud gave no Google token, as a Drive failure.
+fn drive_error(e: AuthError) -> DriveError {
+    match e {
+        AuthError::Offline => DriveError::Offline,
+        AuthError::GoogleNotLinked => DriveError::NotConnected,
+        e => DriveError::Refused(e.to_string()),
+    }
+}
+
+/// What to tell the Owner when Windows Hello didn't confirm it's them
+/// (`None`: they cancelled, nothing to say); `Ok` only when it did.
+fn hello_refusal(answer: &Confirmed) -> Result<(), Option<&'static str>> {
+    match answer {
+        Confirmed::Yes => Ok(()),
+        Confirmed::Cancelled => Err(None),
+        Confirmed::NotSetUp => Err(Some(t(
+            "Windows Hello isn't set up on this PC, so the recovery key can't be shown. Set up a PIN, fingerprint or face in Windows Settings › Accounts › Sign-in options.",
+            "Windows Hello no está configurado en esta PC, así que la clave de recuperación no se puede mostrar. Configura un PIN, una huella o el rostro en Configuración de Windows › Cuentas › Opciones de inicio de sesión.",
+        ))),
+        Confirmed::No | Confirmed::Failed(_) => {
+            Err(Some(t("Windows couldn't confirm it's you. Try again.", "Windows no pudo confirmar que eres tú. Vuelve a intentarlo.")))
+        }
     }
 }
 
@@ -508,6 +743,47 @@ mod tests {
                 app.drive_backup_done(up(), true, &a, window, cx);
                 assert_eq!(recorded(&app.store), (false, None));
                 assert!(!app.cloud.as_ref().unwrap().drive.uploading);
+            })
+        });
+    }
+
+    /// Only Windows Hello's "verified" shows the key; cancelling says nothing.
+    #[test]
+    fn only_a_verified_windows_hello_shows_the_key() {
+        assert_eq!(hello_refusal(&Confirmed::Yes), Ok(()));
+        assert_eq!(hello_refusal(&Confirmed::Cancelled), Err(None));
+        assert!(hello_refusal(&Confirmed::NotSetUp).unwrap_err().unwrap().contains("isn't set up"));
+        for no in [Confirmed::No, Confirmed::Failed("0x80004005".into())] {
+            let said = hello_refusal(&no).unwrap_err().unwrap();
+            assert!(said.contains("couldn't confirm") && !said.contains("0x8"), "{said}");
+        }
+    }
+
+    /// Turning on, connected but without a recovery key on this PC:
+    /// backups stay off until the key is set up (B3 Q9).
+    #[gpui::test]
+    fn turning_on_without_a_recovery_key_leaves_backups_off(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b1.db");
+        drop(Store::open(path.clone()).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, 'b1', 'Cobros del Este', 'America/Santo_Domingo', 'u1', 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(path.clone()).unwrap());
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(Vec::new(), Vec::new(), window, cx);
+                let c = app.cloud.as_mut().unwrap();
+                c.linked = Some("b1".into());
+                c.drive.connected = Some(true);
+                assert!(app.drive_allowed());
+                app.turn_on_drive(window, cx);
+                assert_eq!(app.store.pref(ON).unwrap(), None);
+                assert!(!app.drive_on());
             })
         });
     }

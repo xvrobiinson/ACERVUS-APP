@@ -131,6 +131,7 @@ submit_impl!(
     EntryForm,
     AdjustForm,
     crate::ui::forms::reset::ResetForm,
+    crate::ui::forms::drive_key::DriveKeyForm,
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
@@ -729,6 +730,27 @@ impl VzApp {
                 .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
+        });
+    }
+
+    /// The recovery key of a business's Google Drive backups (B3 Q9).
+    pub(crate) fn open_drive_key(
+        &mut self,
+        business: String,
+        name: String,
+        start: crate::ui::forms::drive_key::Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let app = cx.entity().downgrade();
+        let form = cx.new(|cx| crate::ui::forms::drive_key::DriveKeyForm::new(app, business, name, start, window, cx));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let dialog = dialog.entrance(DialogEntrance::FadeSlide);
+            if let Some(handle) = form.read(cx).first_input().map(|i| i.focus_handle(cx)) {
+                focus_once(&first, &handle, window, cx);
+            }
+            dialog.title(form.read(cx).title()).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
         });
     }
 

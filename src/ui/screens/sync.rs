@@ -345,7 +345,9 @@ impl VzApp {
             )
         } else if !self.drive_on() {
             let connected = d.connected == Some(true);
-            let (words, label) = if self.drive_was_automatic() {
+            let (words, label) = if let Some(notice) = self.drive_notice() {
+                (notice, t("Set up recovery key", "Configurar la clave de recuperación"))
+            } else if self.drive_was_automatic() {
                 (
                     t(
                         "Drive backups are now off until you turn them on. Turn them on to keep a copy of these books in your Google Drive every day.",
@@ -370,12 +372,13 @@ impl VzApp {
                     t("Connect Google Drive", "Conectar Google Drive"),
                 )
             };
-            card.child(small(words.to_string())).children(self.drive_notice().map(|n| small(n.to_string()))).children(error).child(
+            card.child(small(words.to_string())).children(error).child(
                 h_flex().child(
                     Button::new("drive-on")
                         .small()
-                        .icon(IconName::CloudUpload)
+                        .icon(if self.drive_needs_key() { IconName::KeyRound } else { IconName::CloudUpload })
                         .label(label)
+                        .loading(d.looking)
                         .disabled(!c.online)
                         .on_click(cx.listener(|this, _, w, cx| this.turn_on_drive(w, cx))),
                 ),
@@ -388,7 +391,7 @@ impl VzApp {
                 }
                 None => t("On · no backup yet", "Activadas · aún sin copias").to_string(),
             };
-            card.child(small(last)).children(self.drive_notice().map(|n| small(n.to_string()))).children(error).child(
+            card.child(small(last)).children(error).child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(space::S))
@@ -399,6 +402,15 @@ impl VzApp {
                             .label(t("Back up now", "Copiar ahora"))
                             .loading(d.uploading)
                             .on_click(cx.listener(|this, _, w, cx| this.drive_backup(false, w, cx))),
+                    )
+                    .child(
+                        Button::new("drive-key")
+                            .ghost()
+                            .small()
+                            .icon(IconName::KeyRound)
+                            .label(t("Show recovery key", "Ver la clave de recuperación"))
+                            .loading(d.confirming)
+                            .on_click(cx.listener(|this, _, w, cx| this.show_drive_key(w, cx))),
                     )
                     .child(
                         Button::new("drive-off")
