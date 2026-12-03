@@ -58,6 +58,12 @@ pub fn unprotect(data: &[u8]) -> Result<Vec<u8>, String> {
     imp::unprotect(data)
 }
 
+/// Fills `buf` from Windows' cryptographic random generator: the recovery
+/// codes and nonces of encrypted Drive copies (`sync::encrypted`).
+pub fn random(buf: &mut [u8]) -> Result<(), String> {
+    imp::random(buf)
+}
+
 /// A value nobody can guess (Windows' cryptographic random generator), as
 /// `len` letters and digits.
 pub fn random_token(len: usize) -> Result<String, String> {

@@ -9,6 +9,7 @@
 //! - `figures`: the engine's figures in the shape the cloud compares.
 //! - `worker`: the background connection that reports to the app.
 //! - `drive`: backups to the person's Google Drive.
+//! - `encrypted`: what a Drive copy is encrypted with (B3 Q9).
 //!
 //! Without a signed-in session none of this runs and the app makes no
 //! network requests, as before.
@@ -16,6 +17,7 @@
 pub mod auth;
 pub mod change;
 pub mod drive;
+pub mod encrypted;
 pub mod figures;
 mod google_page;
 pub mod import;
