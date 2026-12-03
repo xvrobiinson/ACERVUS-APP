@@ -77,10 +77,9 @@ fn same_group(code: &RecoveryCode, n: usize, typed: &str) -> bool {
     typed == code.group(n)
 }
 
-/// The typed key, if it is one and opens `business`'s copies made with
-/// the key `key_id`; else what to tell the Owner.
-fn entered_key(typed: &str, business: &str, key_id: &str) -> Result<RecoveryCode, &'static str> {
-    let code = RecoveryCode::parse(typed).map_err(|e| match e {
+/// The typed key, if it is one: any case, spaces and dashes aside.
+pub(crate) fn typed_code(typed: &str) -> Result<RecoveryCode, &'static str> {
+    RecoveryCode::parse(typed).map_err(|e| match e {
         CodeError::Length => t("A recovery key has 30 letters and numbers.", "Una clave de recuperación tiene 30 letras y números."),
         CodeError::Character => {
             t("That has a character a recovery key never has.", "Eso tiene un carácter que una clave de recuperación nunca tiene.")
@@ -88,7 +87,13 @@ fn entered_key(typed: &str, business: &str, key_id: &str) -> Result<RecoveryCode
         CodeError::Check => {
             t("A character is wrong. Check the key and try again.", "Hay un carácter equivocado. Revisa la clave y vuelve a intentarlo.")
         }
-    })?;
+    })
+}
+
+/// The typed key, if it is one and opens `business`'s copies made with
+/// the key `key_id`; else what to tell the Owner.
+fn entered_key(typed: &str, business: &str, key_id: &str) -> Result<RecoveryCode, &'static str> {
+    let code = typed_code(typed)?;
     if code.key(business).id() != key_id {
         return Err(t("This key doesn't open this business's backups.", "Esta clave no abre las copias de este negocio."));
     }

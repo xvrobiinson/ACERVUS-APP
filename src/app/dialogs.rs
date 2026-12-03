@@ -132,6 +132,7 @@ submit_impl!(
     AdjustForm,
     crate::ui::forms::reset::ResetForm,
     crate::ui::forms::drive_key::DriveKeyForm,
+    crate::ui::forms::backup_key::BackupKeyForm,
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
@@ -540,7 +541,10 @@ impl VzApp {
         let request = crate::file_picker::Request {
             title: t("Choose a backup to restore", "Elige una copia para restaurar").into(),
             ok_label: t("Restore", "Restaurar").into(),
-            pick: crate::file_picker::Pick::File { type_name: t("Backups", "Copias de seguridad").into(), patterns: vec!["*.db"] },
+            pick: crate::file_picker::Pick::File {
+                type_name: t("Backups", "Copias de seguridad").into(),
+                patterns: vec!["*.db", "*.acvb"],
+            },
             start: vec![self.store.backups_dir()],
         };
         self.pick_path(
@@ -754,6 +758,23 @@ impl VzApp {
         });
     }
 
+    /// Asks for the recovery key an encrypted Drive copy was made with.
+    pub(crate) fn open_backup_key(&mut self, path: PathBuf, business: String, key_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        let form = cx.new(|cx| crate::ui::forms::backup_key::BackupKeyForm::new(app, path, business, key_id, window, cx));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let handle = form.read(cx).typed.focus_handle(cx);
+            focus_once(&first, &handle, window, cx);
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia"))
+                .w(px(520.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
+        });
+    }
+
     /// Changes the name and time zone of the business this PC follows.
     pub fn open_business_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, name, zone)) =
@@ -823,12 +844,19 @@ impl VzApp {
     }
 
     /// Restores the backup at `path`: on a cloud business for everyone,
-    /// elsewhere over the open books.
+    /// elsewhere over the open books. An encrypted Drive copy is opened
+    /// first (B3 Q9).
     pub(crate) fn restore_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuse_restore(window, cx) {
             return;
         }
-        if self.is_linked() { self.open_cloud_restore(path, window, cx) } else { self.confirm_restore(path, window, cx) }
+        if super::drive_restore::is_encrypted_copy(&path) {
+            self.restore_encrypted(path, window, cx)
+        } else if self.is_linked() {
+            self.open_cloud_restore(path, None, window, cx)
+        } else {
+            self.confirm_restore(path, window, cx)
+        }
     }
 
     /// Reports: admins and viewers (collectors have none).
@@ -930,8 +958,15 @@ impl VzApp {
         });
     }
 
-    /// Restoring a backup over the cloud business open on this PC.
-    pub(crate) fn open_cloud_restore(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Restoring a backup over the cloud business open on this PC; `copy`
+    /// when it is an encrypted Drive copy's books, deleted with the window.
+    pub(crate) fn open_cloud_restore(
+        &mut self,
+        path: PathBuf,
+        copy: Option<super::drive_restore::DecryptedCopy>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(link) = self.store.cloud_link().ok().flatten() else { return };
         let app = cx.entity().downgrade();
         let now = crate::sync::import::Counts {
@@ -939,8 +974,13 @@ impl VzApp {
             loans: self.snap.loans.len(),
             payments: self.snap.payments.len(),
         };
-        let form =
-            cx.new(|cx| crate::ui::forms::restore::RestoreForm::new(app, path, link.business_id, link.business_name, now, window, cx));
+        let form = cx.new(|cx| {
+            let form = crate::ui::forms::restore::RestoreForm::new(app, path, link.business_id, link.business_name, now, window, cx);
+            match copy {
+                Some(copy) => form.decrypted(copy),
+                None => form,
+            }
+        });
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             let handle = form.read(cx).confirm.focus_handle(cx);

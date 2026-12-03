@@ -19,6 +19,7 @@ use gpui_kit::*;
 
 use super::{danger_footer, error_banner, field, value};
 use crate::app::VzApp;
+use crate::app::drive_restore::DecryptedCopy;
 use crate::i18n::t;
 use crate::sync::import::{self, Counts};
 use crate::sync::outbox::Outcome;
@@ -61,12 +62,19 @@ pub struct RestoreForm {
     pub confirm: Entity<InputState>,
     busy: bool,
     error: Option<String>,
+    /// An encrypted Drive copy's books (B3 Q9), deleted with this window.
+    _copy: Option<DecryptedCopy>,
     _subs: Vec<Subscription>,
 }
 
 /// When `path` was last written, in local time.
 fn made_on(path: &std::path::Path) -> Option<chrono::DateTime<chrono::Local>> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok().map(chrono::DateTime::from)
+}
+
+/// When a backup was made, as shown and as the cloud's history keeps it.
+fn made_shown(d: chrono::DateTime<chrono::Local>) -> (String, String) {
+    (d.format("%Y-%m-%d %H:%M").to_string(), d.format("%Y-%m-%d").to_string())
 }
 
 /// The heading of one list.
@@ -159,8 +167,7 @@ impl RestoreForm {
                 cx.notify()
             }
         })];
-        let made =
-            made_on(&source).map_or_else(Default::default, |d| (d.format("%Y-%m-%d %H:%M").to_string(), d.format("%Y-%m-%d").to_string()));
+        let made = made_on(&source).map_or_else(Default::default, made_shown);
         let problem = Self::problem(&source, &business_id);
         if problem.is_none() {
             cx.defer_in(window, |form, window, cx| form.check(window, cx));
@@ -179,8 +186,17 @@ impl RestoreForm {
             confirm,
             busy: false,
             error: None,
+            _copy: None,
             _subs: subs,
         }
+    }
+
+    /// The books of an encrypted Drive copy: shown with when the copy was
+    /// made (authenticated, unlike a file's date), and deleted with this.
+    pub(crate) fn decrypted(mut self, copy: DecryptedCopy) -> Self {
+        self.made = made_shown(copy.made().with_timezone(&chrono::Local));
+        self._copy = Some(copy);
+        self
     }
 
     /// Only an intact backup of this business, made where the whole of it

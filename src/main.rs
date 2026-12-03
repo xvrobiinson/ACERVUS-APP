@@ -246,8 +246,10 @@ fn main() {
     init_logging();
     log_panics();
     log::info!("starting {} {}", acervus::APP_NAME, env!("CARGO_PKG_VERSION"));
-    // A plain copy a Drive backup left behind (a crash) doesn't stay.
+    // A plain copy a Drive backup or a restore left behind (a crash)
+    // doesn't stay.
     acervus::app::sweep_drive_temp();
+    acervus::app::sweep_restore_temp();
     match moved {
         Some(Ok(true)) => log::info!("moved the data folder from VZFinance to VZ Labs\\Acervus"),
         Some(Err(e)) => log::warn!("kept the old VZFinance folder for now: {e:#}"),
@@ -269,6 +271,13 @@ fn main() {
             if cx.windows().is_empty() {
                 cx.quit();
             }
+        })
+        .detach();
+        // A restore window still open: its decrypted Drive copy goes now,
+        // not at the next launch.
+        cx.on_app_quit(|_| {
+            acervus::app::forget_restore_copies();
+            async {}
         })
         .detach();
         let options = window_options(cx);

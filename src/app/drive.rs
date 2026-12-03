@@ -73,12 +73,12 @@ fn drive_temp() -> std::path::PathBuf {
 
 /// A copy older than this was left behind; a copy in use (another window,
 /// a demo database beside the real one) is seconds old.
-const LEFT_BEHIND: Duration = Duration::from_secs(10 * 60);
+pub(super) const LEFT_BEHIND: Duration = Duration::from_secs(10 * 60);
 
 /// The plain copy's name: its own for each window and each moment, so a
 /// demo window beside the real one never reads or overwrites the other's
 /// books (a minute's stamp isn't enough).
-fn temp_copy_name(business: &str, process: u32, at: std::time::SystemTime) -> String {
+pub(super) fn temp_copy_name(business: &str, process: u32, at: std::time::SystemTime) -> String {
     let nanos = at.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
     format!("{}-{process}-{nanos}.db", drive::tag(business))
 }
@@ -88,7 +88,7 @@ pub fn sweep_drive_temp() {
     sweep(&drive_temp(), LEFT_BEHIND);
 }
 
-fn sweep(dir: &std::path::Path, older_than: Duration) {
+pub(super) fn sweep(dir: &std::path::Path, older_than: Duration) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());

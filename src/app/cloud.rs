@@ -2720,6 +2720,238 @@ mod tests {
         (app, cx)
     }
 
+    // ----- B3 Q9: restoring an encrypted Drive copy --------------------------
+
+    use gpui_kit::component::WindowExt as _;
+
+    /// Signed in to "biz1" as its Owner (`linked_app`), copies decrypted into
+    /// `dir/temp`, and an encrypted copy of these books, as `business`'s
+    /// with `code`, at `dir/copy.acvb`.
+    fn with_copy<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        dir: &std::path::Path,
+        business: &str,
+        code: &crate::sync::encrypted::RecoveryCode,
+    ) -> (gpui::Entity<VzApp>, &'a mut gpui::VisualTestContext, StandIn, std::path::PathBuf) {
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let (app, cx, handed) = linked_app(cx, &data);
+        cx.update(|_, cx| {
+            app.update(cx, |app, _| {
+                let mut b = replica::tests::book();
+                b["me"]["role"] = serde_json::json!("owner");
+                app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+            })
+        });
+        crate::app::drive_restore::tests::decrypt_into(&dir.join("temp"));
+        let plain = dir.join("plain.db");
+        cx.update(|_, cx| app.read(cx).store.backup_to(&plain).unwrap());
+        let copy = dir.join("copy.acvb");
+        crate::app::drive_restore::tests::copy_at(&copy, business, code, &std::fs::read(&plain).unwrap());
+        (app, cx, handed, copy)
+    }
+
+    /// How many decrypted copies are in the test's temp folder.
+    fn decrypted_here(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir.join("temp")).map(|d| d.count()).unwrap_or(0)
+    }
+
+    /// Restore, with the file at `path` picked.
+    fn pick_to_restore(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext, path: &std::path::Path) {
+        cx.update(|window, cx| app.update(cx, |a, cx| a.restore_file(path.to_path_buf(), window, cx)));
+        cx.run_until_parked();
+    }
+
+    /// The restore's preview, once asked for (the Owner's support notice
+    /// asks the cloud too), answered with no changes.
+    fn restore_previewed(handed: &mut StandIn, cx: &mut gpui::VisualTestContext) -> serde_json::Value {
+        loop {
+            let ask = handed.next_ask().expect("the preview is asked for");
+            if ask.mutation == "imports:restorePreview" {
+                let args = ask.args.clone();
+                let _ = ask.reply.send(Outcome::Accepted(crate::sync::restore::tests::answer(0)));
+                cx.run_until_parked();
+                return args;
+            }
+        }
+    }
+
+    /// Whether the restore's preview was asked for.
+    fn restore_asked(handed: &mut StandIn) -> bool {
+        std::iter::from_fn(|| handed.next_ask()).any(|a| a.mutation == "imports:restorePreview")
+    }
+
+    fn toasts(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
+        app.read_with(cx, |a, _| a.toasts.borrow().shown.iter().map(|t| t.1.to_string()).collect())
+    }
+
+    /// With this PC's key, a copy opens straight into the two-step restore
+    /// (S6) of the business open here; its decrypted books go when the
+    /// window closes.
+    #[gpui::test]
+    fn an_encrypted_copy_opens_with_this_pcs_key_for_the_two_step_restore(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let code = crate::sync::encrypted::RecoveryCode::generate().unwrap();
+        crate::sync::vault::save_drive_code("biz1", &code).unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
+        pick_to_restore(&app, cx, &copy);
+        let args = restore_previewed(&mut handed, cx);
+        assert_eq!(args["businessId"], "biz1");
+        assert!(args["book"]["loans"].as_array().is_some_and(|l| !l.is_empty()), "the copy's books");
+        assert_eq!(decrypted_here(dir.path()), 1);
+        cx.update(|window, cx| window.close_dialog(cx));
+        cx.run_until_parked();
+        assert_eq!(decrypted_here(dir.path()), 0, "deleted with the window");
+    }
+
+    /// The date sent and shown is the one inside the copy (authenticated),
+    /// never the file's (a download's date).
+    #[gpui::test]
+    fn a_decrypted_copy_restores_with_the_date_it_was_made(cx: &mut gpui::TestAppContext) {
+        use crate::app::drive_restore::{Opened, open_copy};
+        let dir = tempfile::tempdir().unwrap();
+        let code = crate::sync::encrypted::RecoveryCode::generate().unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
+        let Ok(Opened::Plain(opened)) = open_copy(&copy, "biz1", Some(&code), &dir.path().join("temp")) else { panic!("opened") };
+        let made = opened.made().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string();
+        let form = cx.update(|window, cx| {
+            let (weak, path) = (app.downgrade(), opened.path().to_path_buf());
+            cx.new(|cx| {
+                crate::ui::forms::restore::RestoreForm::new(
+                    weak,
+                    path,
+                    "biz1".into(),
+                    "Préstamos Uno".into(),
+                    crate::sync::import::Counts::default(),
+                    window,
+                    cx,
+                )
+                .decrypted(opened)
+            })
+        });
+        cx.run_until_parked();
+        restore_previewed(&mut handed, cx);
+        press_restore(&form, cx);
+        let call = handed.next_call().expect("the restore is sent");
+        assert_eq!(call.args["backupDate"], made.as_str());
+        assert_ne!(made, chrono::Local::now().format("%Y-%m-%d").to_string());
+    }
+
+    /// Made with a key this PC doesn't have: the key is asked for, checked
+    /// against the copy before anything is decrypted, and opens that copy
+    /// only: it is never kept (the owner's call, 2026-12-03).
+    #[gpui::test]
+    fn a_key_this_pc_lacks_is_asked_for_checked_and_opens_that_copy_only(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        let dir = tempfile::tempdir().unwrap();
+        let code = RecoveryCode::generate().unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
+        // Drive backups on but waiting for a key (B3 Q9's pause).
+        cx.update(|_, cx| app.update(cx, |a, _| a.store.set_pref("drive_backups", Some("on")).unwrap()));
+        pick_to_restore(&app, cx, &copy);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the key is asked for");
+        assert!(!restore_asked(&mut handed));
+        assert_eq!(decrypted_here(dir.path()), 0);
+        let key_id = code.key("biz1").id();
+        let form = cx.update(|window, cx| {
+            let weak = app.downgrade();
+            let path = copy.clone();
+            cx.new(|cx| crate::ui::forms::backup_key::BackupKeyForm::new(weak, path, "biz1".into(), key_id, window, cx))
+        });
+        let typed = |text: String, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let input = form.read(cx).typed.clone();
+                input.update(cx, |s, cx| s.set_value(text, window, cx));
+                form.update(cx, |f, cx| f.submit(window, cx));
+            });
+            cx.run_until_parked();
+        };
+        typed(RecoveryCode::generate().unwrap().shown(), cx);
+        assert!(form.read_with(cx, |f, _| f.error.clone()).is_some_and(|e| e.contains("doesn't open this backup")));
+        assert!(!restore_asked(&mut handed), "a wrong key opens nothing");
+        assert_eq!(decrypted_here(dir.path()), 0);
+        assert!(crate::sync::vault::drive_code("biz1").is_none());
+        typed(code.shown(), cx);
+        restore_previewed(&mut handed, cx);
+        assert!(crate::sync::vault::drive_code("biz1").is_none(), "never kept");
+        assert!(cx.update(|_, cx| !app.read(cx).drive_on()), "Drive backups stay as they were");
+    }
+
+    /// Another key kept here is never touched by one typed for a restore.
+    #[gpui::test]
+    fn a_key_typed_for_a_restore_never_replaces_another_kept_here(cx: &mut gpui::TestAppContext) {
+        use crate::sync::encrypted::RecoveryCode;
+        let dir = tempfile::tempdir().unwrap();
+        let (code, kept) = (RecoveryCode::generate().unwrap(), RecoveryCode::generate().unwrap());
+        crate::sync::vault::save_drive_code("biz1", &kept).unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
+        pick_to_restore(&app, cx, &copy);
+        assert!(!restore_asked(&mut handed), "this PC's key doesn't open it");
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            let typed = RecoveryCode::from_secret(*code.secret());
+            app.update(cx, |a, cx| a.open_encrypted(copy.clone(), "biz1".into(), Some(typed), true, window, cx));
+        });
+        cx.run_until_parked();
+        restore_previewed(&mut handed, cx);
+        assert_eq!(crate::sync::vault::drive_code("biz1").map(|c| *c.secret()), Some(*kept.secret()));
+    }
+
+    /// Only the Owner restores: an Admin's pick opens nothing, and a copy
+    /// still being read when the person stops being the Owner goes no
+    /// further (its decrypted books are deleted).
+    #[gpui::test]
+    fn only_the_owner_opens_an_encrypted_copy(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let code = crate::sync::encrypted::RecoveryCode::generate().unwrap();
+        crate::sync::vault::save_drive_code("biz1", &code).unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz1", &code);
+        let as_role = |role: &str, app: &mut VzApp| {
+            let mut b = replica::tests::book();
+            b["me"]["role"] = serde_json::json!(role);
+            app.store.apply_cloud(&replica::tests::snap(b)).unwrap();
+            app.cloud.as_mut().unwrap().last = None;
+        };
+        cx.update(|_, cx| app.update(cx, |a, _| as_role("admin", a)));
+        pick_to_restore(&app, cx, &copy);
+        assert!(toasts(&app, cx).iter().any(|t| t.contains("Only the Owner")), "{:?}", toasts(&app, cx));
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                as_role("owner", a);
+                a.restore_file(copy.clone(), window, cx);
+                as_role("admin", a);
+            })
+        });
+        cx.run_until_parked();
+        assert!(!restore_asked(&mut handed), "nothing asked of the cloud");
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert_eq!(decrypted_here(dir.path()), 0);
+    }
+
+    /// Another business's copy, even with its key here, and a changed copy
+    /// never open: nothing is decrypted or asked of the cloud.
+    #[gpui::test]
+    fn a_copy_of_another_business_or_a_changed_copy_never_opens(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let code = crate::sync::encrypted::RecoveryCode::generate().unwrap();
+        crate::sync::vault::save_drive_code("biz1", &code).unwrap();
+        crate::sync::vault::save_drive_code("biz2", &code).unwrap();
+        let (app, cx, mut handed, copy) = with_copy(cx, dir.path(), "biz2", &code);
+        pick_to_restore(&app, cx, &copy);
+        assert!(toasts(&app, cx).iter().any(|t| t.contains("another business")), "{:?}", toasts(&app, cx));
+        let plain = dir.path().join("plain.db");
+        crate::app::drive_restore::tests::copy_at(&copy, "biz1", &code, &std::fs::read(&plain).unwrap());
+        let mut changed = std::fs::read(&copy).unwrap();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        std::fs::write(&copy, changed).unwrap();
+        pick_to_restore(&app, cx, &copy);
+        assert!(toasts(&app, cx).iter().any(|t| t.contains("changed or damaged")), "{:?}", toasts(&app, cx));
+        assert!(!restore_asked(&mut handed), "nothing asked of the cloud");
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert_eq!(decrypted_here(dir.path()), 0);
+    }
+
     /// The role, whether backups go to Drive, and whether the Drive card
     /// says they no longer start by themselves.
     fn drive_state(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> (Option<Role>, bool, bool) {
