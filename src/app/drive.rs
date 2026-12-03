@@ -33,7 +33,9 @@ use crate::ui::forms::drive_key::Start;
 /// W9 it followed the Google connection).
 const ON: &str = "drive_backups";
 /// The backups folder's Drive id.
-const FOLDER: &str = "drive_folder";
+pub(super) const FOLDER: &str = "drive_folder";
+/// How many copies from before encryption the last backup found in Drive.
+pub(super) const PLAIN: &str = "drive_plain";
 /// When the last backup reached Drive (RFC 3339).
 const LAST: &str = "drive_last";
 /// How often the automatic backup runs.
@@ -58,6 +60,8 @@ pub(crate) struct Drive {
     pub(crate) looking: bool,
     /// Waiting for Windows Hello before the key is shown again.
     pub(crate) confirming: bool,
+    /// Listing or moving old plain copies to Drive's trash.
+    pub(crate) trashing: bool,
     /// Whether this PC has the recovery code of the business named here, so
     /// the Drive card doesn't ask Credential Manager each time it's drawn.
     /// Cleared when a code is kept or forgotten (`drive_code_changed`).
@@ -634,6 +638,12 @@ impl VzApp {
                         log::warn!("Drive backup not recorded: {e:#}");
                     }
                 }
+                // Not counted this time: the last count stays.
+                if let Some(plain) = up.plain
+                    && let Err(e) = self.store.set_pref(PLAIN, Some(&plain.to_string()))
+                {
+                    log::warn!("old Drive copies not counted: {e:#}");
+                }
                 if let Err(e) = self.store.record_backup_time() {
                     log::warn!("could not record backup time: {e}");
                 }
@@ -658,7 +668,7 @@ impl VzApp {
 }
 
 /// Why the cloud gave no Google token, as a Drive failure.
-fn drive_error(e: AuthError) -> DriveError {
+pub(super) fn drive_error(e: AuthError) -> DriveError {
     match e {
         AuthError::Offline => DriveError::Offline,
         AuthError::GoogleNotLinked => DriveError::NotConnected,
@@ -729,19 +739,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("data")).unwrap();
         let (app, cx) = crate::ui::forms::test_app(cx, Store::open(dir.path().join("data/a.db")).unwrap());
-        let up = || Ok(Uploaded { folder: "folder1".into(), pruned: 0 });
-        let recorded = |store: &Store| (store.pref(LAST).unwrap().is_some(), store.pref(FOLDER).unwrap());
+        let up = || Ok(Uploaded { folder: "folder1".into(), pruned: 0, plain: Some(3) });
+        let recorded = |store: &Store| (store.pref(LAST).unwrap().is_some(), store.pref(FOLDER).unwrap(), store.pref(PLAIN).unwrap());
         cx.update(|window, cx| {
             app.update(cx, |app, cx| {
                 app.demo_gate(Vec::new(), Vec::new(), window, cx);
                 let a = app.store.path().to_path_buf();
                 // Still the same books: recorded there.
                 app.drive_backup_done(up(), true, &a, window, cx);
-                assert_eq!(recorded(&app.store), (true, Some("folder1".into())));
+                assert_eq!(recorded(&app.store), (true, Some("folder1".into()), Some("3".into())));
                 // Another business opened meanwhile: nothing is written to it.
                 app.store = Store::open(dir.path().join("data/b.db")).unwrap();
                 app.drive_backup_done(up(), true, &a, window, cx);
-                assert_eq!(recorded(&app.store), (false, None));
+                assert_eq!(recorded(&app.store), (false, None, None));
                 assert!(!app.cloud.as_ref().unwrap().drive.uploading);
             })
         });

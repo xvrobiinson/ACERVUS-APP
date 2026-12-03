@@ -133,6 +133,7 @@ submit_impl!(
     crate::ui::forms::reset::ResetForm,
     crate::ui::forms::drive_key::DriveKeyForm,
     crate::ui::forms::backup_key::BackupKeyForm,
+    crate::ui::forms::drive_trash::DriveTrashForm,
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
@@ -755,6 +756,20 @@ impl VzApp {
                 focus_once(&first, &handle, window, cx);
             }
             dialog.title(form.read(cx).title()).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
+        });
+    }
+
+    /// Asks the Owner before old plain copies go to Drive's trash.
+    pub(crate) fn open_drive_trash(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        let form = cx.new(|_| crate::ui::forms::drive_trash::DriveTrashForm::new(app, ids));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Move old copies to Drive's trash?", "¿Mover las copias viejas a la papelera de Drive?"))
+                .w(px(520.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
         });
     }
 

@@ -8,6 +8,7 @@ mod derived;
 mod dialogs;
 mod drive;
 pub use drive::sweep_drive_temp;
+mod drive_plain;
 pub(crate) mod drive_restore;
 pub use drive_restore::{forget_restore_copies, sweep_restore_temp};
 mod hero;
@@ -488,8 +489,8 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "restore" | "restore-key"
-                        | "update" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "restore"
+                        | "restore-key" | "update" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -537,6 +538,11 @@ impl VzApp {
                                 if start == "restore" {
                                     let path = app.store.path().to_path_buf();
                                     app.open_cloud_restore(path, None, window, cx);
+                                }
+                                // Asking before old plain copies go to Drive's
+                                // trash (B3 Q9), with made-up ids.
+                                if start == "drive-trash" {
+                                    app.open_drive_trash(vec!["a1".into(), "a2".into(), "a3".into()], window, cx);
                                 }
                                 // Asking for the key of an encrypted Drive copy
                                 // this PC doesn't have (B3 Q9).

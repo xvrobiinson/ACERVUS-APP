@@ -2720,6 +2720,23 @@ mod tests {
         (app, cx)
     }
 
+    /// B3 Q9 slice 5a: the count of old plain copies in Drive is the
+    /// Owner's only; others never see it or the button.
+    #[gpui::test]
+    fn only_the_owner_sees_old_plain_copies(cx: &mut gpui::TestAppContext) {
+        for (role, seen) in [("owner", 4), ("admin", 0), ("collector", 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("on"));
+            let plain = cx.update(|_, cx| {
+                app.update(cx, |app, _| {
+                    app.store.set_pref("drive_plain", Some("4")).unwrap();
+                    app.drive_plain()
+                })
+            });
+            assert_eq!(plain, seen, "{role}");
+        }
+    }
+
     // ----- B3 Q9: restoring an encrypted Drive copy --------------------------
 
     use gpui_kit::component::WindowExt as _;

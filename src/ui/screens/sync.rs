@@ -391,7 +391,28 @@ impl VzApp {
                 }
                 None => t("On · no backup yet", "Activadas · aún sin copias").to_string(),
             };
-            card.child(small(last)).children(error).child(
+            // Copies from before encryption, until the Owner moves them.
+            let plain = self.drive_plain();
+            let old = (plain > 0).then(|| {
+                v_flex()
+                    .gap(px(space::S))
+                    .child(small(tr!(
+                        "Old copies in Google Drive that aren't encrypted: {plain}.",
+                        "Copias viejas en Google Drive sin cifrar: {plain}."
+                    )))
+                    .child(
+                        h_flex().child(
+                            Button::new("drive-trash")
+                                .danger_ghost()
+                                .small()
+                                .label(t("Move them to Drive's trash", "Moverlas a la papelera de Drive"))
+                                .loading(d.trashing)
+                                .disabled(!c.online)
+                                .on_click(cx.listener(|this, _, w, cx| this.review_plain_copies(w, cx))),
+                        ),
+                    )
+            });
+            card.child(small(last)).children(error).children(old).child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(space::S))

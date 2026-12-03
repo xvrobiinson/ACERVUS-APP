@@ -78,6 +78,9 @@ pub struct Uploaded {
     pub folder: String,
     /// Older backups deleted to keep the newest `KEEP`.
     pub pruned: usize,
+    /// Copies from before they were encrypted still in the folder (B3 Q9),
+    /// if they could be counted.
+    pub plain: Option<usize>,
 }
 
 /// Uploads an encrypted copy, named for its business and the local time,
@@ -91,8 +94,12 @@ pub fn backup(token: &GoogleToken, copy: &Encrypted, folder: Option<&str>) -> Re
     let name = encrypted_backup_name(business, chrono::Local::now().naive_local());
     let folder = ensure_folder(token, folder)?;
     upload(token, &folder, &name, copy.bytes())?;
-    let pruned = prune(token, &folder, &tag(business), KEEP)?;
-    Ok(Uploaded { folder, pruned })
+    let files = list_folder(token, &folder, None)?;
+    let pruned = prune(token, &files, &tag(business), KEEP);
+    // Counted on their own: they are the folder's oldest files, so the
+    // newest 200 may not hold them. Not knowing doesn't undo the backup.
+    let plain = list_plain(token, &folder).map(|f| plain_in(&f).len()).ok();
+    Ok(Uploaded { folder, pruned, plain })
 }
 
 /// A business's tag in its copies' names: 8 hex characters of its id's
@@ -138,6 +145,7 @@ fn send(token: &GoogleToken, method: &str, url: &str, body: Option<Body>) -> Res
     let result = match (method, body) {
         ("GET", _) => agent.get(url).header("Authorization", &auth).call(),
         ("DELETE", _) => agent.delete(url).header("Authorization", &auth).call(),
+        ("PATCH", Some(Body::Json(v))) => agent.patch(url).header("Authorization", &auth).send_json(v),
         (_, Some(Body::Json(v))) => agent.post(url).header("Authorization", &auth).send_json(v),
         (_, Some(Body::Resumable(v, kind, len))) => agent
             .post(url)
@@ -390,21 +398,76 @@ fn backups_to_delete<'a>(files: &'a [(String, String)], tag: &str, keep: usize) 
     files.iter().filter(|(id, name)| is_encrypted_backup_name(name, tag) && is_drive_id(id)).skip(keep).map(|(id, _)| id.as_str()).collect()
 }
 
-/// Deletes the business's oldest copies in the folder beyond `keep`. Only
-/// the newest 200 files are looked at, and other files count against that,
-/// so a folder full of other files can hide old copies (they are then
-/// kept, never deleted by mistake).
-fn prune(token: &GoogleToken, folder: &str, tag: &str, keep: usize) -> Result<usize, DriveError> {
-    let files = list_folder(token, folder, None)?;
+/// Deletes the business's oldest copies among `files` (the folder's newest
+/// 200) beyond `keep`. Other files count against those 200, so a folder full
+/// of other files can hide old copies (they are then kept, never deleted by
+/// mistake).
+fn prune(token: &GoogleToken, files: &[(String, String)], tag: &str, keep: usize) -> usize {
     let mut pruned = 0;
-    for id in backups_to_delete(&files, tag, keep) {
+    for id in backups_to_delete(files, tag, keep) {
         match send(token, "DELETE", &format!("{API}/files/{}", encode(id)), None) {
             Ok(_) => pruned += 1,
             // One that can't go now is tried again next time.
             Err(e) => log::warn!("an old Drive backup was not deleted: {e}"),
         }
     }
-    Ok(pruned)
+    pruned
+}
+
+/// The ids in `files` of copies from before they were encrypted: exactly
+/// the old names (`is_backup_name`), never anything else in the folder.
+fn plain_in(files: &[(String, String)]) -> Vec<String> {
+    files.iter().filter(|(id, name)| is_backup_name(name) && is_drive_id(id)).map(|(id, _)| id.clone()).collect()
+}
+
+/// The folder's files named like old plain copies (up to 200), listed by
+/// name so newer files can't push them out. How Drive's `contains` treats
+/// the dashes isn't something the app can be sure of: an empty answer is
+/// checked against the plain listing.
+fn list_plain(token: &GoogleToken, folder: &str) -> Result<Vec<(String, String)>, DriveError> {
+    let files = list_folder(token, folder, Some(BACKUP_PREFIX))?;
+    if plain_in(&files).is_empty() { list_folder(token, folder, None) } else { Ok(files) }
+}
+
+/// The copies from before they were encrypted in the backups folder.
+/// Nothing is created or changed.
+pub fn plain_copies(token: &GoogleToken, folder: Option<&str>) -> Result<Vec<String>, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let Some(folder) = find_folder(token, folder)? else { return Ok(Vec::new()) };
+    Ok(plain_in(&list_plain(token, &folder)?))
+}
+
+/// Of the copies the Owner was shown (`shown`), the ones still old plain
+/// copies in `files`: nothing else is ever moved.
+fn to_trash(files: &[(String, String)], shown: &[String]) -> Vec<String> {
+    plain_in(files).into_iter().filter(|id| shown.contains(id)).collect()
+}
+
+/// Moves the old plain copies the Owner confirmed (`shown`) to Drive's
+/// trash, after checking again that each is one. Drive keeps the trash 30
+/// days; nothing is deleted for good.
+/// Returns how many were moved.
+pub fn trash_plain(token: &GoogleToken, folder: Option<&str>, shown: &[String]) -> Result<usize, DriveError> {
+    if !token.has(SCOPE) {
+        return Err(DriveError::NotConnected);
+    }
+    let Some(folder) = find_folder(token, folder)? else { return Ok(0) };
+    let ids = to_trash(&list_plain(token, &folder)?, shown);
+    let mut moved = 0;
+    for id in &ids {
+        let url = format!("{API}/files/{}?fields=trashed", encode(id));
+        match send(token, "PATCH", &url, Some(Body::Json(json!({ "trashed": true })))) {
+            Ok(r) if r.body.get("trashed") == Some(&Value::Bool(true)) => moved += 1,
+            Ok(_) => log::warn!("an old Drive backup was not moved to the trash"),
+            // No connection or no permission: the rest would fail too.
+            Err(e @ (DriveError::Offline | DriveError::NotConnected)) if moved == 0 => return Err(e),
+            Err(DriveError::Offline | DriveError::NotConnected) => break,
+            Err(e) => log::warn!("an old Drive backup was not moved to the trash: {e}"),
+        }
+    }
+    Ok(moved)
 }
 
 #[cfg(test)]
@@ -530,7 +593,7 @@ mod tests {
             assert!(!is_drive_id(bad), "{bad}");
         }
         let token = GoogleToken::new("x".into(), vec![SCOPE.into()]);
-        assert_eq!(prune(&token, "x' in parents or '1", &tag("biz_A"), KEEP), Err(DriveError::Refused("bad folder id".into())));
+        assert_eq!(list_folder(&token, "x' in parents or '1", None), Err(DriveError::Refused("bad folder id".into())));
     }
 
     #[test]
@@ -541,6 +604,39 @@ mod tests {
         let copy = encrypt(&RecoveryCode::from_secret([1; 16]).key("biz_A"), "biz_A", b"books", &made).unwrap();
         assert_eq!(backup(&token, &copy, None), Err(DriveError::NotConnected));
         assert_eq!(newest_key_id(&token, None, "biz_A"), Err(DriveError::NotConnected));
+        assert_eq!(plain_copies(&token, None), Err(DriveError::NotConnected));
+        assert_eq!(trash_plain(&token, None, &["id1".into()]), Err(DriveError::NotConnected));
+    }
+
+    /// B3 Q9 slice 5a: only files with exactly the old plain names count
+    /// as old copies; encrypted copies, look-alikes and other files never.
+    #[test]
+    fn only_old_plain_copies_are_counted() {
+        let f = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let files = [
+            f("enc", &encrypted_backup_name("biz_A", chrono::NaiveDate::from_ymd_opt(2026, 12, 3).unwrap().and_hms_opt(9, 0, 0).unwrap())),
+            f("old1", &format!("{BACKUP_PREFIX}2026-11-30-0900.db")),
+            f("old2", &format!("{BACKUP_PREFIX}2026-11-29-0900.db")),
+            f("near", &format!("{BACKUP_PREFIX}2026-11-29-0900.db.txt")),
+            f("near2", &format!("{BACKUP_PREFIX}notes.db")),
+            f("bad id'", &format!("{BACKUP_PREFIX}2026-11-28-0900.db")),
+            f("other", "my-notes.db"),
+        ];
+        assert_eq!(plain_in(&files), ["old1", "old2"]);
+    }
+
+    /// Only copies the Owner was shown, and still old plain copies now,
+    /// are moved: one renamed or added since stays.
+    #[test]
+    fn only_shown_copies_that_are_still_plain_go_to_the_trash() {
+        let f = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let files = [
+            f("old1", &format!("{BACKUP_PREFIX}2026-11-30-0900.db")),
+            f("new", &format!("{BACKUP_PREFIX}2026-12-01-0900.db")),
+            f("renamed", "keep-this.db"),
+        ];
+        let shown = ["old1".to_string(), "renamed".to_string(), "gone".to_string()];
+        assert_eq!(to_trash(&files, &shown), ["old1"]);
     }
 
     /// B3 Q9 slice 3b: a copy of `business` made with `secret`, as Drive
