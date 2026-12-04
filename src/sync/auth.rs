@@ -202,6 +202,23 @@ struct Reply {
     session: Option<Session>,
 }
 
+/// A failed request in words safe for the log. ureq's own text can repeat
+/// the address (bad address, https-only), and addresses can carry a token or
+/// a storage key, so only the kind and the HTTP status are kept.
+pub fn request_failure(e: &ureq::Error) -> String {
+    use ureq::Error as E;
+    match e {
+        E::StatusCode(code) => format!("HTTP {code}"),
+        E::Timeout(_) | E::BodyStalled => "timeout".into(),
+        E::HostNotFound | E::ConnectionFailed | E::Io(_) => "no connection".into(),
+        E::Tls(_) | E::NativeTls(_) | E::Pem(_) | E::Der(_) => "secure connection failed".into(),
+        E::BadUri(_) | E::Http(_) | E::RequireHttpsOnly(_) | E::InvalidProxyUrl => "bad address".into(),
+        E::TooManyRedirects | E::RedirectFailed => "redirects".into(),
+        E::BodyExceedsLimit(_) | E::LargeResponseHeader(..) => "too large".into(),
+        _ => "other".into(),
+    }
+}
+
 fn call(ep: &Endpoints, method: &str, path: &str, session: Option<&Session>, body: Option<serde_json::Value>) -> Result<Reply, AuthError> {
     let url = format!("{}/api/auth{path}", ep.site);
     let agent = agent();
@@ -213,7 +230,7 @@ fn call(ep: &Endpoints, method: &str, path: &str, session: Option<&Session>, bod
         }
     };
     let mut res = result.map_err(|e| {
-        log::info!("sign-in request failed: {e}");
+        log::info!("sign-in request failed: {}", request_failure(&e));
         AuthError::Offline
     })?;
     let session =
@@ -511,6 +528,19 @@ pub fn sign_out(ep: &Endpoints, session: &Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_failures_never_repeat_the_address() {
+        let url = "https://x.example/photo?token=SECRET123";
+        for e in [ureq::Error::BadUri(url.into()), ureq::Error::RequireHttpsOnly(url.into()), ureq::Error::Other(url.into())] {
+            assert!(!request_failure(&e).contains("SECRET123"));
+        }
+        // A kind not listed in `request_failure` still says nothing of the address.
+        let other = ureq::Error::Json(serde_json::from_str::<serde_json::Value>(&format!("{url} ")).unwrap_err());
+        assert!(!request_failure(&other).contains("SECRET123"));
+        assert_eq!(request_failure(&ureq::Error::StatusCode(404)), "HTTP 404");
+        assert_eq!(request_failure(&ureq::Error::HostNotFound), "no connection");
+    }
 
     #[test]
     fn site_address_follows_the_deployment() {

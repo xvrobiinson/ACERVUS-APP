@@ -372,6 +372,21 @@ pub enum PlanError {
 }
 
 impl PlanError {
+    /// What went wrong, without the amounts: for the log (S7).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            PlanError::NotPositive => "not_positive",
+            PlanError::InFuture => "in_future",
+            PlanError::BeforeStart => "before_start",
+            PlanError::LoanClosed => "loan_closed",
+            PlanError::Overpayment { .. } => "overpayment",
+            PlanError::ExceedsInstallment { .. } => "exceeds_installment",
+            PlanError::NoSuchInstallment(_) => "no_such_installment",
+            PlanError::SplitMismatch { .. } => "split_mismatch",
+            PlanError::ExceedsPart { .. } => "exceeds_part",
+        }
+    }
+
     pub fn message(&self, money: &MoneyFormat) -> String {
         match self {
             PlanError::NotPositive => t("Enter an amount greater than zero", "Escribe un monto mayor que cero").into(),
@@ -771,6 +786,26 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    /// S7: a payment that can't be replayed is logged by the error's kind,
+    /// never the amounts it carries.
+    #[test]
+    fn a_plan_error_is_logged_by_its_kind_never_its_amounts() {
+        let all = [
+            (PlanError::NotPositive, "not_positive"),
+            (PlanError::InFuture, "in_future"),
+            (PlanError::BeforeStart, "before_start"),
+            (PlanError::LoanClosed, "loan_closed"),
+            (PlanError::Overpayment { payoff: 123_456 }, "overpayment"),
+            (PlanError::ExceedsInstallment { seq: 3, owed: 98_765 }, "exceeds_installment"),
+            (PlanError::NoSuchInstallment(9), "no_such_installment"),
+            (PlanError::SplitMismatch { allocated: 111, amount: 222 }, "split_mismatch"),
+            (PlanError::ExceedsPart { part: Part::Interest, owed: 4_567 }, "exceeds_part"),
+        ];
+        for (e, kind) in all {
+            assert_eq!(e.kind(), kind);
+        }
     }
 
     fn facts(principal: Cents, pct: i64) -> LoanFacts {

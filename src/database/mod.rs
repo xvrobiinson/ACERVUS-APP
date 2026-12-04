@@ -20,12 +20,14 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, include_str!("migrations/0008_paid_with.sql")),
     (9, include_str!("migrations/0009_loan_choices.sql")),
     (10, include_str!("migrations/0010_sync_roles.sql")),
+    (11, include_str!("migrations/0011_outbox_sent.sql")),
+    (12, include_str!("migrations/0012_restore_epoch.sql")),
 ];
 
 /// Migrations that rebuild tables and must run with foreign keys disabled.
 const REBUILDS: &[i64] = &[2, 4, 6];
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 12;
 
 /// The tables every Acervus database has had since version 1 (backups
 /// from older versions are upgraded after they are restored).
@@ -540,8 +542,7 @@ mod tests {
         };
         let before = state(&conn);
         migrate(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 10);
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
         assert_eq!(state(&conn), before);
         let remote: (String, i64) = conn
             .query_row("SELECT remote_id, version FROM remote_ids WHERE entity = 'client' AND local_id = 7", [], |r| {
@@ -568,5 +569,67 @@ mod tests {
         let other = dir.path().join("other.db");
         Connection::open(&other).unwrap().execute_batch("CREATE TABLE t (x)").unwrap();
         assert!(validate_backup(&other).unwrap_err().to_string().contains("not an Acervus database"));
+    }
+
+    #[test]
+    fn upgrades_a_version_10_database_keeping_every_queued_change() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;")
+            .unwrap();
+        for (v, sql) in &MIGRATIONS[..10] {
+            conn.execute_batch(sql).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES (?1, 'x')", [v]).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO outbox (op_id, kind, args, created_at) VALUES ('desktop-1', 'payments:record', '{\"opId\":\"desktop-1\"}', 't1');
+             INSERT INTO outbox (op_id, kind, args, created_at, refused_at, error) VALUES ('desktop-2', 'loans:create', '{}', 't2', 't3', '{\"code\":\"stale\"}');",
+        )
+        .unwrap();
+        let rows = |conn: &Connection| -> Vec<String> {
+            let mut st = conn.prepare("SELECT id || '|' || op_id || '|' || kind || '|' || args || '|' || created_at || '|' || ifnull(refused_at, '-') || '|' || error FROM outbox ORDER BY id").unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let before = rows(&conn);
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(rows(&conn), before, "ids, arguments, refusals unchanged");
+        let marked: i64 = conn.query_row("SELECT COUNT(*) FROM outbox WHERE sent_at IS NOT NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(marked, 0, "none is taken for sent");
+    }
+
+    /// B3 W11: books from 0.16.x keep their link and every queued change, and
+    /// have no restore counter until a copy with one arrives.
+    #[test]
+    fn upgrades_a_version_11_database_with_no_restore_counter_yet() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;")
+            .unwrap();
+        for (v, sql) in &MIGRATIONS[..11] {
+            conn.execute_batch(sql).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES (?1, 'x')", [v]).unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at)
+               VALUES (1, 'biz1', 'Uno', 'America/Santo_Domingo', 'u1', 'owner', '2026-03-10', 7, 'en', '2026-03-10T10:00:00Z');
+             INSERT INTO outbox (op_id, kind, args, created_at, sent_at) VALUES ('desktop-1', 'clients:create', '{\"opId\":\"desktop-1\"}', 't1', 't2');",
+        )
+        .unwrap();
+        let rows = |conn: &Connection| -> Vec<String> {
+            let mut st = conn
+                .prepare(
+                    "SELECT business_id || '|' || role || '|' || settings_version || '|' || applied_at FROM sync_state
+                     UNION ALL SELECT op_id || '|' || kind || '|' || args || '|' || sent_at FROM outbox",
+                )
+                .unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let before = rows(&conn);
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(rows(&conn), before, "link and queued changes unchanged");
+        assert_eq!(crate::sync::replica::restore_epoch(&conn).unwrap(), None, "no counter is sent until the cloud gives one");
+        assert!(conn.execute("UPDATE sync_state SET restore_epoch = -1", []).is_err(), "never negative");
     }
 }

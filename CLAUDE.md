@@ -45,9 +45,10 @@ open, the business welcome (`ui/screens/welcome.rs`) lets the person create
 one, accept an invitation or choose; the business name in the header switches businesses. Books
 kept only on a PC are offered once per sign-in to move into a new business
 (`sync::import`, the same mapping as the PWA's import script). Backups: Google
-Drive copies (the "cloud backup", `app::drive`) are on for an account whose
-Google connection has `drive.file` (Google sign-in asks for it), unless
-turned off for those books; others "Connect Google Drive". A daily copy also
+Drive copies (the "cloud backup", `app::drive`) are the business's Owner's
+only (`Need::Owner`, B3 W9) and off until the Owner turns them on for that
+business's books on that PC; "Turn on" asks Google for `drive.file` (Google
+sign-in no longer does). Others see that only the Owner backs up to Drive. A daily copy also
 goes to the backups folder (`acervus-daily-<business>-…`, newest 7 kept).
 Updates: signed in and online, the app asks the Acervus site
 (`/download/windows/info`) for the newest version every 6 hours
@@ -58,7 +59,13 @@ check, run the installer, quit). Each version's plain-words notes live in
 match Cargo.toml, and the release workflow includes them in the draft release (a push only runs checks; the owner runs Release by hand for one approved commit: its 40-character `sha` and `build release draft <first 7 characters>`, tests the draft installer, then publishes it with `gh release edit vX.Y.Z --draft=false --latest`; the workflow is disabled since 2026-11-17 until the owner re-enables it).
 Restore on a cloud business (admins, `ui/forms/restore.rs`) replaces the
 business's books in the cloud for everyone (`imports:restoreBook`) after a
-safety copy and the typed business name; Reset is refused there.
+safety copy and the typed business name; Reset is refused there. An
+encrypted Google Drive copy (`.acvb`, told by its first bytes) opens first
+(`app/drive_restore.rs`): another business's is refused before any key,
+then this PC's key or the one the Owner types (`ui/forms/backup_key.rs`,
+it opens that copy only and is never kept); its books are decrypted to
+`%TEMP%\acervus-restore`, deleted with the restore window, when the app
+quits, or at the next launch.
 
 Overview round 2 (2026-11-06, approved): the figure cards are solid, the
 panel's own surface (`Palette::figure`; the PWA does the same at the end of
@@ -315,7 +322,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `settings-data`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-receipt-look`,
   `settings-receipt-parts`). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the
   app isn't the foreground window they land in the user's other programs.

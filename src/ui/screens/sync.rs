@@ -182,11 +182,14 @@ impl VzApp {
                 ListRow::new(SharedString::from(format!("sync-refused-{}", r.op_id)))
                     .title(change_label(r.op.mutation))
                     .subtitle(why)
-                    .trailing(
-                        Button::new(SharedString::from(format!("sync-retry-{}", r.op_id)))
-                            .label(t("Send again", "Enviar de nuevo"))
-                            .on_click(cx.listener(move |this, _, w, cx| this.retry_refused(&retry, w, cx))),
-                    )
+                    // Recorded earlier, then removed by a restore: sending it again would come back the same.
+                    .when(r.can_send_again(), |row| {
+                        row.trailing(
+                            Button::new(SharedString::from(format!("sync-retry-{}", r.op_id)))
+                                .label(t("Send again", "Enviar de nuevo"))
+                                .on_click(cx.listener(move |this, _, w, cx| this.retry_refused(&retry, w, cx))),
+                        )
+                    })
                     .trailing(
                         Button::new(SharedString::from(format!("sync-discard-{}", r.op_id)))
                             .danger_ghost()
@@ -299,9 +302,9 @@ impl VzApp {
             .into_any_element()
     }
 
-    /// Backups to Google Drive: off with a "Turn on" button, waiting for the
-    /// browser, or on with the last upload and "Back up now". The long
-    /// explanation shows only while Drive isn't connected.
+    /// Backups to Google Drive: the Owner's only; off with a "Turn on"
+    /// button, waiting for the browser, or on with the last upload and "Back
+    /// up now". The long explanation shows only while Drive isn't connected.
     fn drive_settings(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(c) = &self.cloud else { return div().into_any_element() };
         let d = &c.drive;
@@ -309,7 +312,15 @@ impl VzApp {
         let error = d.error.clone().map(|e| div().typeset(text::CAPTION).text_color(p.negative).child(e));
         let small = |s: String| div().typeset(text::CAPTION).text_color(p.muted).child(s);
         let card = Self::sync_card(p).child(title);
-        let card = if d.linking.is_some() {
+        let card = if !self.drive_allowed() {
+            card.child(small(
+                t(
+                    "Only the business's Owner can back up to Google Drive.",
+                    "Solo el dueño del negocio puede hacer copias en Google Drive.",
+                )
+                .to_string(),
+            ))
+        } else if d.linking.is_some() {
             card.child(small(
                 t(
                     "Finish in your browser: choose your Google account and allow access to the files this app creates.",
@@ -317,6 +328,7 @@ impl VzApp {
                 )
                 .to_string(),
             ))
+            .children(self.drive_notice().map(|n| small(n.to_string())))
             .child(
                 h_flex()
                     .gap(px(space::S))
@@ -333,7 +345,17 @@ impl VzApp {
             )
         } else if !self.drive_on() {
             let connected = d.connected == Some(true);
-            let (words, label) = if connected {
+            let (words, label) = if let Some(notice) = self.drive_notice() {
+                (notice, t("Set up recovery key", "Configurar la clave de recuperación"))
+            } else if self.drive_was_automatic() {
+                (
+                    t(
+                        "Drive backups are now off until you turn them on. Turn them on to keep a copy of these books in your Google Drive every day.",
+                        "Las copias en Google Drive ahora están desactivadas hasta que las actives. Actívalas para guardar una copia de estos registros en tu Google Drive cada día.",
+                    ),
+                    t("Turn on", "Activar"),
+                )
+            } else if connected {
                 (
                     t(
                         "Off for these books. Turn it on to keep a copy in your Google Drive every day.",
@@ -344,8 +366,8 @@ impl VzApp {
             } else {
                 (
                     t(
-                        "Keep a copy of these books in your own Google Drive, every day and whenever you back up. Connect the Google account that uses the same email as this account. The app can see only the files it saves there; the newest 30 are kept.",
-                        "Guarda una copia de estos registros en tu propio Google Drive, cada día y cada vez que hagas una copia. Conecta la cuenta de Google que usa el mismo correo que esta cuenta. La app solo ve los archivos que guarda ahí; se guardan las 30 más recientes.",
+                        "Keep a copy of these books in your own Google Drive, every day and whenever you back up. Connect the Google account that uses the same email as this account. The app can see only the files it saves there; the newest 30 are kept, older ones go to Drive's trash.",
+                        "Guarda una copia de estos registros en tu propio Google Drive, cada día y cada vez que hagas una copia. Conecta la cuenta de Google que usa el mismo correo que esta cuenta. La app solo ve los archivos que guarda ahí; se guardan las 30 más recientes y las anteriores van a la papelera de Drive.",
                     ),
                     t("Connect Google Drive", "Conectar Google Drive"),
                 )
@@ -354,8 +376,9 @@ impl VzApp {
                 h_flex().child(
                     Button::new("drive-on")
                         .small()
-                        .icon(IconName::CloudUpload)
+                        .icon(if self.drive_needs_key() { IconName::KeyRound } else { IconName::CloudUpload })
                         .label(label)
+                        .loading(d.looking)
                         .disabled(!c.online)
                         .on_click(cx.listener(|this, _, w, cx| this.turn_on_drive(w, cx))),
                 ),
@@ -368,7 +391,41 @@ impl VzApp {
                 }
                 None => t("On · no backup yet", "Activadas · aún sin copias").to_string(),
             };
-            card.child(small(last)).children(error).child(
+            // Copies from before encryption, until the Owner moves them.
+            let plain = self.drive_plain();
+            let old = (plain > 0).then(|| {
+                v_flex()
+                    .gap(px(space::S))
+                    .child(small(tr!(
+                        "Old copies in Google Drive that aren't encrypted: {plain}.",
+                        "Copias viejas en Google Drive sin cifrar: {plain}."
+                    )))
+                    .child(
+                        h_flex().child(
+                            Button::new("drive-trash")
+                                .danger_ghost()
+                                .small()
+                                .label(t("Move them to Drive's trash", "Moverlas a la papelera de Drive"))
+                                .loading(d.trashing)
+                                .disabled(!c.online)
+                                .on_click(cx.listener(|this, _, w, cx| this.review_plain_copies(w, cx))),
+                        ),
+                    )
+            });
+            // The cloud names another key now (5b-4): enter it here.
+            let enter = self.drive_other_key().then(|| {
+                h_flex().child(
+                    Button::new("drive-enter-new")
+                        .primary()
+                        .small()
+                        .icon(IconName::KeyRound)
+                        .label(t("Enter the new recovery key", "Escribir la clave de recuperación nueva"))
+                        .loading(d.looking)
+                        .disabled(!c.online)
+                        .on_click(cx.listener(|this, _, w, cx| this.set_up_drive_key(w, cx))),
+                )
+            });
+            card.child(small(last)).children(error).children(enter).children(old).child(
                 h_flex()
                     .flex_wrap()
                     .gap(px(space::S))
@@ -380,6 +437,43 @@ impl VzApp {
                             .loading(d.uploading)
                             .on_click(cx.listener(|this, _, w, cx| this.drive_backup(false, w, cx))),
                     )
+                    .child(
+                        Button::new("drive-key")
+                            .ghost()
+                            .small()
+                            .icon(IconName::KeyRound)
+                            .label(t("Show recovery key", "Ver la clave de recuperación"))
+                            .loading(d.confirming)
+                            .on_click(cx.listener(|this, _, w, cx| this.show_drive_key(w, cx))),
+                    )
+                    .children((!self.drive_other_key()).then(|| {
+                        Button::new("drive-new-key")
+                            .ghost()
+                            .small()
+                            .label(t("Make a new recovery key", "Crear una clave de recuperación nueva"))
+                            .tooltip(t(
+                                "New backups use the new key. Other PCs pause their Drive backups until it is entered there.",
+                                "Las copias nuevas usan la clave nueva. Las otras PC pausan sus copias en Drive hasta que se escriba ahí.",
+                            ))
+                            .loading(d.rotating)
+                            .disabled(!c.online || d.uploading)
+                            .on_click(cx.listener(|this, _, w, cx| this.make_new_drive_key(w, cx)))
+                    }))
+                    // Copies made with a key this PC kept after a new one
+                    // (5b-5): offered only after each is proven.
+                    .children((!self.drive_other_key() && self.drive_old_keys_here()).then(|| {
+                        Button::new("drive-old-copies")
+                            .ghost()
+                            .small()
+                            .label(t("Copies made with an old key…", "Copias hechas con una clave vieja…"))
+                            .tooltip(t(
+                                "Finds copies in Google Drive made with an old recovery key and asks before moving them to Drive's trash.",
+                                "Busca en Google Drive copias hechas con una clave de recuperación vieja y pregunta antes de moverlas a la papelera de Drive.",
+                            ))
+                            .loading(d.trashing)
+                            .disabled(!c.online || d.uploading || d.rotating || d.trashing)
+                            .on_click(cx.listener(|this, _, w, cx| this.review_old_copies(w, cx)))
+                    }))
                     .child(
                         Button::new("drive-off")
                             .ghost()

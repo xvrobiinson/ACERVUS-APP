@@ -96,6 +96,45 @@ fn editing_a_client_is_logged_and_leaves_their_money_alone() {
     assert_eq!(fields, vec!["full_name", "phone", "email", "id_number", "address", "photo"]);
 }
 
+/// Q17 (the owner, 2026-12-02): a backup from a cloud business never
+/// replaces the PC's own books, whatever its business or account; a
+/// standalone backup, also one older than cloud sync, still does.
+#[test]
+fn only_a_standalone_backup_replaces_the_pcs_own_books() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = Store::open(dir.path().join("data").join("portfolio.db")).unwrap();
+    let ana = s.save_client(None, &full("Ana Ruiz"), &PhotoChange::Keep).unwrap();
+    let standalone = dir.path().join("standalone.db");
+    s.backup_to(&standalone).unwrap();
+    let old = dir.path().join("old.db");
+    s.backup_to(&old).unwrap();
+    rusqlite::Connection::open(&old).unwrap().execute_batch("DROP TABLE sync_state").unwrap();
+    for (user, business) in [("u1", "b1"), ("u2", "b9")] {
+        let linked = dir.path().join(format!("linked-{business}.db"));
+        s.backup_to(&linked).unwrap();
+        rusqlite::Connection::open(&linked)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, ?1, 'Cobros del Este', 'America/Santo_Domingo', ?2, 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                rusqlite::params![business, user],
+            )
+            .unwrap();
+        s.save_client(None, &full("Luis Peña"), &PhotoChange::Keep).unwrap();
+        let before = s.snapshot().unwrap().clients.len();
+        let backups = std::fs::read_dir(s.backups_dir()).map_or(0, |d| d.count());
+        let refused = s.restore_from(&linked).unwrap_err().to_string();
+        assert!(refused.contains("comes from a cloud business"), "{refused}");
+        assert_eq!(s.snapshot().unwrap().clients.len(), before, "the books are unchanged");
+        assert_eq!(std::fs::read_dir(s.backups_dir()).map_or(0, |d| d.count()), backups, "no copy written, none removed");
+    }
+    s.restore_from(&standalone).unwrap();
+    assert_eq!(s.snapshot().unwrap().clients.len(), 1);
+    assert!(s.snapshot().unwrap().client(ana).is_some());
+    s.save_client(None, &full("Luis Peña"), &PhotoChange::Keep).unwrap();
+    s.restore_from(&old).unwrap();
+    assert_eq!(s.snapshot().unwrap().clients.len(), 1, "a backup older than cloud sync");
+}
+
 #[test]
 fn a_photo_survives_a_restart_a_backup_and_a_restore() {
     let dir = tempfile::tempdir().unwrap();
