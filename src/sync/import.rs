@@ -61,6 +61,14 @@ pub fn counts(path: &Path) -> Counts {
     }
 }
 
+/// The client names at `path` by number, the cloud's numbers for books
+/// linked to it. Empty if the books can't be read.
+pub fn client_names(path: &Path) -> HashMap<i64, String> {
+    let Ok(db) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else { return HashMap::new() };
+    let Ok(mut q) = db.prepare("SELECT id, full_name FROM clients") else { return HashMap::new() };
+    q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
 /// Whether these books hold anything worth moving.
 pub fn has_records(path: &Path) -> bool {
     let Ok(db) = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
@@ -402,6 +410,17 @@ mod tests {
         assert_eq!(p.args["book"]["business"]["timezone"], "America/Santo_Domingo");
         assert_eq!(p.args["expected"]["asOf"], today().to_string());
         assert_eq!(std::fs::read(&path).unwrap(), before, "the PC's own file is never changed");
+    }
+
+    /// The restore window names the clients a backup brings back by these.
+    #[test]
+    fn client_names_are_read_by_number_and_unreadable_books_give_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("books.db");
+        two_loans(&path);
+        let names = client_names(&path);
+        assert_eq!(names.values().collect::<Vec<_>>(), ["Ana Ruiz"]);
+        assert!(client_names(&dir.path().join("missing.db")).is_empty());
     }
 
     /// Books with two loans: one left as the app starts them, one with its

@@ -20,7 +20,7 @@ use gpui_kit::*;
 use super::{danger_footer, error_banner, field, value};
 use crate::app::VzApp;
 use crate::app::drive_restore::DecryptedCopy;
-use crate::i18n::t;
+use crate::i18n::{count, t};
 use crate::sync::import::{self, Counts};
 use crate::sync::outbox::Outcome;
 use crate::sync::restore::{Kind, Preview, Side};
@@ -96,7 +96,9 @@ fn heading(kind: Kind, side: Side, n: usize) -> String {
 }
 
 /// The preview as lists to read, with the business's money and dates.
-fn sections(preview: &Preview, app: &VzApp) -> Vec<Section> {
+/// Clients are named: those that leave from the books now, those that come
+/// back from the backup's (`backup_names`, by the cloud's numbers).
+fn sections(preview: &Preview, app: &VzApp, backup_names: &std::collections::HashMap<i64, String>) -> Vec<Section> {
     use crate::database::repositories::changes::Entity;
     let settings = app.settings();
     let money = settings.money();
@@ -127,16 +129,16 @@ fn sections(preview: &Preview, app: &VzApp) -> Vec<Section> {
             out.push(Section { heading: heading(kind, side, items.len()), rows });
         }
     }
-    let (leave, back) = (preview.clients(Side::Leave), preview.clients(Side::Back));
-    if leave > 0 || back > 0 {
-        let mut rows = Vec::new();
-        if leave > 0 {
-            rows.push(tr!("Clients that leave: {leave}", "Clientes que salen: {leave}"));
-        }
-        if back > 0 {
-            rows.push(tr!("Clients that come back: {back}", "Clientes que vuelven: {back}"));
-        }
-        out.push(Section { heading: t("Clients", "Clientes").into(), rows });
+    let leave: Vec<String> = preview.client_nos(Side::Leave).into_iter().map(|no| app.snap.client_name(no).to_string()).collect();
+    if !leave.is_empty() {
+        let n = leave.len();
+        out.push(Section { heading: tr!("Clients that leave ({n})", "Clientes que salen ({n})"), rows: leave });
+    }
+    let back: Vec<String> =
+        preview.client_nos(Side::Back).into_iter().map(|no| backup_names.get(&no).cloned().unwrap_or_else(|| "—".to_string())).collect();
+    if !back.is_empty() {
+        let n = back.len();
+        out.push(Section { heading: tr!("Clients that come back ({n})", "Clientes que vuelven ({n})"), rows: back });
     }
     out
 }
@@ -294,7 +296,8 @@ impl RestoreForm {
         if preview.waiting > 0 {
             self.error = Some(crate::sync::refusal::waiting_to_restore());
         }
-        let shown = self.app.read_with(cx, |app, _| sections(&preview, app)).unwrap_or_default();
+        let names = import::client_names(&self.source);
+        let shown = self.app.read_with(cx, |app, _| sections(&preview, app, &names)).unwrap_or_default();
         self.step = Step::Ready { args, preview, shown };
         cx.notify();
     }
@@ -433,12 +436,16 @@ impl Render for RestoreForm {
         let date = self.made.0.clone();
         let line = |label: String, c: Counts| {
             let Counts { clients, loans, payments } = c;
-            h_flex().justify_between().gap(px(space::M)).child(div().text_color(p.muted).child(label)).child(
-                div().text_color(p.text).child(tr!(
-                    "{clients} clients · {loans} loans · {payments} payments",
-                    "{clients} clientes · {loans} préstamos · {payments} pagos"
-                )),
-            )
+            let counted = [
+                count(clients, "client", "clients", "cliente", "clientes"),
+                count(loans, "loan", "loans", "préstamo", "préstamos"),
+                count(payments, "payment", "payments", "pago", "pagos"),
+            ];
+            h_flex()
+                .justify_between()
+                .gap(px(space::M))
+                .child(div().text_color(p.muted).child(label))
+                .child(div().text_color(p.text).child(counted.join(" · ")))
         };
         let compare = v_flex()
             .gap(px(space::XS))

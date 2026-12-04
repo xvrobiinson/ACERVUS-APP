@@ -119,9 +119,9 @@ impl Preview {
             .collect()
     }
 
-    /// How many clients leave or come back.
-    pub fn clients(&self, side: Side) -> usize {
-        self.changes["clients"][side.key()].as_array().map_or(0, Vec::len)
+    /// The numbers of the clients that leave or come back.
+    pub fn client_nos(&self, side: Side) -> Vec<i64> {
+        self.changes["clients"][side.key()].as_array().into_iter().flatten().filter_map(Value::as_i64).collect()
     }
 
     /// Nothing leaves, comes back or changes.
@@ -185,7 +185,7 @@ pub(crate) mod tests {
         assert_eq!(p.items(Kind::Capital, Side::Back)[0].amount, 900_000);
         let changed = &p.items(Kind::Loans, Side::Change)[0];
         assert_eq!((changed.backup.clone(), changed.fields.clone()), (Some(("2026-01-01".into(), 1_000_000)), vec!["rate".to_string()]));
-        assert_eq!((p.clients(Side::Leave), p.clients(Side::Back)), (1, 0));
+        assert_eq!((p.client_nos(Side::Leave), p.client_nos(Side::Back)), (vec![9], vec![]));
         assert!(!p.nothing_changes());
         assert!(p.items(Kind::Entries, Side::Leave).is_empty());
     }
