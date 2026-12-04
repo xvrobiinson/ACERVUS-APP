@@ -135,15 +135,6 @@ impl Paper {
             Paper::Roll112 => "112 mm",
         }
     }
-    /// A roll's width and the width its head prints, in millimetres.
-    pub fn roll(self) -> Option<(f32, f32)> {
-        match self {
-            Paper::Letter => None,
-            Paper::Roll58 => Some((58., 48.)),
-            Paper::Roll80 => Some((80., 72.)),
-            Paper::Roll112 => Some((112., 104.)),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
