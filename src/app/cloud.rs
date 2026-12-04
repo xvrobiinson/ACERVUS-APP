@@ -3021,6 +3021,10 @@ mod tests {
             })
         };
         assert_eq!(state(&app, cx), (false, true, true), "paused, and the Owner is told");
+        // Not only on the Drive card: the account panel and its ring say so too.
+        let notice = cx.update(|_, cx| app.read(cx).drive_notice().unwrap().to_string());
+        let (sev, lines) = cx.update(|_, cx| app.read(cx).status_lines());
+        assert_eq!((sev, lines.contains(&notice)), (3, true), "the ring turns red with the notice");
         cx.update(|window, cx| app.update(cx, |app, cx| app.drive_backup(false, window, cx)));
         let (uploading, error) = cx.update(|_, cx| {
             let d = &app.read(cx).cloud.as_ref().unwrap().drive;
@@ -3030,10 +3034,14 @@ mod tests {
         with_drive_code();
         cx.update(|_, cx| app.read(cx).drive_code_changed());
         assert_eq!(state(&app, cx), (true, false, false), "with the key on this PC, backups go");
+        let lines = cx.update(|_, cx| app.read(cx).status_lines().1);
+        assert!(!lines.contains(&notice), "the notice goes once the key is here");
         for role in ["admin", "manager", "accountant", "collector"] {
             let dir = tempfile::tempdir().unwrap();
             let (app, cx) = drive_app(cx, dir.path(), role, Some(true), Some("on"));
             assert_eq!(state(&app, cx), (false, false, false), "{role}");
+            let lines = cx.update(|_, cx| app.read(cx).status_lines().1);
+            assert!(!lines.contains(&notice), "{role}: only the Owner is told");
         }
     }
 
