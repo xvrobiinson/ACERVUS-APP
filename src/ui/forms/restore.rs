@@ -8,7 +8,9 @@
 //! back unchanged with one operation id: the cloud refuses if the books
 //! changed since (the dialog then shows the new changes), and a retry after
 //! a lost answer never restores twice. A copy of the books as they are now
-//! goes to the backups folder first, and the cloud keeps its own copy.
+//! goes to the backups folder first, and the server keeps one for 2 years
+//! (no undo is promised: support may be able to put it back, D1 of
+//! 2026-12-03).
 
 use std::path::PathBuf;
 
@@ -506,8 +508,8 @@ impl Render for RestoreForm {
             .child(compare)
             .children(changes)
             .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. Client details (name, phone, address, ID number) go back to the backup's. Changes other phones and PCs haven't sent yet will need review afterwards. A copy of the books as they are now is saved in the backups folder first, and the cloud keeps its own copy.",
-                "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Los datos de los clientes (nombre, teléfono, dirección, identificación) vuelven a los de la copia. Los cambios que otros teléfonos y PCs aún no enviaron se tendrán que revisar después. Primero se guarda en la carpeta de copias una copia de los registros como están ahora, y la nube guarda su propia copia.",
+                "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. Client details (name, phone, address, ID number) go back to the backup's. Changes other phones and PCs haven't sent yet will need review afterwards. A copy of the books as they are now is saved in the backups folder first. A copy of your current books is kept on the server for 2 years. Support may be able to put it back if needed.",
+                "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Los datos de los clientes (nombre, teléfono, dirección, identificación) vuelven a los de la copia. Los cambios que otros teléfonos y PCs aún no enviaron se tendrán que revisar después. Primero se guarda en la carpeta de copias una copia de los registros como están ahora. Una copia de tus registros actuales se guarda en el servidor durante 2 años. El soporte podría devolverla si hace falta.",
             )))
             .when(ready, |d| {
                 d.child(field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), Input::new(&self.confirm), None, None))
