@@ -503,6 +503,16 @@ fn roll_class(paper: Paper) -> Option<&'static str> {
     }
 }
 
+/// What makes a page open the print window when the browser shows it. Save
+/// PDF (V2 slice 3) leaves it out: Edge prints the page itself.
+const AUTO_PRINT: &str =
+    "<script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 250); });</script>";
+
+/// The page without its own print window, for Save PDF.
+pub fn without_auto_print(page: &str) -> String {
+    page.replace(AUTO_PRINT, "")
+}
+
 /// A complete receipt page around `body`, which prints itself when opened.
 /// Every printed page carries the receipt's name and its page number.
 fn page(title: &str, body: &str) -> String {
@@ -545,11 +555,12 @@ fn page_on(title: &str, class: &str, body: &str, paper: Paper) -> String {
 {body}
 </div>
 <div class="actions"><button onclick="window.print()">{print}</button></div>
-<script>window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 250); }});</script>
+{auto_print}
 </body>
 </html>
 "#,
         title = esc(title),
+        auto_print = AUTO_PRINT,
         font = font_face(),
         page_rule = match roll {
             Some(_) => "@page { margin: 0; }".to_string(),
@@ -1271,6 +1282,7 @@ fn contact_rows(c: &CompanyLines) -> usize {
 
 /// A payment a collector recorded that waits for an admin: what the client
 /// is handed meanwhile.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingLines {
     pub loan_id: i64,
     /// Receipt number; the confirmed payment keeps it.
@@ -1369,4 +1381,81 @@ fn save(dir: &Path, name: &str, html: &str) -> Result<PathBuf> {
     let path = dir.join(name);
     std::fs::write(&path, html).with_context(|| format!("Could not write {}", path.display()))?;
     Ok(path)
+}
+
+/// What the app's receipt window says about a receipt (V2 slice 3), and the
+/// name Save PDF offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    pub client: String,
+    pub amount: Cents,
+    pub on: NaiveDate,
+    /// The number printed on it: "000024", or the reference on a loan receipt.
+    pub number: String,
+    /// The loan's reference, or "#02" before it has one.
+    pub reference: String,
+    /// The PDF's file name without ".pdf", as the web names it.
+    pub file_name: String,
+    /// A cancelled payment's receipt.
+    pub cancelled: bool,
+}
+
+/// The facts of a payment's receipt.
+pub fn payment_facts(snap: &Snapshot, payment_id: i64) -> Option<Facts> {
+    let pay = snap.payment(payment_id)?;
+    let loan = snap.loan(pay.loan_id)?;
+    let number = format!("{payment_id:06}");
+    let title = tr!("Receipt {number}", "Recibo {number}");
+    Some(facts(snap, loan.client_id, loan.id, pay.amount, pay.paid_on, number, &title, pay.is_reversed()))
+}
+
+/// The facts of a loan's receipt (its agreement).
+pub fn loan_facts(snap: &Snapshot, loan_id: i64) -> Option<Facts> {
+    let loan = snap.loan(loan_id)?;
+    let number = snap.loan_label(loan_id).trim_start_matches('#').to_string();
+    let title = tr!("Loan receipt {number}", "Recibo de préstamo {number}");
+    Some(facts(snap, loan.client_id, loan_id, loan.terms.principal, loan.terms.start_date, number, &title, false))
+}
+
+/// The facts of a collector's payment waiting for an admin.
+pub fn pending_facts(snap: &Snapshot, p: &PendingLines) -> Option<Facts> {
+    let loan = snap.loan(p.loan_id)?;
+    let number = format!("{:06}", p.number);
+    let title = tr!("Receipt {number} (pending)", "Recibo {number} (pendiente)");
+    Some(facts(snap, loan.client_id, loan.id, p.amount, p.paid_on, number, &title, false))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn facts(
+    snap: &Snapshot,
+    client_id: i64,
+    loan_id: i64,
+    amount: Cents,
+    on: NaiveDate,
+    number: String,
+    title: &str,
+    cancelled: bool,
+) -> Facts {
+    let reference = snap.loan_label(loan_id);
+    Facts {
+        client: snap.client(client_id).map(|c| c.full_name.clone()).unwrap_or_default(),
+        amount,
+        on,
+        number,
+        file_name: pdf_name(title, &reference),
+        reference,
+        cancelled,
+    }
+}
+
+/// The receipt's title with the loan's reference when it doesn't already
+/// hold it ("Recibo 000024 · PA-0100-01"), safe as a Windows file name.
+pub fn pdf_name(title: &str, reference: &str) -> String {
+    let name = if reference.is_empty() || reference == "—" || title.contains(reference) {
+        title.to_string()
+    } else {
+        format!("{title} · {reference}")
+    };
+    let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '-' } else { c }).collect();
+    safe.trim_end_matches(['.', ' ']).trim().to_string()
 }

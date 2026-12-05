@@ -20,6 +20,7 @@ pub(crate) mod links;
 pub(crate) mod motion;
 mod prefs;
 mod profile;
+mod receipt_window;
 pub(crate) use profile::initials_of;
 mod search;
 pub(crate) mod support;
@@ -145,6 +146,10 @@ pub struct VzApp {
     refreshed_on: NaiveDate,
     /// A Windows file window this app opened and is waiting on, if any.
     pub(crate) file_dialog: Option<&'static str>,
+    /// Save PDF is making a receipt's PDF (V2 slice 3).
+    pub(crate) receipt_pdf_busy: bool,
+    /// The folder the last receipt PDF went to, while the app runs.
+    pub(crate) receipt_pdf_dir: Option<std::path::PathBuf>,
     /// Disk facts shown in Settings (backups, folder checks).
     pub(crate) settings_facts: Option<crate::ui::screens::settings::SettingsFacts>,
     /// The Settings category open in a popup, if any.
@@ -369,6 +374,8 @@ impl VzApp {
             today,
             refreshed_on: today,
             file_dialog: None,
+            receipt_pdf_busy: false,
+            receipt_pdf_dir: None,
             settings_facts: None,
             settings_panel: None,
             settings_page: None,
@@ -683,6 +690,18 @@ impl VzApp {
                                 app.navigate(Route::Calendar, window, cx);
                                 app.calendar_anchor = Some(d);
                                 app.calendar_picked = Some(d);
+                            }
+                        }
+                        // The receipt window on a payment ("receipt-5") or a
+                        // loan ("loan-receipt-2"), V2 slice 3.
+                        s if s.starts_with("receipt-") => {
+                            if let Ok(id) = s[8..].parse() {
+                                app.open_receipt(id, window, cx);
+                            }
+                        }
+                        s if s.starts_with("loan-receipt-") => {
+                            if let Ok(id) = s[13..].parse() {
+                                app.open_loan_receipt(id, window, cx);
                             }
                         }
                         s if s.starts_with("loan-") => {
@@ -1152,16 +1171,9 @@ impl VzApp {
 
     // ----- receipts -------------------------------------------------------
 
-    /// Writes a payment's receipt and opens it in the default browser, which
-    /// shows the print dialog.
+    /// Shows a payment's receipt in the receipt window (V2 slice 3).
     pub fn open_receipt(&mut self, payment_id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        match self.store.write_receipt(payment_id) {
-            Ok(path) => self.open_path(path, false, window, cx),
-            Err(e) => {
-                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
-                self.notify_error(msg, window, cx);
-            }
-        }
+        self.open_receipt_window(receipt_window::ReceiptKind::Payment(payment_id), window, cx);
     }
 
     /// Opens the receipt of a collector's payment that waits for an admin
@@ -1180,25 +1192,13 @@ impl VzApp {
             })
         });
         let Some(lines) = lines else { return };
-        match self.store.write_pending_receipt(&lines) {
-            Ok(path) => self.open_path(path, false, window, cx),
-            Err(e) => {
-                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
-                self.notify_error(msg, window, cx);
-            }
-        }
+        self.open_receipt_window(receipt_window::ReceiptKind::Pending(lines), window, cx);
     }
 
-    /// Writes a loan's receipt (what the client received and agreed to) and
-    /// opens it for printing.
+    /// Shows a loan's receipt (what the client received and agreed to) in
+    /// the receipt window.
     pub fn open_loan_receipt(&mut self, loan_id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        match self.store.write_loan_receipt(loan_id) {
-            Ok(path) => self.open_path(path, false, window, cx),
-            Err(e) => {
-                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
-                self.notify_error(msg, window, cx);
-            }
-        }
+        self.open_receipt_window(receipt_window::ReceiptKind::Loan(loan_id), window, cx);
     }
 
     // ----- backup ---------------------------------------------------------

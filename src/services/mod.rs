@@ -2,6 +2,7 @@
 //! the accounting rules and committed atomically in one SQLite transaction.
 
 pub mod calendar;
+pub mod edge_pdf;
 pub mod export;
 pub mod hero_layout;
 mod lending;
@@ -323,6 +324,12 @@ impl Store {
 
     pub fn receipts_dir(&self) -> PathBuf {
         self.app_dir().join("receipts")
+    }
+
+    /// Save PDF's folders: the page and its PDF while Edge works, and Edge's
+    /// own profile for it.
+    pub fn pdf_folders(&self) -> (PathBuf, PathBuf) {
+        (self.receipts_dir().join("pdf-work"), self.app_dir().join("edge-pdf"))
     }
 
     /// Where reports (their printable pages and Excel files) are saved.

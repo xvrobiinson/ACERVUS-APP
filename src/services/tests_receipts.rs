@@ -590,3 +590,43 @@ fn every_receipt_class_is_styled_and_the_font_is_built_in() {
         }
     }
 }
+
+#[test]
+fn the_receipt_window_names_the_receipt_its_loan_and_the_pdf() {
+    let (mut s, _cid, lid) = open_loan();
+    let pid = pay_open(&mut s, lid, 25_000, d(2026, 2, 1));
+    let snap = s.snapshot().unwrap();
+    let f = receipt::payment_facts(&snap, pid).unwrap();
+    assert_eq!((f.client.as_str(), f.amount, f.on), ("Marta Quiroga", 25_000, d(2026, 2, 1)));
+    assert_eq!((f.number.clone(), f.reference.as_str(), f.cancelled), (format!("{pid:06}"), "AC-0100-01", false));
+    assert_eq!(f.file_name, format!("Receipt {pid:06} · AC-0100-01"));
+    let loan = receipt::loan_facts(&snap, lid).unwrap();
+    assert_eq!((loan.number.as_str(), loan.amount), ("AC-0100-01", 100_000));
+    assert_eq!(loan.file_name, "Loan receipt AC-0100-01", "the reference isn't repeated");
+    let pending = receipt::PendingLines {
+        loan_id: lid,
+        number: 31,
+        paid_on: d(2026, 3, 1),
+        amount: 5_000,
+        notes: String::new(),
+        collector: "Alex".into(),
+    };
+    assert_eq!(receipt::pending_facts(&snap, &pending).unwrap().file_name, "Receipt 000031 (pending) · AC-0100-01");
+}
+
+#[test]
+fn a_pdf_name_is_safe_for_windows() {
+    assert_eq!(receipt::pdf_name("Receipt 000024", "AC/01:2"), "Receipt 000024 · AC-01-2");
+    assert_eq!(receipt::pdf_name("Receipt 000024", "—"), "Receipt 000024");
+}
+
+#[test]
+fn a_printed_receipt_opens_the_print_window_and_save_pdfs_copy_does_not() {
+    let (mut s, _cid, lid) = open_loan();
+    let pid = pay_open(&mut s, lid, 25_000, d(2026, 2, 1));
+    let (_, page) = receipt(&s, pid);
+    assert!(page.contains("window.print(); }, 250)"));
+    let pdf = receipt::without_auto_print(&page);
+    assert!(!pdf.contains("<script"), "Edge prints the page itself");
+    assert!(pdf.contains("class=\"sheet") && pdf.contains("AC-0100-01"));
+}
