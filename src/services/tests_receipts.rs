@@ -260,7 +260,7 @@ fn receipts_print_only_the_parts_chosen() {
         "Balance after this payment",
         "Payment history",
         "Installments",
-        "Loan #",
+        "AC-0100-01",
     ] {
         assert!(html.contains(part), "{part} missing by default");
     }

@@ -65,7 +65,9 @@ impl VzApp {
             .filter(|c| {
                 let digits: String = q.chars().filter(char::is_ascii_digit).collect();
                 let phone: String = c.phone.as_deref().unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
-                matches(q, &[&c.full_name, c.id_number.as_deref().unwrap_or_default()]) || (digits.len() >= 3 && phone.contains(&digits))
+                matches(q, &[&c.full_name, c.id_number.as_deref().unwrap_or_default()])
+                    || self.snap.finds_client(c.id, q)
+                    || (digits.len() >= 3 && phone.contains(&digits))
             })
             .take(EACH)
             .map(|c| {
@@ -85,23 +87,18 @@ impl VzApp {
                     client: true,
                 }
             });
-        let number = q.trim_start_matches('#');
         let loans = self
             .snap
             .book
             .loans
             .iter()
             // A loan's number is its client's (#01), so a number alone finds
-            // each client's loan with it.
-            .filter(|l| {
-                let no = self.snap.loan_nos.get(&l.id).map(u32::to_string);
-                (!number.is_empty() && no.as_deref() == Some(number.trim_start_matches('0')))
-                    || matches(q, &[self.snap.client_name(l.client_id)])
-            })
+            // each client's loan with it; a piece of a reference finds that loan.
+            .filter(|l| self.snap.finds_loan(l.id, q) || matches(q, &[self.snap.client_name(l.client_id)]))
             .take(EACH)
             .map(|l| {
                 let (id, name) = (l.id, self.snap.client_name(l.client_id).to_string());
-                let no = self.snap.loan_no(id);
+                let no = self.snap.loan_label(id);
                 let owed = match l.plan_state(today) {
                     Some(s) => s.payoff(),
                     None => owed_at_payment(&l.facts, &l.payments, today).payoff(),
@@ -110,7 +107,7 @@ impl VzApp {
                     route: Route::Loan(id),
                     title: {
                         let id = no;
-                        tr!("Loan #{id} · {name}", "Préstamo #{id} · {name}")
+                        tr!("Loan {id} · {name}", "Préstamo {id} · {name}")
                     },
                     sub: if owed > 0 {
                         let o = money.format(owed);

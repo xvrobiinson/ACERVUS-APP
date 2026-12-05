@@ -77,7 +77,7 @@ impl VzApp {
                     .text_size(px(26.))
                     .line_height(px(36.))
                     .text_color(p.text)
-                    .child(sel(format!("{name} · #{}", self.snap.loan_no(id)))),
+                    .child(sel(format!("{name} · {}", self.snap.loan_label(id)))),
             )
             .child(
                 div()

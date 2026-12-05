@@ -282,13 +282,13 @@ impl VzApp {
         let mut out = Vec::new();
         for x in self.snap.payments.iter().filter(|x| !x.is_reversed()) {
             let client = self.snap.loan(x.loan_id).map(|l| l.client_id).unwrap_or(0);
-            let no = self.snap.loan_no(x.loan_id);
+            let no = self.snap.loan_label(x.loan_id);
             out.push(Move {
                 day: x.paid_on,
                 order: x.id,
                 way: Way::In,
                 title: self.snap.client_name(client).to_string(),
-                sub: tr!("Payment · loan #{no}", "Pago · préstamo #{no}"),
+                sub: tr!("Payment · loan {no}", "Pago · préstamo {no}"),
                 amount: x.amount,
                 entry: None,
                 capital: None,
@@ -296,13 +296,13 @@ impl VzApp {
             });
         }
         for l in &self.snap.loans {
-            let no = self.snap.loan_no(l.id);
+            let no = self.snap.loan_label(l.id);
             out.push(Move {
                 day: l.terms.start_date,
                 order: l.id,
                 way: Way::Out,
                 title: self.snap.client_name(l.client_id).to_string(),
-                sub: tr!("Loan #{no} disbursed", "Préstamo #{no} desembolsado"),
+                sub: tr!("Loan {no} disbursed", "Préstamo {no} desembolsado"),
                 amount: l.terms.principal,
                 entry: None,
                 capital: None,

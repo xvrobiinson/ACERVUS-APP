@@ -1189,8 +1189,8 @@ impl VzApp {
                 .leading(avatar(p, &name, client_id, 32.))
                 .title(name)
                 .subtitle({
-                    let (when, id) = (ds.format_short(pay.paid_on, self.today), self.snap.loan_no(pay.loan_id));
-                    tr!("{when} · Loan #{id}", "{when} · Préstamo #{id}")
+                    let (when, id) = (ds.format_short(pay.paid_on, self.today), self.snap.loan_label(pay.loan_id));
+                    tr!("{when} · Loan {id}", "{when} · Préstamo {id}")
                 })
                 .trailing(
                     v_flex()
@@ -1243,14 +1243,14 @@ impl VzApp {
         let all = self.wa_reminders();
         let left = all.iter().filter(|r| !self.wa_sent(r)).count();
         let rows = all.iter().enumerate().map(|(i, r)| {
-            let (id, no) = (r.loan_id, self.snap.loan_no(r.loan_id));
+            let (id, no) = (r.loan_id, self.snap.loan_label(r.loan_id));
             let when = {
                 let id = &no;
                 match r.due {
-                    Due::Tomorrow => tr!("Loan #{id} · due tomorrow", "Préstamo #{id} · vence mañana"),
-                    Due::Today => tr!("Loan #{id} · due today", "Préstamo #{id} · vence hoy"),
-                    Due::Late(1) => tr!("Loan #{id} · 1 day late", "Préstamo #{id} · 1 día de atraso"),
-                    Due::Late(n) => tr!("Loan #{id} · {n} days late", "Préstamo #{id} · {n} días de atraso"),
+                    Due::Tomorrow => tr!("Loan {id} · due tomorrow", "Préstamo {id} · vence mañana"),
+                    Due::Today => tr!("Loan {id} · due today", "Préstamo {id} · vence hoy"),
+                    Due::Late(1) => tr!("Loan {id} · 1 day late", "Préstamo {id} · 1 día de atraso"),
+                    Due::Late(n) => tr!("Loan {id} · {n} days late", "Préstamo {id} · {n} días de atraso"),
                 }
             };
             let late = matches!(r.due, Due::Late(_));
@@ -1354,7 +1354,7 @@ impl VzApp {
         let rows = items.iter().take(5).enumerate().map(|(i, (l, st, q))| {
             let name = self.snap.client_name(l.client_id).to_string();
             let loan_id = l.id;
-            let id = self.snap.loan_no(l.id);
+            let id = self.snap.loan_label(l.id);
             let overdue = *st == DisplayStatus::Overdue;
             // The amount to collect now sits on the right, never truncated;
             // the subtitle only says which loan and since or until when.
@@ -1362,13 +1362,13 @@ impl VzApp {
             let when = match (overdue, if overdue { q.overdue_since } else { q.next_due }) {
                 (true, Some(d)) => {
                     let when = ds.format_short(d, self.today);
-                    tr!("Loan #{id} · past due since {when}", "Préstamo #{id} · vencido desde el {when}")
+                    tr!("Loan {id} · past due since {when}", "Préstamo {id} · vencido desde el {when}")
                 }
                 (false, Some(d)) => {
                     let when = ds.format_short(d, self.today);
-                    tr!("Loan #{id} · due {when}", "Préstamo #{id} · vence el {when}")
+                    tr!("Loan {id} · due {when}", "Préstamo {id} · vence el {when}")
                 }
-                _ => tr!("Loan #{id}", "Préstamo #{id}"),
+                _ => tr!("Loan {id}", "Préstamo {id}"),
             };
             ListRow::new(("attn", loan_id as u64))
                 .boxed(true)

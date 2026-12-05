@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::database::repositories::settings;
 use crate::domain::references::{FIRST_CLIENT_NUMBER, clean_prefix, format_ref, prefix_from_name};
+use crate::i18n::t;
 
 /// The number the next new client gets; missing until the book is numbered.
 pub const NEXT_CLIENT: &str = "next_client_number";
@@ -41,6 +42,20 @@ pub fn letters(c: &Connection) -> Result<String> {
     }
     let name = setting(c, "business_name")?.unwrap_or_default();
     Ok(prefix_from_name(&name))
+}
+
+/// Sets the letters of new loan references on a book kept only on this PC
+/// (owner pick W2): loans already made keep theirs. A linked book changes
+/// them in the cloud (`businesses:setRefPrefix`). Returns the letters saved.
+pub fn set_letters(c: &Connection, typed: &str) -> Result<String> {
+    if linked(c)? {
+        return super::invalid(t("Change the letters while connected to the cloud", "Cambia las letras con conexión a la nube"));
+    }
+    let Some(letters) = clean_prefix(typed) else {
+        return super::invalid(t("Use 1 to 4 letters or numbers.", "Usa de 1 a 4 letras o números."));
+    };
+    settings::set(c, REF_PREFIX, &letters)?;
+    Ok(letters)
 }
 
 fn linked(c: &Connection) -> Result<bool> {

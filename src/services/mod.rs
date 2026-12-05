@@ -6,6 +6,7 @@ pub mod export;
 pub mod hero_layout;
 mod lending;
 pub mod list_filters;
+pub mod loan_refs;
 pub(crate) mod numbering;
 pub mod overview_layout;
 pub mod picture;
@@ -94,6 +95,8 @@ pub struct Snapshot {
     /// next, oldest first. Shown as "#01" instead of the business's record
     /// number, which would tell a client how many loans the business has.
     pub loan_nos: HashMap<i64, u32>,
+    /// The letters new loan references start with ("PA").
+    pub ref_letters: String,
 }
 
 /// Numbers each client's loans 1, 2, 3… in the order they were made.
@@ -296,6 +299,11 @@ impl Store {
         Ok(())
     }
 
+    /// The letters of new loan references on a book kept on this PC.
+    pub fn set_ref_letters(&mut self, typed: &str) -> Result<String> {
+        self.write(|c| numbering::set_letters(c, typed))
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -371,7 +379,8 @@ impl Store {
         let changes = changes::list(c)?;
         let logo = assets::get(c, assets::LOGO)?.map(Arc::from);
         let loan_nos = number_loans(&loans);
-        Ok(Snapshot { clients, loans, payments, capital, entries, changes, late_fees, logo, book, settings, loan_nos })
+        let ref_letters = numbering::letters(c)?;
+        Ok(Snapshot { clients, loans, payments, capital, entries, changes, late_fees, logo, book, settings, loan_nos, ref_letters })
     }
 
     /// Records late fees that have fallen due since the last check, keeping

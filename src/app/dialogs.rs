@@ -177,6 +177,7 @@ submit_impl!(
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
+    crate::ui::forms::ref_letters::RefLettersForm,
     crate::ui::forms::business::DeleteAccountForm,
     crate::ui::forms::business::DeleteBusinessForm,
     crate::ui::forms::move_books::MoveBooksForm,
@@ -254,8 +255,8 @@ impl VzApp {
         let form = cx.new(|cx| LoanForm::new(app, snap, client_id, editing, window, cx));
         let title = match editing {
             Some(id) => {
-                let id = self.snap.loan_no(id);
-                tr!("Edit loan #{id}", "Editar préstamo #{id}")
+                let id = self.snap.loan_label(id);
+                tr!("Edit loan {id}", "Editar préstamo {id}")
             }
             None => t("New loan", "Nuevo préstamo").to_string(),
         };
@@ -778,6 +779,37 @@ impl VzApp {
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
+    }
+
+    /// The letters new loan references start with (Settings › Business): in
+    /// the cloud for a synced business, on this PC for a book kept here.
+    pub fn open_ref_letters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let business = self.cloud_copy().map(|s| s.business.id.clone());
+        if business.is_none() && self.is_linked() {
+            return;
+        }
+        let saved = self.snap.ref_letters.clone();
+        let app = cx.entity().downgrade();
+        let form = cx.new(|cx| crate::ui::forms::ref_letters::RefLettersForm::new(app, business, saved, window, cx));
+        let first = Cell::new(true);
+        let changed = Changed::default();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let dialog = dialog.entrance(DialogEntrance::FadeSlide);
+            let handle = form.read(cx).letters.focus_handle(cx);
+            focus_once(&first, &handle, window, cx);
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, t("Loan references", "Referencias de préstamos"), 520., &p)
+                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .on_ok(confirm(&form))
+                .on_cancel(changed.ask())
+        });
+    }
+
+    /// Saves the letters of a book kept on this PC; the message when refused.
+    pub(crate) fn save_ref_letters(&mut self, typed: &str, cx: &mut Context<Self>) -> Result<String, String> {
+        let saved = self.store.set_ref_letters(typed).map_err(|e| self.error_message(&e))?;
+        self.reload(cx);
+        Ok(saved)
     }
 
     /// Deleting your own account, or cancelling that.

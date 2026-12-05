@@ -224,8 +224,8 @@ impl VzApp {
                         .flex_1()
                         .min_w_0()
                         .child(div().typeset(text::BODY).truncate().child(sel({
-                            let lid = self.snap.loan_no(lid);
-                            tr!("Loan #{lid}", "Préstamo #{lid}")
+                            let lid = self.snap.loan_label(lid);
+                            tr!("Loan {lid}", "Préstamo {lid}")
                         })))
                         .child(div().typeset(text::CAPTION).font_features(tabular()).text_color(p.muted).truncate().child(sel(desc))),
                 )
@@ -290,8 +290,8 @@ impl VzApp {
                 .muted(reversed)
                 .leading(div().flex_none().size(px(space::S)).rounded_full().bg(if reversed { p.control } else { p.positive }))
                 .title({
-                    let (when, lid) = (ds.format(x.paid_on), self.snap.loan_no(x.loan_id));
-                    tr!("{when} · Loan #{lid}", "{when} · Préstamo #{lid}")
+                    let (when, lid) = (ds.format(x.paid_on), self.snap.loan_label(x.loan_id));
+                    tr!("{when} · Loan {lid}", "{when} · Préstamo {lid}")
                 })
                 .subtitle(if reversed {
                     let why = x.reversal_reason.clone().unwrap_or_default();

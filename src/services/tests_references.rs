@@ -184,6 +184,48 @@ fn a_counter_edited_by_hand_out_of_range_starts_over_instead_of_failing() {
 }
 
 #[test]
+fn a_loan_is_called_by_its_reference_and_by_its_number_until_it_has_one() {
+    let mut s = Store::in_memory();
+    let (marta, _, [l1, _, l3, _]) = old_book(&mut s);
+    let snap = s.snapshot().unwrap();
+    assert_eq!((snap.loan_label(l1), snap.loan_label(l3)), ("#01".to_string(), "#02".to_string()));
+    assert_eq!(snap.client_label(marta), None);
+    assert_eq!(snap.loan_label(9_999), "—");
+
+    number_book(&s.conn).unwrap();
+    let snap = s.snapshot().unwrap();
+    assert_eq!(snap.loan_label(l3), "PA-0100-02");
+    assert_eq!(snap.client_label(marta).as_deref(), Some("0100"));
+    assert!(snap.finds_loan(l3, "0100-02") && snap.finds_loan(l3, "2") && !snap.finds_loan(l3, "1"));
+    assert!(snap.finds_client(marta, "100") && !snap.finds_client(marta, "101"));
+}
+
+#[test]
+fn letters_set_on_this_pc_go_on_new_loans_only() {
+    let mut s = Store::in_memory();
+    aurora(&mut s);
+    let marta = client(&mut s, "Marta Quiroga");
+    let first = lend(&mut s, marta);
+    assert_eq!(s.snapshot().unwrap().ref_letters, "PA");
+    assert_eq!(s.set_ref_letters(" vz ").unwrap(), "VZ");
+    let second = lend(&mut s, marta);
+    assert_eq!(reference(&s, first).as_deref(), Some("PA-0100-01"));
+    assert_eq!(reference(&s, second).as_deref(), Some("VZ-0100-02"));
+    assert_eq!(s.snapshot().unwrap().ref_letters, "VZ");
+    for bad in ["", "ABCDE", "P-A"] {
+        assert!(s.set_ref_letters(bad).is_err(), "{bad}");
+    }
+    assert_eq!(s.snapshot().unwrap().ref_letters, "VZ");
+}
+
+#[test]
+fn a_linked_book_changes_its_letters_in_the_cloud_only() {
+    let mut s = Store::in_memory();
+    crate::sync::replica::apply(&mut s.conn, &crate::sync::replica::tests::snap(crate::sync::replica::tests::book())).unwrap();
+    assert!(s.set_ref_letters("VZ").is_err());
+}
+
+#[test]
 fn a_linked_book_takes_its_numbers_from_the_cloud_only() {
     let mut s = Store::in_memory();
     crate::sync::replica::apply(&mut s.conn, &crate::sync::replica::tests::snap(crate::sync::replica::tests::book())).unwrap();
@@ -193,4 +235,39 @@ fn a_linked_book_takes_its_numbers_from_the_cloud_only() {
     // A client made offline waits for the cloud's number.
     let rosa = s.conn.execute("INSERT INTO clients (full_name, created_at) VALUES ('Rosa', 'x')", []).map(|_| s.conn.last_insert_rowid());
     assert_eq!(super::numbering::number_new_client(&s.conn, rosa.unwrap()).unwrap(), None);
+}
+
+#[test]
+fn the_csv_export_carries_client_numbers_and_references_in_the_last_columns() {
+    let mut s = Store::in_memory();
+    aurora(&mut s);
+    let marta = client(&mut s, "Marta Quiroga");
+    let loan = lend(&mut s, marta);
+    s.record_payment(loan, 10_000, 0, d(2026, 1, 15), "", today()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let files = s.export_csv(dir.path()).unwrap();
+    let read = |name: &str| {
+        let path =
+            files.iter().find(|p| p.file_name().unwrap().to_string_lossy().starts_with(&format!("acervus-finance-{name}-"))).unwrap();
+        std::fs::read_to_string(path).unwrap()
+    };
+    let lines = |name: &str| read(name).lines().map(str::to_string).collect::<Vec<_>>();
+    let clients = lines("clients");
+    assert!(clients[0].ends_with(",archived_at,client_number"), "{}", clients[0]);
+    assert!(clients[1].ends_with(",0100"), "{}", clients[1]);
+    let loans = lines("loans");
+    assert!(loans[0].ends_with(",notes,loan_number,reference"), "{}", loans[0]);
+    assert!(loans[1].ends_with(",1,PA-0100-01"), "{}", loans[1]);
+    let payments = lines("payments");
+    assert!(payments[0].ends_with(",reversal_reason,loan_reference"), "{}", payments[0]);
+    assert!(payments[1].ends_with(",PA-0100-01"), "{}", payments[1]);
+}
+
+#[test]
+fn messages_saved_with_hash_loan_print_the_reference_once() {
+    use super::receipt_text::fill_wa;
+    let tags = [("loan", "PA-0128-03".to_string())];
+    assert_eq!(fill_wa("loan #{loan} or {loan}", &tags), "loan PA-0128-03 or PA-0128-03");
+    let tags = [("loan", "#02".to_string())];
+    assert_eq!(fill_wa("loan #{loan}", &tags), "loan #02");
 }

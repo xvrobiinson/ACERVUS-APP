@@ -3,7 +3,7 @@
 //!
 //! The current language is a process-wide setting, applied from the user's
 //! settings on every reload. Call sites keep both strings side by side:
-//! `t("Loans", "Préstamos")`, or `tr!("Loan #{id}", "Préstamo #{id}")` for
+//! `t("Loans", "Préstamos")`, or `tr!("Loan {id}", "Préstamo {id}")` for
 //! formatted text, so a screen reads naturally in either language.
 
 use std::collections::HashMap;

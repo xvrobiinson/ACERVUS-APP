@@ -17,6 +17,7 @@ use crate::app::{LoanFilter, Route, VzApp};
 use crate::domain::ledger::{ContractStatus, Delinquency, DisplayStatus};
 use crate::domain::portfolio::LoanBook;
 use crate::i18n::{count, t};
+use crate::services::loan_refs::finds_loan;
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{pill_in, sel, status_color};
@@ -26,6 +27,8 @@ use crate::ui::web_icon::web_icon;
 
 /// Below this content width the web drops its `wide-only` columns.
 const WIDE: f32 = 700.;
+/// Fits a reference such as "ABCD-0128-03".
+const LOAN_W: f32 = 104.;
 /// Below this the web drops the faces too.
 const NARROW: f32 = 480.;
 
@@ -132,7 +135,10 @@ impl VzApp {
                     q: q.clone(),
                 }
             })
-            .filter(|x| web_search(&needle, self.snap.client_name(x.book.client_id), &self.snap.loan_no(x.book.id)))
+            .filter(|x| {
+                let reference = self.snap.loan(x.book.id).and_then(|l| l.reference.as_deref());
+                web_search(&needle, self.snap.client_name(x.book.client_id), &self.snap.loan_no(x.book.id), reference)
+            })
             .collect();
         // The web's order (DISPLAY_ORDER, then the newest loan first); the
         // status enum is declared in that order.
@@ -178,7 +184,7 @@ impl VzApp {
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.muted)
-                .child(cell(56.).child(t("Loan", "Préstamo")))
+                .child(cell(LOAN_W).child(t("Loan", "Préstamo")))
                 .child(div().flex_1().min_w_0().child(t("Client", "Cliente")))
                 .when(wide, |d| d.child(cell(210.).child(t("Next", "Próximo"))))
                 .when(wide && lent_shown, |d| {
@@ -203,7 +209,7 @@ impl VzApp {
                 };
                 let back = x.repaid_ppm.clamp(0, 1_000_000) as f32 / 1_000_000.;
                 let row = table_line(&p, ("lnn-row", lid as u64), i == 0)
-                    .child(cell(56.).text_color(p.muted).font_features(tabular()).child(sel(format!("#{}", self.snap.loan_no(lid)))))
+                    .child(cell(LOAN_W).text_color(p.muted).font_features(tabular()).child(sel(self.snap.loan_label(lid))))
                     .child(
                         h_flex()
                             .flex_1()
@@ -282,14 +288,10 @@ fn search_pill(p: &Palette, input: Input) -> Div {
         .child(div().flex_1().min_w_0().ml(px(-8.)).text_size(px(13.)).child(input))
 }
 
-/// The web's search: the client's name, or the loan's number typed in full
-/// ("2", "02" or "#02"; `matchesLoanNo`).
-fn web_search(needle: &str, client: &str, loan_no: &str) -> bool {
-    if needle.is_empty() || client.to_lowercase().contains(needle) {
-        return true;
-    }
-    let typed = needle.replacen('#', "", 1);
-    typed.chars().all(|c| c.is_ascii_digit()) && matches!((typed.parse::<u64>(), loan_no.parse::<u64>()), (Ok(a), Ok(b)) if a == b)
+/// The web's search: the client's name, the loan's number typed in full
+/// ("2", "02" or "#02") or part of its reference (`findsLoan`).
+fn web_search(needle: &str, client: &str, loan_no: &str, reference: Option<&str>) -> bool {
+    needle.is_empty() || client.to_lowercase().contains(needle) || finds_loan(loan_no, reference, needle)
 }
 
 #[cfg(test)]
@@ -314,14 +316,19 @@ mod tests {
 
     #[test]
     fn search_is_the_webs_client_name_or_loan_number() {
-        assert!(web_search("", "Alex Rivera", "01"));
-        assert!(web_search("alex", "Alex Rivera", "01"));
-        assert!(web_search("2", "Alex Rivera", "02"));
-        assert!(web_search("#02", "Alex Rivera", "02"));
-        assert!(!web_search("20", "Alex Rivera", "02"));
-        assert!(!web_search("#", "Alex Rivera", "02"));
-        assert!(!web_search("20000", "Alex Rivera", "02"));
+        let r = Some("PA-0128-02");
+        assert!(web_search("", "Alex Rivera", "01", None));
+        assert!(web_search("alex", "Alex Rivera", "01", None));
+        assert!(web_search("2", "Alex Rivera", "02", None));
+        assert!(web_search("#02", "Alex Rivera", "02", None));
+        assert!(!web_search("20", "Alex Rivera", "02", None));
+        assert!(!web_search("#", "Alex Rivera", "02", None));
+        assert!(!web_search("20000", "Alex Rivera", "02", None));
         // Too long to be a number never matches a loan without one.
-        assert!(!web_search("123456789012345678901234", "Alex Rivera", "—"));
+        assert!(!web_search("123456789012345678901234", "Alex Rivera", "—", None));
+        // Its reference, or a piece of it with a digit (V2 slice 4c-2).
+        assert!(web_search("pa-0128-02", "Alex Rivera", "02", r));
+        assert!(web_search("0128", "Alex Rivera", "02", r));
+        assert!(!web_search("pa", "Alex Rivera", "02", r));
     }
 }

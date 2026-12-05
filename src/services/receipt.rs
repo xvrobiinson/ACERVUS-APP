@@ -160,8 +160,8 @@ pub struct ReceiptData {
     pub company: CompanyLines,
     pub client: ClientLines,
     pub loan_id: i64,
-    /// The loan's number for its client ("01"), as printed.
-    pub loan_no: String,
+    /// What the loan is called, as printed: its reference, or "#02" before it has one.
+    pub loan_label: String,
     pub method: Method,
     /// "10% a month · paid weekly".
     pub rate_line: String,
@@ -257,7 +257,7 @@ pub fn data(snap: &Snapshot, payment_id: i64) -> Option<ReceiptData> {
         company: snap.settings.receipt_company_lines(),
         client: ClientLines::new(client, snap.settings.receipt_client),
         loan_id: loan.id,
-        loan_no: snap.loan_no(loan.id),
+        loan_label: snap.loan_label(loan.id),
         method: loan.terms.method,
         rate_line: loan.terms.rate_line(),
         start_date: loan.terms.start_date,
@@ -399,8 +399,8 @@ pub fn data(snap: &Snapshot, payment_id: i64) -> Option<ReceiptData> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoanReceipt {
     pub loan_id: i64,
-    /// The loan's number for its client ("01"), as printed.
-    pub loan_no: String,
+    /// What the loan is called, as printed: its reference, or "#02" before it has one.
+    pub loan_label: String,
     pub business: String,
     pub company: CompanyLines,
     pub client: ClientLines,
@@ -437,7 +437,7 @@ pub fn loan_data(snap: &Snapshot, loan_id: i64) -> Option<LoanReceipt> {
     let terms = &loan.terms;
     Some(LoanReceipt {
         loan_id,
-        loan_no: snap.loan_no(loan_id),
+        loan_label: snap.loan_label(loan_id),
         business: snap.settings.receipt_title(),
         company: snap.settings.receipt_company_lines(),
         client: ClientLines::new(client, snap.settings.receipt_client),
@@ -610,9 +610,9 @@ fn client_block(c: &ClientLines) -> String {
 
 /// The loan's details; `show` leaves out the parts switched off in
 /// Settings (the loan date is always printed).
-fn loan_block(loan_no: &str, method: Method, rate_line: &str, principal: String, start: String, show: ReceiptShow) -> String {
+fn loan_block(loan_label: &str, method: Method, rate_line: &str, principal: String, start: String, show: ReceiptShow) -> String {
     let rows = [
-        show.loan_number.then(|| row(t("Loan", "Préstamo"), format!("#{loan_no}"), "")),
+        show.loan_number.then(|| row(t("Loan", "Préstamo"), esc(loan_label), "")),
         show.cycle.then(|| row(t("Type", "Tipo"), esc(method.short_label()), "")),
         show.rate.then(|| row(t("Interest rate", "Tasa de interés"), esc(rate_line), "")),
         show.amount_lent.then(|| row(t("Amount lent", "Monto prestado"), principal, "")),
@@ -856,7 +856,7 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
             &ds.format(d.paid_on)
         ),
         client = client_block(&d.client),
-        loan = loan_block(&d.loan_no, d.method, &d.rate_line, m(d.original_principal), esc(&ds.format(d.start_date)), show),
+        loan = loan_block(&d.loan_label, d.method, &d.rate_line, m(d.original_principal), esc(&ds.format(d.start_date)), show),
         paid_l = esc(t("This payment", "Este pago")),
         paid = paid.join(""),
         balance = if show.balance {
@@ -880,7 +880,7 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
         thanks = esc(&company_tags(d.business.clone(), &d.company).fill(&snap.settings.receipt_text.payment_footer())),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), d.loan_no) } else { receipt }
+            if show.loan_number { format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&d.loan_label)) } else { receipt }
         },
     );
     page(&title, &body)
@@ -909,7 +909,7 @@ fn render_next(d: &ReceiptData, snap: &Snapshot, paper: Paper) -> String {
         split.push(row(t("Capital", "Abono a capital"), m(d.principal), "sub"));
     }
     let loan_rows = [
-        show.loan_number.then(|| row(t("Loan", "Préstamo"), format!("#{}", d.loan_no), "")),
+        show.loan_number.then(|| row(t("Loan", "Préstamo"), esc(&d.loan_label), "")),
         Some(row(t("Loan date", "Fecha del préstamo"), esc(&ds.format(d.start_date)), "")),
     ]
     .into_iter()
@@ -1021,7 +1021,7 @@ fn render_next(d: &ReceiptData, snap: &Snapshot, paper: Paper) -> String {
         thanks = esc(&company_tags(d.business.clone(), &d.company).fill(&snap.settings.receipt_text.payment_footer())),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), d.loan_no) } else { receipt }
+            if show.loan_number { format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&d.loan_label)) } else { receipt }
         },
     );
     page_on(&title, "short", &body, paper)
@@ -1033,8 +1033,9 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
     let money: MoneyFormat = snap.settings.money();
     let ds = snap.settings.date_style;
     let m = |c: Cents| esc(&money.format(c));
-    // The client's own loan number, never the business's count of loans.
-    let number = d.loan_no.clone();
+    // The loan's reference (or the client's own loan number without its "#"),
+    // never the business's count of loans.
+    let number = d.loan_label.trim_start_matches('#').to_string();
     let installment_loan = d.method.has_installments();
 
     // The same switches as payment receipts (Settings › Receipts).
@@ -1212,8 +1213,8 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
         ),
         client = client_block(&d.client),
         terms_l = esc(&{
-            let id = &d.loan_no;
-            if show.loan_number { tr!("Loan #{id}", "Préstamo #{id}") } else { t("Loan", "Préstamo").to_string() }
+            let id = &d.loan_label;
+            if show.loan_number { tr!("Loan {id}", "Préstamo {id}") } else { t("Loan", "Préstamo").to_string() }
         }),
         terms = terms.join(""),
         lender_sign = esc(&tags.fill(&text.lender_sign())),
@@ -1318,7 +1319,7 @@ pub fn render_pending(p: &PendingLines, snap: &Snapshot) -> Option<String> {
         stamp = esc(t("Pending confirmation", "Pendiente de confirmación")),
         client = client_block(&ClientLines::new(client, snap.settings.receipt_client)),
         loan = loan_block(
-            &snap.loan_no(loan.id),
+            &snap.loan_label(loan.id),
             loan.terms.method,
             &loan.terms.rate_line(),
             esc(&money.format(loan.terms.principal)),
@@ -1335,7 +1336,11 @@ pub fn render_pending(p: &PendingLines, snap: &Snapshot) -> Option<String> {
         lender = esc(&lender),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), snap.loan_no(loan.id)) } else { receipt }
+            if show.loan_number {
+                format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&snap.loan_label(loan.id)))
+            } else {
+                receipt
+            }
         },
     );
     Some(page_on(&title, "", &body, snap.settings.receipt_paper))

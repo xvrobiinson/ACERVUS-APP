@@ -7,6 +7,7 @@ use anyhow::Result;
 use super::Snapshot;
 use crate::database::repositories::changes::Action;
 use crate::domain::money::{Cents, MoneyFormat};
+use crate::domain::references::client_number_text;
 use crate::utils::dates::to_iso;
 
 fn amount(c: Cents) -> String {
@@ -23,7 +24,9 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
     };
 
     let (mut w, path) = file("clients")?;
-    w.write_record(["id", "full_name", "id_number", "phone", "email", "address", "notes", "created_at", "archived_at"])?;
+    // The client's own number and each loan's reference go last (V2 slice 4c-2,
+    // pick W3), as on the web, so earlier columns keep their place.
+    w.write_record(["id", "full_name", "id_number", "phone", "email", "address", "notes", "created_at", "archived_at", "client_number"])?;
     for c in &snap.clients {
         w.write_record([
             c.id.to_string(),
@@ -35,6 +38,7 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
             c.notes.clone(),
             c.created_at.clone(),
             c.archived_at.clone().unwrap_or_default(),
+            c.client_number.map(client_number_text).unwrap_or_default(),
         ])?;
     }
     w.flush()?;
@@ -56,6 +60,8 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
         "start_date",
         "status",
         "notes",
+        "loan_number",
+        "reference",
     ])?;
     for l in &snap.loans {
         w.write_record([
@@ -73,6 +79,8 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
             to_iso(l.terms.start_date),
             l.status.key().to_string(),
             l.notes.clone(),
+            l.loan_number.map(|n| n.to_string()).unwrap_or_default(),
+            l.reference.clone().unwrap_or_default(),
         ])?;
     }
     w.flush()?;
@@ -146,6 +154,7 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
         "notes",
         "reversed_at",
         "reversal_reason",
+        "loan_reference",
     ])?;
     for p in &snap.payments {
         let client = snap.loan(p.loan_id).map(|l| snap.client_name(l.client_id)).unwrap_or_default();
@@ -161,6 +170,7 @@ pub fn export_all(snap: &Snapshot, dir: &Path) -> Result<Vec<PathBuf>> {
             p.notes.clone(),
             p.reversed_at.clone().unwrap_or_default(),
             p.reversal_reason.clone().unwrap_or_default(),
+            snap.loan(p.loan_id).and_then(|l| l.reference.clone()).unwrap_or_default(),
         ])?;
     }
     w.flush()?;

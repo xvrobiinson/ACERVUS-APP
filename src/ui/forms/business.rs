@@ -18,7 +18,7 @@ use crate::ui::theme::{Typeset as _, palette, space, text};
 
 /// Sends `mutation` and hands the answer back to the form (`NotSent` when
 /// not signed in).
-fn send<F: 'static>(
+pub(super) fn send<F: 'static>(
     app: &WeakEntity<VzApp>,
     mutation: &'static str,
     args: serde_json::Value,
@@ -37,7 +37,7 @@ fn send<F: 'static>(
     .detach();
 }
 
-fn changed<F: 'static>(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<F>) -> Subscription {
+pub(super) fn changed<F: 'static>(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<F>) -> Subscription {
     cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
         if let InputEvent::Change = ev {
             cx.notify()

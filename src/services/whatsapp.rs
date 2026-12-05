@@ -172,7 +172,7 @@ pub fn reminder_text(r: &Reminder, snap: &Snapshot, business: &str) -> String {
         ("client", first_name(&r.client).to_string()),
         ("amount", money.format(r.amount)),
         ("date", snap.settings.date_style.format(r.on)),
-        ("loan", snap.loan_no(r.loan_id)),
+        ("loan", snap.loan_label(r.loan_id)),
         ("business", business.to_string()),
     ];
     fill_wa(&snap.settings.receipt_text.wa(which), &tags)
@@ -193,7 +193,7 @@ pub fn receipt_text(snap: &Snapshot, payment_id: i64) -> Option<String> {
         ("client", first_name(&client).to_string()),
         ("amount", m(d.amount)),
         ("date", date.clone()),
-        ("loan", d.loan_no.clone()),
+        ("loan", d.loan_label.clone()),
         ("business", biz.clone()),
     ];
     let mut lines = Vec::new();
@@ -222,8 +222,8 @@ pub fn receipt_text(snap: &Snapshot, payment_id: i64) -> Option<String> {
         lines.push(split);
     }
     if show.loan_number {
-        let n = &d.loan_no;
-        lines.push(tr!("Loan #{n}", "Préstamo #{n}"));
+        let n = &d.loan_label;
+        lines.push(tr!("Loan {n}", "Préstamo {n}"));
     }
     // The business's short receipt also tells what to pay next.
     if let Some(n) = d.next.filter(|_| s.receipt_format == super::settings::ReceiptFormat::Next) {
@@ -329,7 +329,7 @@ mod tests {
         let text = receipt_text(&snap, pid).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].starts_with(&format!("Receipt #{pid}")), "{text}");
-        assert!(text.contains("Loan #") && text.contains("Still owed"), "{text}");
+        assert!(text.contains("Loan AC-0100-01") && text.contains("Still owed"), "{text}");
         assert!(receipt_text(&snap, 9999).is_none());
     }
 }

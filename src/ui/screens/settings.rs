@@ -593,6 +593,21 @@ impl VzApp {
                     ),
                 ))
             })
+            // The letters of new loan references (V2 slice 4c-2, pick W2).
+            .when(manage && (self.cloud_copy().is_some() || !self.is_linked()), |d| {
+                let letters = self.snap.ref_letters.clone();
+                let sample = crate::ui::forms::ref_letters::sample_ref("", &letters);
+                d.child(row(
+                    &p,
+                    t("Loan references", "Referencias de préstamos"),
+                    Some(t("The letters new loans start with. References already given never change.", "Las letras con que empiezan los préstamos nuevos. Las referencias ya dadas no cambian.")),
+                    h_flex().gap(px(space::S)).child(div().text_color(p.muted).child(tr!("{letters} · like {sample}", "{letters} · como {sample}"))).child(
+                        sheet::beside_field(Button::new("ref-letters"), &p)
+                            .label(t("Change", "Cambiar"))
+                            .on_click(cx.listener(|this, _, w, cx| this.open_ref_letters(w, cx))),
+                    ),
+                ))
+            })
             .when(manage, |d| d.child(entry_row(
                 &p,
                 t("Company name", "Nombre de la empresa"),

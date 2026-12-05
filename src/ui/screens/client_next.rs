@@ -74,10 +74,12 @@ impl VzApp {
         let letters: String =
             client.full_name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
         let n_open = open.len();
-        let line = if n_open == 1 {
-            t("1 open loan", "1 préstamo abierto").to_string()
-        } else {
-            tr!("{n_open} open loans", "{n_open} préstamos abiertos")
+        // Their own number (R6), once the book is numbered, as on the web.
+        let line = match (self.snap.client_label(id), n_open) {
+            (Some(no), 1) => tr!("Client #{no} · 1 open loan", "Cliente #{no} · 1 préstamo abierto"),
+            (Some(no), n) => tr!("Client #{no} · {n} open loans", "Cliente #{no} · {n} préstamos abiertos"),
+            (None, 1) => t("1 open loan", "1 préstamo abierto").to_string(),
+            (None, _) => tr!("{n_open} open loans", "{n_open} préstamos abiertos"),
         };
         let since = NaiveDate::parse_from_str(client.created_at.get(..10).unwrap_or_default(), "%Y-%m-%d").ok().map(|d| {
             let d = ds.format(d);
@@ -259,6 +261,14 @@ impl VzApp {
                         }
                     })
                     .unwrap_or_default();
+                // The loan's reference leads its facts; the tile keeps its short "#03" (the web's).
+                // With the amount lent hidden, the title already names the loan by it.
+                let reference = self.snap.loan(lid).and_then(|x| x.reference.clone()).filter(|_| view.amount_lent);
+                let facts = match reference {
+                    Some(r) if facts.is_empty() => r,
+                    Some(r) => format!("{r} · {facts}"),
+                    None => facts,
+                };
                 let share = if l.facts.principal > 0 { (pos.principal_paid as f32 / l.facts.principal as f32).clamp(0., 1.) } else { 0. };
                 let no = self.snap.loan_no(lid);
                 h_flex()
@@ -300,7 +310,8 @@ impl VzApp {
                                         let lent = money.format(l.facts.principal);
                                         tr!("{lent} lent", "{lent} prestado")
                                     } else {
-                                        tr!("Loan #{no}", "Préstamo #{no}")
+                                        let no = self.snap.loan_label(lid);
+                                        tr!("Loan {no}", "Préstamo {no}")
                                     })),
                             )
                             .child(div().text_size(px(12.5)).text_color(p.muted).child(sel(facts)))

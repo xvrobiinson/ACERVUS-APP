@@ -70,6 +70,7 @@ impl VzApp {
             .filter(|c| {
                 let opt = |v: &Option<String>| v.clone().unwrap_or_default();
                 lists::matches(&query, &[&c.full_name, &opt(&c.phone), &opt(&c.email), &opt(&c.id_number), &opt(&c.address), &c.notes])
+                    || self.snap.finds_client(c.id, &query)
             })
             .map(|c| self.client_row(c, &last_paid))
             .collect();

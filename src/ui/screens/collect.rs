@@ -233,11 +233,11 @@ impl VzApp {
         let ds = self.settings().date_style;
         let x = &r.pending;
         let name = self.snap.client_name(r.client).to_string();
-        let no = self.snap.loan_no(r.loan);
+        let no = self.snap.loan_label(r.loan);
         let mut sub = vec![
             {
                 let id = no;
-                tr!("Loan #{id}", "Préstamo #{id}")
+                tr!("Loan {id}", "Préstamo {id}")
             },
             ds.format(x.paid_on.0),
         ];

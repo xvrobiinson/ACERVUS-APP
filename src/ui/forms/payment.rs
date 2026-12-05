@@ -142,7 +142,7 @@ impl PaymentForm {
             .iter()
             .map(|l| {
                 let name = snap.client_name(l.client_id);
-                let (id, no) = (l.id, snap.loan_no(l.id));
+                let (id, no) = (l.id, snap.loan_label(l.id));
                 let owed = match l.plan_state(today) {
                     Some(s) => s.payoff(),
                     None => owed_at_payment(&l.facts, &l.payments, today).payoff(),
@@ -150,7 +150,7 @@ impl PaymentForm {
                 let owed = money.format(owed);
                 let title = {
                     let id = no;
-                    tr!("{name} — Loan #{id} · {owed} owed", "{name} — Préstamo #{id} · debe {owed}")
+                    tr!("{name} — Loan {id} · {owed} owed", "{name} — Préstamo {id} · debe {owed}")
                 };
                 Choice { id, title: title.into() }
             })
@@ -523,7 +523,7 @@ impl PaymentForm {
         if self.editing.is_some() {
             let lid = self.loan_id.unwrap_or_default();
             let name = self.snap.loan(lid).map(|l| self.snap.client_name(l.client_id).to_string()).unwrap_or_default();
-            let lid = self.snap.loan_no(lid);
+            let lid = self.snap.loan_label(lid);
             div()
                 .h(px(sheet::FIELD_H))
                 .px(px(space::M))
@@ -533,7 +533,7 @@ impl PaymentForm {
                 .bg(p.raised)
                 .typeset(text::BODY)
                 .text_color(p.muted)
-                .child(tr!("{name} — Loan #{lid}", "{name} — Préstamo #{lid}"))
+                .child(tr!("{name} — Loan {lid}", "{name} — Préstamo {lid}"))
                 .into_any_element()
         } else {
             sheet::tall(

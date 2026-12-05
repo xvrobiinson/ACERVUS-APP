@@ -105,10 +105,10 @@ impl Ctx<'_> {
     fn money(&self, c: Cents) -> String {
         self.snap.settings.money().format(c)
     }
-    /// The loan's number for its client (1 for their first), never the
-    /// business's record number.
-    fn loan_no(&self, loan_id: i64) -> Cell {
-        self.snap.loan_nos.get(&loan_id).map_or(Cell::Empty, |n| Cell::Int(i64::from(*n)))
+    /// What the loan is called (its reference, or "#02" before it has one),
+    /// never the business's record number; the web's `loanLabelOf`.
+    fn loan_label(&self, loan_id: i64) -> Cell {
+        Cell::Text(self.snap.loan_label(loan_id))
     }
     fn client_of(&self, loan_id: i64) -> String {
         self.snap.loan(loan_id).and_then(|l| self.snap.client(l.client_id)).map_or("—".into(), |c| c.full_name.clone())
@@ -209,7 +209,7 @@ pub fn monthly_statement(c: &Ctx, month: NaiveDate) -> Report {
             Table {
                 title: t("Loans at the end of the month", "Préstamos al final del mes").into(),
                 columns: vec![
-                    col(t("Loan", "Préstamo"), Kind::Int),
+                    col(t("Loan", "Préstamo"), Kind::Text),
                     col(t("Client", "Cliente"), Kind::Text),
                     col(t("Started", "Inicio"), Kind::Date),
                     col(t("Lent", "Prestado"), Kind::Money),
@@ -221,7 +221,7 @@ pub fn monthly_statement(c: &Ctx, month: NaiveDate) -> Report {
                     .iter()
                     .map(|(l, pos, status)| {
                         vec![
-                            c.loan_no(l.id),
+                            c.loan_label(l.id),
                             name(l.client_id).into(),
                             Cell::Date(l.facts.start_date),
                             Cell::Money(l.facts.principal),
@@ -246,7 +246,7 @@ pub fn monthly_statement(c: &Ctx, month: NaiveDate) -> Report {
                 columns: vec![
                     col(t("Date", "Fecha"), Kind::Date),
                     col(t("Client", "Cliente"), Kind::Text),
-                    col(t("Loan", "Préstamo"), Kind::Int),
+                    col(t("Loan", "Préstamo"), Kind::Text),
                     col(t("Capital", "Capital"), Kind::Money),
                     col(t("Interest and fees", "Interés y mora"), Kind::Money),
                     col(t("Amount", "Monto"), Kind::Money),
@@ -257,7 +257,7 @@ pub fn monthly_statement(c: &Ctx, month: NaiveDate) -> Report {
                         vec![
                             Cell::Date(p.paid_on),
                             c.client_of(p.loan_id).into(),
-                            c.loan_no(p.loan_id),
+                            c.loan_label(p.loan_id),
                             Cell::Money(p.principal),
                             Cell::Money(p.interest + p.fee),
                             Cell::Money(p.amount),
@@ -350,7 +350,7 @@ pub fn collections(c: &Ctx, from: NaiveDate, to: NaiveDate, by: By) -> Report {
                 columns: vec![
                     col(t("Date", "Fecha"), Kind::Date),
                     col(t("Client", "Cliente"), Kind::Text),
-                    col(t("Loan", "Préstamo"), Kind::Int),
+                    col(t("Loan", "Préstamo"), Kind::Text),
                     col(t("Collector", "Cobrador"), Kind::Text),
                     col(t("Paid with", "Pagado con"), Kind::Text),
                     col(t("Amount", "Monto"), Kind::Money),
@@ -361,7 +361,7 @@ pub fn collections(c: &Ctx, from: NaiveDate, to: NaiveDate, by: By) -> Report {
                         vec![
                             Cell::Date(p.paid_on),
                             c.client_of(p.loan_id).into(),
-                            c.loan_no(p.loan_id),
+                            c.loan_label(p.loan_id),
                             c.collector_of(p.id).into(),
                             p.paid_with.map_or(Cell::Empty, |w| w.label().into()),
                             Cell::Money(p.amount),
@@ -401,7 +401,7 @@ pub fn overdue(c: &Ctx, as_of: NaiveDate, band: Band) -> Report {
         tables: vec![Table {
             title: t("Loans overdue", "Préstamos atrasados").into(),
             columns: vec![
-                col(t("Loan", "Préstamo"), Kind::Int),
+                col(t("Loan", "Préstamo"), Kind::Text),
                 col(t("Client", "Cliente"), Kind::Text),
                 col(t("Phone", "Teléfono"), Kind::Text),
                 col(t("Late since", "Atrasado desde"), Kind::Date),
@@ -414,7 +414,7 @@ pub fn overdue(c: &Ctx, as_of: NaiveDate, band: Band) -> Report {
                 .map(|(l, d, pos)| {
                     let cl = client(l.client_id);
                     vec![
-                        c.loan_no(l.id),
+                        c.loan_label(l.id),
                         cl.map_or("—".to_string(), |x| x.full_name.clone()).into(),
                         cl.and_then(|x| x.phone.clone()).unwrap_or_default().into(),
                         d.overdue_since.map_or(Cell::Empty, Cell::Date),
@@ -623,7 +623,7 @@ mod tests {
         let ctx = Ctx { snap: &snap, today, collectors: HashMap::new() };
         let all = overdue(&ctx, today, Band::All);
         assert_eq!(all.fact(0), 1);
-        assert_eq!(all.tables[0].rows[0][0], Cell::Int(lid));
+        assert_eq!(all.tables[0].rows[0][0], Cell::Text("AC-0100-01".into()), "{lid}");
         let Cell::Int(days) = all.tables[0].rows[0][4] else { panic!("days late") };
         assert!(days > 90, "{days}");
         assert_eq!(overdue(&ctx, today, Band::Over90).fact(0), 1);
@@ -640,7 +640,7 @@ mod tests {
         let r = monthly_statement(&ctx, d(2026, 2, 1));
         assert_eq!(r.file, "statement-2026-02");
         assert_eq!((r.fact(4), r.fact(5), r.fact(6)), (1, 60_000, 10_000));
-        assert_eq!(r.tables[0].rows[0][0], Cell::Int(lid));
+        assert_eq!(r.tables[0].rows[0][0], Cell::Text("AC-0100-01".into()), "{lid}");
         assert_eq!(r.tables[1].rows.len(), 1);
         let page = html(&ctx, &r, "Préstamos & Co");
         assert!(page.contains("Préstamos &amp; Co") && page.contains("Marta &lt;Quiroga&gt;"));

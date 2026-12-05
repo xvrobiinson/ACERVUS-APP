@@ -14,6 +14,7 @@ pub mod payment;
 pub mod profile;
 pub mod reason;
 pub mod receipt_text;
+pub mod ref_letters;
 pub mod reports;
 pub mod reset;
 pub mod restore;

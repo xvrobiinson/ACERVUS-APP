@@ -51,9 +51,8 @@ impl VzApp {
                 if q.is_empty() {
                     return true;
                 }
-                let q = q.trim_start_matches('#');
                 let client = self.snap.loan(x.loan_id).map(|l| self.snap.client_name(l.client_id)).unwrap_or_default().to_lowercase();
-                client.contains(q) || x.notes.to_lowercase().contains(q) || self.snap.loan_no(x.loan_id).to_string().contains(q)
+                client.contains(q.as_str()) || x.notes.to_lowercase().contains(q.as_str()) || self.snap.finds_loan(x.loan_id, &q)
             })
             .collect();
         rows.sort_by_key(|x| std::cmp::Reverse((x.paid_on, x.id)));
@@ -146,8 +145,8 @@ impl VzApp {
                             let client = self.snap.loan(x.loan_id).map(|l| l.client_id).unwrap_or(0);
                             let name = self.snap.client_name(client).to_string();
                             let mut parts = vec![{
-                                let no = self.snap.loan_no(x.loan_id);
-                                tr!("Loan #{no}", "Préstamo #{no}")
+                                let no = self.snap.loan_label(x.loan_id);
+                                tr!("Loan {no}", "Préstamo {no}")
                             }];
                             parts.extend(x.paid_with.map(|m| m.label().to_string()));
                             parts.extend(recorders.get(&x.id).filter(|s| !s.is_empty()).cloned());

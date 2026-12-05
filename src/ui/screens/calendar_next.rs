@@ -367,11 +367,11 @@ impl VzApp {
                     DueState::Upcoming => (t("Due", "Vence"), Tone::Neutral),
                 };
                 let what = {
-                    let lid = self.snap.loan_no(lid);
+                    let lid = self.snap.loan_label(lid);
                     if e.interest {
-                        tr!("Loan #{lid} · interest", "Préstamo #{lid} · interés")
+                        tr!("Loan {lid} · interest", "Préstamo {lid} · interés")
                     } else {
-                        tr!("Loan #{lid} · installment", "Préstamo #{lid} · cuota")
+                        tr!("Loan {lid} · installment", "Préstamo {lid} · cuota")
                     }
                 };
                 let sub = h_flex()
@@ -429,8 +429,8 @@ impl VzApp {
                     .text_size(px(12.5))
                     .text_color(p.muted)
                     .child({
-                        let lid = self.snap.loan_no(lid);
-                        tr!("Loan #{lid}", "Préstamo #{lid}")
+                        let lid = self.snap.loan_label(lid);
+                        tr!("Loan {lid}", "Préstamo {lid}")
                     })
                     .into_any_element();
                 row(("cal-paid", i))
