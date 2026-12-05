@@ -18,6 +18,10 @@ pub struct Client {
     pub archived_at: Option<String>,
     /// A photo is on file. The picture itself is loaded only when shown.
     pub has_photo: bool,
+    /// Their permanent number ("0128") and the number their next loan gets
+    /// (V2 slice 4); none until the cloud or this PC numbers the book.
+    pub client_number: Option<i64>,
+    pub next_loan_number: Option<i64>,
 }
 
 impl Client {
@@ -37,7 +41,7 @@ pub struct ClientInput {
 }
 
 const COLUMNS: &str = "id, full_name, phone, email, id_number, address, notes, created_at, archived_at,
-    EXISTS (SELECT 1 FROM client_photos p WHERE p.client_id = clients.id)";
+    EXISTS (SELECT 1 FROM client_photos p WHERE p.client_id = clients.id), client_number, next_loan_number";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Client> {
     Ok(Client {
@@ -51,6 +55,8 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Client> {
         created_at: r.get(7)?,
         archived_at: r.get(8)?,
         has_photo: r.get(9)?,
+        client_number: r.get(10)?,
+        next_loan_number: r.get(11)?,
     })
 }
 

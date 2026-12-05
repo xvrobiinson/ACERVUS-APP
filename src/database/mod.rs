@@ -20,12 +20,13 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (8, include_str!("migrations/0008_paid_with.sql")),
     (9, include_str!("migrations/0009_loan_choices.sql")),
     (10, include_str!("migrations/0010_sync_roles.sql")),
+    (11, include_str!("migrations/0011_loan_references.sql")),
 ];
 
 /// Migrations that rebuild tables and must run with foreign keys disabled.
 const REBUILDS: &[i64] = &[2, 4, 6];
 
-pub const SCHEMA_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: i64 = 11;
 
 /// The tables every Acervus database has had since version 1 (backups
 /// from older versions are upgraded after they are restored).
@@ -540,8 +541,8 @@ mod tests {
         };
         let before = state(&conn);
         migrate(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), 10);
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        assert_eq!(SCHEMA_VERSION, 11);
         assert_eq!(state(&conn), before);
         let remote: (String, i64) = conn
             .query_row("SELECT remote_id, version FROM remote_ids WHERE entity = 'client' AND local_id = 7", [], |r| {
@@ -557,6 +558,24 @@ mod tests {
         replica::apply(&mut conn, &replica::tests::snap(owner)).unwrap();
         assert_eq!(replica::link(&conn).unwrap().unwrap().role, Role::Owner);
         assert!(conn.execute("UPDATE sync_state SET role = 'boss'", []).is_err(), "unknown roles are still refused");
+    }
+
+    #[test]
+    fn upgrades_a_version_10_database_with_its_records_not_numbered_yet() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;")
+            .unwrap();
+        for (v, sql) in &MIGRATIONS[..10] {
+            conn.execute_batch(sql).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES (?1, 'x')", [v]).unwrap();
+        }
+        conn.execute("INSERT INTO clients (id, full_name, created_at) VALUES (7, 'Juan', 'x')", []).unwrap();
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+        let c = repositories::clients::get(&conn, 7).unwrap().unwrap();
+        assert_eq!((c.full_name.as_str(), c.client_number, c.next_loan_number), ("Juan", None, None));
+        assert!(conn.execute("UPDATE clients SET client_number = 0", []).is_err(), "numbers start at 1");
     }
 
     #[test]

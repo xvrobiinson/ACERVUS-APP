@@ -171,6 +171,10 @@ pub struct Business {
     pub id: String,
     pub name: String,
     pub timezone: String,
+    /// The letters of its loan references ("PA"); none until the cloud's
+    /// one-time fill (V2 slice 4).
+    #[serde(default)]
+    pub ref_prefix: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -269,6 +273,11 @@ pub struct Client {
     /// The collector (or admin) who collects from this client; none: nobody yet.
     #[serde(default)]
     pub collector_id: Option<String>,
+    /// Their permanent number and their next loan's number (V2 slice 4).
+    #[serde(default)]
+    pub client_number: Option<i64>,
+    #[serde(default)]
+    pub next_loan_number: Option<i64>,
 }
 
 /// A payment a collector recorded (`pendingPayments` in the cloud). It
@@ -411,6 +420,11 @@ pub struct Loan {
     pub notes: String,
     pub created_at: i64,
     pub version: i64,
+    /// Its number for its client and its frozen reference (V2 slice 4).
+    #[serde(default)]
+    pub loan_number: Option<i64>,
+    #[serde(default, rename = "ref")]
+    pub reference: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

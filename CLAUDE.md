@@ -185,8 +185,27 @@ Loan numbers and count-up (2026-11-10, the owner's call; for the next
 update, both apps): a loan is named by its number among its client's loans
 (#01, #02…, `Snapshot::loan_no`, `number_loans`; the PWA's `numberLoans`),
 never the record number, which would tell a client how many loans the
-business has. Worked out on the device, nothing stored; the loan id stays
-the key everywhere else (routes, sync, the data export). The figures on the
+business has. The loan id stays the key everywhere else (routes, sync,
+the data export).
+
+Loan references (V2 slice 4, the owner's picks R1–R6 and W1–W3,
+2026-12-05; replaces "worked out on the device, nothing stored" above):
+each client has a permanent number from 0100 and each loan its number for
+that client and a frozen reference, "PA-0128-03" (migration 11:
+`clients.client_number`/`next_loan_number`, `loans.loan_number`/`ref`;
+the rule is `domain::references`, the web's `shared/references.ts`).
+Counters only go forward, so a deleted loan leaves a gap; a reference once
+given never changes, not even when the letters do (new loans only). A
+linked business takes its numbers from the cloud (`sync::replica`; its
+letters are app setting `ref_prefix`, and it has no counter here). Books
+kept only on this PC number themselves (`services::numbering`): in the
+transaction that saves the client or loan, and once for older books when
+they open or are restored (oldest first, so each loan keeps its "#02").
+Their counter is app setting `next_client_number`; their letters are
+`ref_prefix` if set, else from the business name. Moving them to the cloud
+sends the numbers and `numbering` (`sync::import`; numbers the cloud would
+refuse are left for it to give). No MIN_DESKTOP_VERSION raise: older
+builds ignore the new fields. The figures on the
 client and loan pages, Portfolio, and the Loans and Payments headers count
 up like the Overview's (`Stat::counting_money`, `CountUp`).
 

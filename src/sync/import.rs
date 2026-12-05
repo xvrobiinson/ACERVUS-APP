@@ -7,7 +7,7 @@
 //! The PC's file is never changed: a copy is made, brought up to today
 //! (late fees, paid-off loans) as the app does at launch, and read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -61,7 +61,10 @@ pub fn has_records(path: &Path) -> bool {
 /// Reads the books at `source` for a new business in `timezone`, with the
 /// figures as of `today` (the cloud checks the import on the same day).
 pub fn prepare(source: &Path, timezone: &str, today: NaiveDate) -> Result<Prepared> {
-    let copy = std::env::temp_dir().join(format!("acervus-move-{}.db", std::process::id()));
+    // One working copy per call, so two calls (or tests) never share one.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = std::env::temp_dir().join(format!("acervus-move-{}-{n}.db", std::process::id()));
     let _ = std::fs::remove_file(&copy);
     let result = prepare_copy(source, &copy, timezone, today);
     for end in ["", "-wal", "-shm"] {
@@ -165,17 +168,18 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
          JOIN payment_allocations a ON a.payment_id = p.id WHERE p.reversed_at IS NULL ORDER BY p.id",
     )?;
 
-    let clients: Vec<Value> = rows(db, "SELECT * FROM clients ORDER BY id")?
+    let mut clients: Vec<Value> = rows(db, "SELECT * FROM clients ORDER BY id")?
         .iter()
         .map(|c| {
             compact(json!({
                 "no": get(c, "id"), "fullName": get(c, "full_name"), "phone": text(c, "phone"), "email": text(c, "email"),
                 "idNumber": text(c, "id_number"), "address": text(c, "address"), "notes": get(c, "notes"),
                 "createdAt": ms(&get(c, "created_at")), "archivedAt": ms(&get(c, "archived_at")),
+                "clientNumber": get(c, "client_number"), "nextLoanNumber": get(c, "next_loan_number"),
             }))
         })
         .collect();
-    let loans: Vec<Value> = rows(db, "SELECT * FROM loans ORDER BY id")?
+    let mut loans: Vec<Value> = rows(db, "SELECT * FROM loans ORDER BY id")?
         .iter()
         .map(|l| {
             let id = l.get("id").and_then(Value::as_i64).unwrap_or_default();
@@ -187,16 +191,23 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
                         .collect()
                 })
                 .unwrap_or_default();
-            json!({
+            let mut v = json!({
                 "no": id, "clientNo": get(l, "client_id"), "principal": get(l, "principal"), "rate": get(l, "period_rate"),
                 "interestPeriod": get(l, "interest_period"), "frequency": get(l, "frequency"), "method": get(l, "method"),
                 "installments": get(l, "installments"), "scheduleEdited": l.get("schedule_edited").and_then(Value::as_i64) == Some(1),
                 "schedule": schedule, "lateFeeRate": get(l, "late_fee_rate"), "startDate": get(l, "start_date"),
                 "status": get(l, "status"), "statusDate": get(l, "status_date"), "notes": get(l, "notes"),
                 "createdAt": ms(&get(l, "created_at")),
-            })
+            });
+            for (key, column) in [("loanNumber", "loan_number"), ("ref", "ref")] {
+                if let Some(x) = l.get(column).filter(|x| !x.is_null()) {
+                    v[key] = x.clone();
+                }
+            }
+            v
         })
         .collect();
+    keep_numbers_that_fit(&mut clients, &mut loans);
     let status_events: Vec<Value> = rows(db, "SELECT * FROM loan_status_events ORDER BY id")?
         .iter()
         .map(|e| {
@@ -281,7 +292,7 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
         })
         .collect();
 
-    let book = json!({
+    let mut book = json!({
         "business": { "name": name, "timezone": timezone, "language": if set("language") == Some("en") { "en" } else { "es" },
             "currencyCode": set("currency").unwrap_or("DOP") },
         "settings": {
@@ -304,6 +315,11 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
         "lateFees": late_fees, "capital": capital, "entries": entries, "changes": changes,
     });
 
+    // A book numbered on this PC keeps counting in the cloud from where it is.
+    if let Some(next) = crate::services::numbering::next_client_number(db)? {
+        book["numbering"] = json!({ "refPrefix": crate::services::numbering::letters(db)?, "nextClientNumber": next });
+    }
+
     let mut photos = Vec::new();
     let mut stmt = db.prepare("SELECT client_id, mime, data FROM client_photos")?;
     for p in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?)))? {
@@ -321,6 +337,47 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
         loans: counts.1,
         payments: counts.2,
     })
+}
+
+/// Keeps only the numbers the cloud accepts (its `checkNumbers`): a client's
+/// number with its loan counter, each number given once; a loan's number with
+/// its reference, under a numbered client, each given once. What is left out
+/// the cloud numbers after the import, so a book edited by hand still moves.
+fn keep_numbers_that_fit(clients: &mut [Value], loans: &mut [Value]) {
+    let whole = |v: &Value| v.as_i64().filter(|n| (1..=999_999).contains(n));
+    let drop_keys = |v: &mut Value, keys: [&str; 2]| {
+        if let Some(o) = v.as_object_mut() {
+            keys.iter().for_each(|k| drop(o.remove(*k)));
+        }
+    };
+    let (mut taken, mut numbered) = (HashSet::new(), HashSet::new());
+    for c in clients.iter_mut() {
+        match (whole(&c["clientNumber"]), whole(&c["nextLoanNumber"])) {
+            (Some(n), Some(_)) if taken.insert(n) => drop(numbered.insert(c["no"].as_i64())),
+            _ => drop_keys(c, ["clientNumber", "nextLoanNumber"]),
+        }
+    }
+    let (mut given, mut refs) = (HashSet::new(), HashSet::new());
+    for l in loans.iter_mut() {
+        let client = l["clientNo"].as_i64();
+        let key = whole(&l["loanNumber"]).map(|n| (client, n));
+        let reference = l["ref"].as_str().map(str::to_string);
+        match (key, reference) {
+            (Some(k), Some(r))
+                if !r.is_empty()
+                    && r.trim() == r
+                    && r.chars().count() <= 40
+                    && !r.chars().any(char::is_control)
+                    && numbered.contains(&client)
+                    && !given.contains(&k)
+                    && !refs.contains(&r) =>
+            {
+                given.insert(k);
+                refs.insert(r);
+            }
+            _ => drop_keys(l, ["loanNumber", "ref"]),
+        }
+    }
 }
 
 /// How many rows of `key` the book holds.
@@ -352,5 +409,57 @@ mod tests {
         assert_eq!(p.args["book"]["business"]["timezone"], "America/Santo_Domingo");
         assert_eq!(p.args["expected"]["asOf"], today().to_string());
         assert_eq!(std::fs::read(&path).unwrap(), before, "the PC's own file is never changed");
+    }
+
+    #[test]
+    fn books_move_with_their_references_and_numbering() {
+        use crate::database::repositories::clients::ClientInput;
+        use crate::domain::loans::{Frequency, LoanTerms};
+        use crate::domain::money::Rate;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("books.db");
+        let mut s = Store::open(path.clone()).unwrap();
+        crate::database::repositories::settings::set(s.conn(), "business_name", "Préstamos Aurora").unwrap();
+        s.add_capital(CapitalKind::Contribution, 5_000_000, today(), "", today()).unwrap();
+        let person = |name: &str| ClientInput { full_name: name.into(), ..Default::default() };
+        let (marta, jose) = (s.create_client(&person("Marta Quiroga")).unwrap(), s.create_client(&person("José Ramírez")).unwrap());
+        let terms = LoanTerms::interest_only(100_000, Rate(100_000), Frequency::Monthly, today());
+        for client in [marta, marta, jose] {
+            s.create_loan(client, &terms, "", today()).unwrap();
+        }
+        // A row edited by hand that the cloud would refuse: a number given twice.
+        let odd = s.create_client(&person("Elena Castro")).unwrap();
+        s.conn().execute("UPDATE clients SET client_number = 100 WHERE id = ?1", [odd]).unwrap();
+        drop(s);
+
+        let book = prepare(&path, "America/Santo_Domingo", today()).unwrap().args["book"].clone();
+        assert_eq!(book["numbering"], json!({ "refPrefix": "PA", "nextClientNumber": 103 }));
+        let c = &book["clients"];
+        assert_eq!((c[0]["clientNumber"].clone(), c[0]["nextLoanNumber"].clone()), (json!(100), json!(3)));
+        assert_eq!((c[1]["clientNumber"].clone(), c[1]["nextLoanNumber"].clone()), (json!(101), json!(2)));
+        assert!(c[2].get("clientNumber").is_none() && c[2].get("nextLoanNumber").is_none(), "the cloud numbers it instead");
+        let refs: Vec<_> = book["loans"].as_array().unwrap().iter().map(|l| (l["loanNumber"].clone(), l["ref"].clone())).collect();
+        assert_eq!(refs, [(json!(1), json!("PA-0100-01")), (json!(2), json!("PA-0100-02")), (json!(1), json!("PA-0101-01"))]);
+    }
+
+    #[test]
+    fn a_loan_of_a_client_with_no_number_moves_without_its_reference() {
+        let mut clients = vec![
+            json!({ "no": 1, "clientNumber": 100, "nextLoanNumber": 2 }),
+            json!({ "no": 2 }),
+            json!({ "no": 3, "clientNumber": 100, "nextLoanNumber": 2 }),
+        ];
+        let mut loans = vec![
+            json!({ "no": 5, "clientNo": 1, "loanNumber": 1, "ref": "PA-0100-01" }),
+            json!({ "no": 6, "clientNo": 2, "loanNumber": 1, "ref": "PA-0102-01" }),
+            json!({ "no": 7, "clientNo": 1, "loanNumber": 2, "ref": "PA-0100-01" }),
+            json!({ "no": 8, "clientNo": 1, "loanNumber": 3, "ref": " PA-0100-03" }),
+        ];
+        keep_numbers_that_fit(&mut clients, &mut loans);
+        assert!(clients[2].get("clientNumber").is_none(), "a number given twice stays with the first");
+        assert_eq!(loans[0]["ref"], "PA-0100-01");
+        for l in &loans[1..] {
+            assert!(l.get("loanNumber").is_none() && l.get("ref").is_none(), "{l}");
+        }
     }
 }

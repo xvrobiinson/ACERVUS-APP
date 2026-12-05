@@ -260,12 +260,17 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
     let mut local = std::collections::HashMap::new();
 
     for c in &snap.clients {
+        // A number comes with its counter, both from 1; anything else is left
+        // empty rather than failing the whole copy.
+        let numbers = c.client_number.zip(c.next_loan_number).filter(|(n, k)| *n > 0 && *k > 0);
         tx.execute(
-            "INSERT INTO clients (id, full_name, phone, email, notes, created_at, archived_at, id_number, address)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO clients (id, full_name, phone, email, notes, created_at, archived_at, id_number, address,
+                                  client_number, next_loan_number)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (id) DO UPDATE SET full_name = excluded.full_name, phone = excluded.phone, email = excluded.email,
                  notes = excluded.notes, created_at = excluded.created_at, archived_at = excluded.archived_at,
-                 id_number = excluded.id_number, address = excluded.address",
+                 id_number = excluded.id_number, address = excluded.address,
+                 client_number = excluded.client_number, next_loan_number = excluded.next_loan_number",
             params![
                 c.record_no,
                 c.full_name,
@@ -275,7 +280,9 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
                 stamp(c.created_at),
                 c.archived_at.map(stamp),
                 opt(&c.id_number),
-                opt(&c.address)
+                opt(&c.address),
+                numbers.map(|n| n.0),
+                numbers.map(|n| n.1)
             ],
         )
         .with_context(|| format!("client {}", c.record_no))?;
@@ -286,11 +293,12 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
 
     let mut loan_nos = std::collections::HashMap::new();
     for l in &snap.loans {
+        let reference = l.loan_number.zip(l.reference.as_deref()).filter(|(n, r)| *n > 0 && !r.trim().is_empty());
         tx.execute(
             "INSERT INTO loans (id, client_id, principal, period_rate, interest_period, frequency, method, installments,
                                 schedule_edited, late_fee_rate, start_date, status, status_date, notes, created_at,
-                                late_fee_mode, reinvest)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                                late_fee_mode, reinvest, loan_number, ref)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             params![
                 l.record_no,
                 client_no(&l.client_id)?,
@@ -314,6 +322,8 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
                         .map(|c| crate::domain::portfolio::Reinvest { from: c.from.0, percent: c.percent.clamp(0, 100) as u8 })
                         .collect::<Vec<_>>()
                 ),
+                reference.as_ref().map(|r| r.0),
+                reference.map(|r| r.1),
             ],
         )
         .with_context(|| format!("loan {}", l.record_no))?;
@@ -450,6 +460,16 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
         }
     }
 
+    // References come only from the cloud: its letters, and no counter here
+    // (a linked book never numbers its own records).
+    match &snap.business.ref_prefix {
+        Some(p) => crate::database::repositories::settings::set(&tx, "ref_prefix", p)?,
+        None => {
+            tx.execute("DELETE FROM app_settings WHERE key = 'ref_prefix'", [])?;
+        }
+    }
+    tx.execute("DELETE FROM app_settings WHERE key = 'next_client_number'", [])?;
+
     tx.execute(
         "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at)
          VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -475,7 +495,7 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::database::repositories::{clients, settings};
+    use crate::database::repositories::{clients, loans, settings};
     use crate::services::Store;
     use serde_json::{Value, json};
 
@@ -568,6 +588,50 @@ pub(crate) mod tests {
         assert_eq!((s["business_name"].as_str(), s["receipt_company_phone"].as_str()), ("Préstamos Uno", "0"));
         assert_eq!(s.get("receipt_payment_footer").map(String::as_str), Some("=Gracias"));
         assert!(!s.contains_key("not_wording"));
+    }
+
+    #[test]
+    fn references_arrive_with_the_books_and_are_never_given_here() {
+        let mut conn = crate::database::open_in_memory().unwrap();
+        settings::set(&conn, "next_client_number", "100").unwrap();
+        let mut b = book();
+        b["business"]["refPrefix"] = json!("PU");
+        b["clients"][0]["clientNumber"] = json!(100.0);
+        b["clients"][0]["nextLoanNumber"] = json!(2.0);
+        b["loans"][0]["loanNumber"] = json!(1.0);
+        b["loans"][0]["ref"] = json!("PU-0100-01");
+        apply(&mut conn, &snap(b)).unwrap();
+        let c = clients::get(&conn, 7).unwrap().unwrap();
+        assert_eq!((c.client_number, c.next_loan_number), (Some(100), Some(2)));
+        assert_eq!(clients::get(&conn, 9).unwrap().unwrap().client_number, None);
+        let l = loans::get(&conn, 3).unwrap().unwrap();
+        assert_eq!((l.loan_number, l.reference.as_deref()), (Some(1), Some("PU-0100-01")));
+        let s = settings::all(&conn).unwrap();
+        assert_eq!(s.get("ref_prefix").map(String::as_str), Some("PU"));
+        assert!(!s.contains_key("next_client_number"), "a linked book takes its numbers from the cloud");
+
+        // A cloud before its one-time fill sends none, and nothing stays behind.
+        apply(&mut conn, &snap(book())).unwrap();
+        assert_eq!(loans::get(&conn, 3).unwrap().unwrap().reference, None);
+        assert_eq!(clients::get(&conn, 7).unwrap().unwrap().client_number, None);
+        assert!(!settings::all(&conn).unwrap().contains_key("ref_prefix"));
+    }
+
+    #[test]
+    fn odd_numbers_from_the_cloud_are_left_empty_instead_of_failing_the_copy() {
+        let mut conn = crate::database::open_in_memory().unwrap();
+        let mut b = book();
+        b["clients"][0]["clientNumber"] = json!(0.0);
+        b["clients"][0]["nextLoanNumber"] = json!(2.0);
+        b["clients"][1]["clientNumber"] = json!(101.0);
+        b["loans"][0]["loanNumber"] = json!(-1.0);
+        b["loans"][0]["ref"] = json!("PU-0100-01");
+        apply(&mut conn, &snap(b)).unwrap();
+        assert_eq!(clients::get(&conn, 7).unwrap().unwrap().client_number, None);
+        let rosa = clients::get(&conn, 9).unwrap().unwrap();
+        assert_eq!((rosa.client_number, rosa.next_loan_number), (None, None), "a number without its counter");
+        let l = loans::get(&conn, 3).unwrap().unwrap();
+        assert_eq!((l.loan_number, l.reference), (None, None));
     }
 
     #[test]

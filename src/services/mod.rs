@@ -6,6 +6,7 @@ pub mod export;
 pub mod hero_layout;
 mod lending;
 pub mod list_filters;
+pub(crate) mod numbering;
 pub mod overview_layout;
 pub mod picture;
 pub mod receipt;
@@ -273,12 +274,26 @@ pub struct Store {
 impl Store {
     pub fn open(path: PathBuf) -> Result<Self> {
         let conn = database::open(&path)?;
-        Ok(Self { conn, path })
+        let mut store = Self { conn, path };
+        store.number_book()?;
+        Ok(store)
     }
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self { conn: database::open_in_memory().unwrap(), path: PathBuf::from(":memory:") }
+        let mut store = Self { conn: database::open_in_memory().unwrap(), path: PathBuf::from(":memory:") };
+        store.number_book().unwrap();
+        store
+    }
+
+    /// Numbers what a book kept on this PC has not numbered yet (owner pick
+    /// W1): once for older books, nothing after that, never a linked book.
+    fn number_book(&mut self) -> Result<()> {
+        let done = self.write(numbering::number_book)?;
+        if done.clients + done.loans > 0 {
+            log::info!("loan references added: {} clients, {} loans", done.clients, done.loans);
+        }
+        Ok(())
     }
 
     pub fn path(&self) -> &Path {
@@ -604,7 +619,11 @@ impl Store {
         Self::validate_client(input)?;
         self.write(|c| {
             let id = match editing {
-                None => clients::insert(c, input)?,
+                None => {
+                    let id = clients::insert(c, input)?;
+                    numbering::number_new_client(c, id)?;
+                    id
+                }
                 Some(id) => {
                     let old = clients::get(c, id)?.ok_or_else(|| anyhow!("client not found"))?;
                     clients::update(c, id, input)?;
@@ -705,7 +724,9 @@ impl Store {
 
     pub fn restore_from(&mut self, source: &Path) -> Result<PathBuf> {
         let dir = self.backups_dir();
-        database::restore_from(&mut self.conn, source, &dir)
+        let safety = database::restore_from(&mut self.conn, source, &dir)?;
+        self.number_book()?;
+        Ok(safety)
     }
 
     pub fn export_csv(&self, dir: &Path) -> Result<Vec<PathBuf>> {
@@ -824,5 +845,7 @@ mod tests_clients;
 mod tests_installments;
 #[cfg(test)]
 mod tests_receipts;
+#[cfg(test)]
+mod tests_references;
 #[cfg(test)]
 mod tests_v6;
