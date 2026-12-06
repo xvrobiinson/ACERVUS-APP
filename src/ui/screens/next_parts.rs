@@ -90,7 +90,9 @@ pub(crate) struct Figure {
 }
 
 pub(crate) fn figure_card(p: &Palette, f: Figure, width: f32) -> Div {
-    // Inter's figures are about 0.6em wide: the size that fits the card.
+    // Manrope's tabular figures are 0.62em wide at every weight, and a whole
+    // amount with its separators averages under that (measured, P1-2b): the
+    // size that fits the card.
     let fit = ((width - 38.) / (f.amount.chars().count().max(1) as f32 * 0.62)).clamp(15., 22.);
     let label_color = if f.alarm { p.negative } else { p.muted };
     v_flex()

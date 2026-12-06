@@ -49,6 +49,9 @@ ureq = { version = "3.5.0", default-features = false, features = ["native-tls", 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
+    # Manrope, the UI's type: Windows unpacks the web's WOFF2 (src/ui/theme.rs
+    # `font::manrope`). GPUI already builds this module.
+    "Win32_Graphics_DirectWrite",
     # The title bar tinted like the page (src/window_frame.rs, V-1).
     "Win32_Graphics_Dwm",
     # The Windows Hello prompt before a Drive recovery code is shown again

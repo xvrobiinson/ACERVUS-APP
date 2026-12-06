@@ -14,9 +14,9 @@
       "negative": { "role": "status", "displayName": "Overdue Red", "canonical": "#C2353D" }
     },
     "typographyMeta": {
-      "display": { "displayName": "Display", "purpose": "The one figure a screen is about. Inter Display." },
-      "title": { "displayName": "Title", "purpose": "Page titles. Inter Display." },
-      "figure": { "displayName": "Figure", "purpose": "KPI values, tabular. Inter Display." },
+      "display": { "displayName": "Display", "purpose": "The one figure a screen is about. Manrope." },
+      "title": { "displayName": "Title", "purpose": "Page titles. Manrope." },
+      "figure": { "displayName": "Figure", "purpose": "KPI values, tabular. Manrope." },
       "heading": { "displayName": "Heading", "purpose": "Card and section headings." },
       "body": { "displayName": "Body", "purpose": "Running text and table cells." },
       "label": { "displayName": "Label", "purpose": "Buttons, segments, menu items." },

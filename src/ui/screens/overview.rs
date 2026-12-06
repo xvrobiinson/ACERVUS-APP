@@ -385,7 +385,9 @@ impl VzApp {
         let gap = 12.;
         let per_row = if wide { 6. } else { 3. };
         let inner = ((row_w - gap * (per_row - 1.)) / per_row - 38.).max(80.);
-        // Inter's figures are about 0.6em wide: the size that fits the card.
+        // Manrope's tabular figures are 0.62em wide at every weight, and a whole
+        // amount with its separators averages under that (measured, P1-2b): the
+        // size that fits the card.
         let fit = |text: &str| (inner / (text.chars().count().max(1) as f32 * 0.62)).clamp(14., 22.);
         // A card (the clean look): the label with its icon at the top right,
         // the amount, then up to two caption lines.

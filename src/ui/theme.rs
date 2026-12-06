@@ -451,15 +451,51 @@ pub fn palette(cx: &App) -> Palette {
     *cx.global::<Palette>()
 }
 
-/// Font families. Inter sets everything up to 18px; Inter Display, cut
-/// tighter for large sizes, sets titles and figures from 20px up. GPUI has
-/// no letter-spacing, so the display cut is how large type gets tracked in.
+/// Font families. Manrope sets everything, as on the web (Visual Evolution
+/// P1-2b, 2026-12-06; Inter before). It is the web's own variable WOFF2
+/// (weights 200 to 800), the one the receipts already carry: Windows unpacks
+/// it (`manrope`) and DirectWrite names the unpacked font after its default
+/// instance, "Manrope ExtraLight"; every weight is drawn from it. GPUI has no
+/// letter-spacing, so large type is not tracked in as the web's is.
 pub mod font {
-    pub const TEXT: &str = "Inter";
-    pub const DISPLAY: &str = "Inter Display";
+    pub const MANROPE: &str = "Manrope ExtraLight";
+    pub const TEXT: &str = MANROPE;
+    pub const DISPLAY: &str = MANROPE;
     /// The first name in the Overview's greeting (the web's Georgia italic; a
     /// Windows system font).
     pub const SERIF: &str = "Georgia";
+
+    /// The web's Manrope (`public/fonts/Manrope-latin.woff2`).
+    const WOFF2: &[u8] = include_bytes!("../../assets/fonts/Manrope-latin.woff2");
+
+    /// Manrope as a plain OpenType font GPUI can load, unpacked by Windows'
+    /// own DirectWrite (`IDWriteFactory5`, which GPUI itself needs).
+    #[cfg(windows)]
+    pub fn manrope() -> windows::core::Result<Vec<u8>> {
+        use windows::Win32::Graphics::DirectWrite::*;
+        // SAFETY: the stream is read whole while it is alive; the fragment's
+        // bytes are copied out before it is released.
+        unsafe {
+            let f: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let stream = f.UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, WOFF2.as_ptr().cast(), WOFF2.len() as u32)?;
+            let size = stream.GetFileSize()?;
+            let mut fragment: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mut context: *mut std::ffi::c_void = std::ptr::null_mut();
+            stream.ReadFileFragment(&mut fragment, 0, size, &mut context)?;
+            if fragment.is_null() || size == 0 {
+                stream.ReleaseFileFragment(context);
+                return Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
+            }
+            let bytes = std::slice::from_raw_parts(fragment as *const u8, size as usize).to_vec();
+            stream.ReleaseFileFragment(context);
+            Ok(bytes)
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn manrope() -> Result<Vec<u8>, &'static str> {
+        Err("Manrope is unpacked by DirectWrite, on Windows only")
+    }
 }
 
 /// Raw sizes (px), kept for code that has not moved to [`TextRole`] yet.
@@ -517,7 +553,7 @@ pub mod text {
     pub const MICRO: TextRole = role(font::TEXT, 11.0, 14.0, FontWeight::MEDIUM);
     /// The app's name on the launch splash.
     pub const BRAND: TextRole = role(font::DISPLAY, 46.0, 48.0, FontWeight::SEMIBOLD);
-    /// The hero's big thin figures (Inter Light).
+    /// The hero's big thin figures (Manrope Light).
     pub const HERO_FIGURE: TextRole = role(font::TEXT, 36.0, 42.0, FontWeight::LIGHT);
     /// The business's name in the hero.
     pub const HERO_NAME: TextRole = role(font::TEXT, 28.0, 34.0, FontWeight::NORMAL);
@@ -721,23 +757,20 @@ pub mod motion {
 }
 
 pub fn tabular() -> FontFeatures {
-    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1), ("cv11".into(), 1)]))
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
 /// Loads bundled fonts and pushes the palette into GPUI Component's theme so
 /// inputs, menus and dialogs match the app.
 pub fn install(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
-    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
-        // The hero's big thin figures (2026-11-06).
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Light.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Regular.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Medium.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/InterDisplay-Medium.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/InterDisplay-SemiBold.ttf")),
-    ];
-    if let Err(e) = cx.text_system().add_fonts(fonts) {
-        log::warn!("could not load bundled fonts: {e}");
+    // Without it, Windows draws its own sans in Manrope's place.
+    match font::manrope() {
+        Ok(manrope) => {
+            if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(manrope)]) {
+                log::warn!("could not load Manrope: {e}");
+            }
+        }
+        Err(e) => log::warn!("could not unpack Manrope: {e}"),
     }
     cx.set_reduce_motion(motion::system_reduces_motion());
     apply(pref, theme, cx);
@@ -835,6 +868,23 @@ mod tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Windows unpacks the web's Manrope into an OpenType font whose family is
+    /// the name every text role asks for, with the weights the roles use.
+    #[cfg(windows)]
+    #[test]
+    fn manrope_unpacks_under_the_family_the_roles_use() {
+        let ttf = font::manrope().expect("DirectWrite unpacks the WOFF2");
+        assert_eq!(&ttf[..4], &[0, 1, 0, 0], "a TrueType outline font");
+        let name: Vec<u8> = font::MANROPE.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(ttf.windows(name.len()).any(|w| w == name), "its name table says {}", font::MANROPE);
+        // A variable font: the weight axis the roles' 300 to 700 come from.
+        assert!(ttf.windows(4).any(|w| w == b"fvar") && ttf.windows(4).any(|w| w == b"wght"));
+        for role in [text::DISPLAY, text::TITLE, text::BODY, text::HERO_FIGURE, text::BRAND] {
+            assert_eq!(role.family, font::MANROPE);
+            assert!((200.0..=800.0).contains(&role.weight.0));
+        }
     }
 
     #[test]

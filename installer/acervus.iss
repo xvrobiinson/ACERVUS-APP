@@ -87,7 +87,7 @@ Type: files; Name: "{autodesktop}\VZ Finance.lnk"
 
 [Files]
 Source: "..\target\release\acervus.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\assets\fonts\Inter-LICENSE.txt"; DestDir: "{app}\licenses"; DestName: "Inter-OFL.txt"; Flags: ignoreversion
+Source: "..\assets\fonts\Manrope-LICENSE.txt"; DestDir: "{app}\licenses"; DestName: "Manrope-OFL.txt"; Flags: ignoreversion
 Source: "..\docs\ACCOUNTING.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 
 [Icons]
