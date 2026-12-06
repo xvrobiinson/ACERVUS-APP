@@ -37,12 +37,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\dist
 OutputBaseFilename=AcervusFinance-Setup-{#AppVersion}
-; The setup program carries the VZ Labs logo; the installed app keeps its own icon.
-SetupIconFile=branding\vz-labs.ico
+; The setup program carries the app's own icon, and the wizard the Acervus ring
+; on Midnight navy (item 7, 2026-12-06); VZ Labs stays the publisher.
+SetupIconFile=..\assets\icons\acervus.ico
 WizardImageFile=branding\wizard-164.bmp,branding\wizard-246.bmp,branding\wizard-328.bmp
 WizardSmallImageFile=branding\wizard-small-55.bmp,branding\wizard-small-83.bmp,branding\wizard-small-110.bmp
 WizardImageStretch=no
-WizardImageBackColor=$000000
+; Midnight navy #101D35, which Inno writes blue-green-red.
+WizardImageBackColor=$351D10
 UninstallDisplayIcon={app}\acervus.exe
 UninstallDisplayName=Acervus Finance
 Compression=lzma2/max

@@ -92,8 +92,11 @@ new messages on the bell.
 
 Brand (2026-11-07): the ring-and-dot mark everywhere (`kit::Logo`,
 `kit::paint_mark`, the web's `public/logo.svg` on its 512 grid); the app
-icon `assets/icons/acervus.ico` is made from that SVG (the installer's own
-artwork stays VZ Labs'). The launch splash is "Orbit" over the hero's
+icon `assets/icons/acervus.ico` is made from that SVG and is also the setup
+program's icon; the installer's wizard shows the ring (and the word on its
+first and last pages) on Midnight navy, made by
+`scripts/make-installer-art.ps1` (item 7, 2026-12-06; VZ Labs stays the
+publisher in Windows › Apps). The launch splash is "Orbit" over the hero's
 picture: the dot circles the ring and lands, the name rises, then the ring
 grows past the window's corners while the picture fades ("through the
 ring"). The sign-in screen and the business welcome show one solid card
