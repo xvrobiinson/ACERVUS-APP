@@ -641,7 +641,7 @@ impl VzApp {
             let _ = app.update(cx, |app, cx| match app.store.restore_from(&path) {
                 Ok(safety) => {
                     app.reload(cx);
-                    crate::ui::theme::apply(app.settings().theme, cx);
+                    app.apply_theme(cx);
                     let saved = safety.display().to_string();
                     app.notify_success(
                         tr!(

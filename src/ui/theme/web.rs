@@ -1,12 +1,30 @@
 //! The web app's colors, ground and cards (W3a, see `docs/W3-PWA-TOKENS.md`):
 //! the signed-in app's only palettes since the switch-over (0.17.0). The
 //! clean look's colors remain only as the base these and the signed-out
-//! screens build on.
+//! screens build on. Midnight (the default) and Graphite are the web's
+//! colour themes (`src/palettes.css`, owner 2026-11-30): they change the
+//! brand colors only; status and money colors are the same in every theme.
 
 use super::*;
 
 /// A card's corner radius (`.card`, `.six-card`: 24px).
 pub const CARD_RADIUS: f32 = 24.0;
+
+/// Ocean (the web's `src/ocean.css`, owner 2026-12-01): Midnight's color for
+/// things you press. Abyss, Deep ocean and Ocean.
+pub const ABYSS: u32 = 0x001F3F;
+pub const DEEP_OCEAN: u32 = 0x003F6B;
+pub const OCEAN: u32 = 0x006DA6;
+
+/// A primary button's colors (`Palette::primary`) and the focus ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PressColors {
+    pub fill: Hsla,
+    pub hover: Hsla,
+    pub down: Hsla,
+    pub ink: Hsla,
+    pub ring: Hsla,
+}
 
 impl Palette {
     /// The web's light colors (`:root.hero-ui`, clean.css:16-34 at 529fdcb).
@@ -123,6 +141,134 @@ impl Palette {
         }
     }
 
+    /// A colour theme in light or dark: Emerald is `light()`/`dark()`;
+    /// Midnight and Graphite change their brand colors (palettes.css).
+    pub fn web(theme: ColorTheme, dark: bool) -> Self {
+        let base = if dark { Self::dark() } else { Self::light() };
+        match (theme, dark) {
+            (ColorTheme::Emerald, _) => base,
+            (ColorTheme::Midnight, false) => Self {
+                ground: hex(0xEEF1F5),
+                raised: hex(0xF2F4F8),
+                hover: hex(0xEDF1F6),
+                active: hex(0xE2E8F0),
+                border: hex(0xE0E6EE),
+                rule: hex(0xEDF0F5),
+                control: hex(0x7D8AA0),
+                text: hex(0x0F1A2E),
+                muted: hex(0x485569),
+                faint: hex(0x5B6779),
+                accent: hex(0x101D35),
+                accent_hover: hex(0x0A1426),
+                accent_tint: hex(0xE3E9F3),
+                accent_text: hex(0x30496D),
+                on_accent: hex(0xFFFFFF),
+                neutral_tint: hex(0xEDF0F5),
+                grid: hex(0xEDF0F5),
+                chart_reference: hex(0x8695AB),
+                chart_secondary: hex(0x4A6890),
+                shadow_ink: hex(0x101D35),
+                color_theme: theme,
+                ..base
+            },
+            (ColorTheme::Midnight, true) => Self {
+                ground: hex(0x0E1012),
+                surface: hex(0x151618),
+                surface_top: hex(0x18191C),
+                raised: hex(0x1C1E21),
+                hover: hex(0x202226),
+                active: hex(0x272A2E),
+                border: hex(0x232529),
+                rule: hex(0x232529),
+                control: hex(0x6B7480),
+                text: hex(0xF3F5F8),
+                muted: hex(0xA3ABB7),
+                faint: hex(0x8D96A3),
+                accent: hex(0xA8BCD8),
+                accent_hover: hex(0xC6D3E6),
+                accent_tint: hex(0x1B2230),
+                accent_text: hex(0xA8BCD8),
+                on_accent: hex(0x101D35),
+                neutral_tint: hex(0x1F2329),
+                grid: hex(0x20252B),
+                chart_reference: hex(0x5F6F87),
+                chart_secondary: hex(0x4A6890),
+                shadow_ink: hex(0x000000),
+                color_theme: theme,
+                ..base
+            },
+            (ColorTheme::Graphite, false) => Self {
+                ground: hex(0xF1F2F4),
+                raised: hex(0xF3F4F6),
+                hover: hex(0xEEF0F2),
+                // Windows only (as W3-7): the web's #E4E6EA a step lighter, so
+                // the green money words keep 4.5:1 on it (4.49 before).
+                active: hex(0xE5E7EB),
+                border: hex(0xE2E4E8),
+                rule: hex(0xEEF0F2),
+                control: hex(0x868C96),
+                text: hex(0x16181C),
+                muted: hex(0x4D535C),
+                faint: hex(0x60666F),
+                accent: hex(0x17191D),
+                accent_hover: hex(0x0D0E10),
+                accent_tint: hex(0xE8EAED),
+                accent_text: hex(0x515967),
+                on_accent: hex(0xFFFFFF),
+                neutral_tint: hex(0xEEF0F2),
+                grid: hex(0xEEF0F2),
+                chart_reference: hex(0x8E949D),
+                chart_secondary: hex(0x515967),
+                shadow_ink: hex(0x17191D),
+                color_theme: theme,
+                ..base
+            },
+            (ColorTheme::Graphite, true) => Self {
+                ground: hex(0x0E1012),
+                surface: hex(0x141517),
+                surface_top: hex(0x17181B),
+                raised: hex(0x1B1C1F),
+                hover: hex(0x1F2023),
+                active: hex(0x26282B),
+                border: hex(0x232528),
+                rule: hex(0x232528),
+                control: hex(0x6E7278),
+                text: hex(0xF4F4F5),
+                muted: hex(0xA7ABB1),
+                faint: hex(0x8F939A),
+                accent: hex(0xC1C8D2),
+                accent_hover: hex(0xDDE1E7),
+                accent_tint: hex(0x1F2125),
+                accent_text: hex(0xC1C8D2),
+                on_accent: hex(0x17191D),
+                neutral_tint: hex(0x1F2023),
+                grid: hex(0x212225),
+                chart_reference: hex(0x676C74),
+                chart_secondary: hex(0x515967),
+                shadow_ink: hex(0x000000),
+                color_theme: theme,
+                ..base
+            },
+        }
+    }
+
+    /// Primary buttons and focus rings: Ocean in Midnight (ocean.css; a solid
+    /// fill where the web has its Pearl gradient), the accent otherwise.
+    /// White reads 5.6:1 on Ocean.
+    pub fn primary(&self) -> PressColors {
+        if self.web_cards && self.color_theme == ColorTheme::Midnight {
+            PressColors { fill: hex(OCEAN), hover: hex(0x0A78B3), down: hex(DEEP_OCEAN), ink: hex(0xFFFFFF), ring: hex(OCEAN) }
+        } else {
+            PressColors {
+                fill: self.accent,
+                hover: self.accent_hover,
+                down: crate::ui::kit::interact::mix(self.accent_hover, self.shadow_ink, 0.12),
+                ink: self.on_accent,
+                ring: self.accent,
+            }
+        }
+    }
+
     /// Available interest's amount (`--soft-pos`, clean.css:33, :73); plain
     /// ink on the signed-out screens.
     pub fn soft_positive(&self) -> Hsla {
@@ -135,7 +281,14 @@ impl Palette {
 
     /// The business's initials square (`--mark-bg`, clean.css:25, :65).
     pub(super) fn mark_tile(&self) -> Hsla {
-        if self.dark { hex(0x1B4A3D) } else { hex(0x0F3329) }
+        match (self.color_theme, self.dark) {
+            (ColorTheme::Emerald, false) => hex(0x0F3329),
+            (ColorTheme::Emerald, true) => hex(0x1B4A3D),
+            (ColorTheme::Midnight, false) => hex(0x101D35),
+            (ColorTheme::Midnight, true) => hex(0x1E2F4A),
+            (ColorTheme::Graphite, false) => hex(0x17191D),
+            (ColorTheme::Graphite, true) => hex(0x2E3238),
+        }
     }
 
     /// Cards, figure cards and the six small cards (24px; the clean look's
@@ -318,6 +471,98 @@ mod tests {
         }
     }
 
+    // palettes.css at the web's v2/references 1ef8bec: Midnight and Graphite's
+    // own colors in the order of `tokens`, ground to shadow_ink; statuses are
+    // Emerald's. (surface, surface_top in light stay white.)
+    fn theme_tokens(theme: ColorTheme, dark: bool) -> [(&'static str, u32); 22] {
+        let v: [u32; 22] = match (theme, dark) {
+            (ColorTheme::Midnight, false) => [
+                0xEEF1F5, 0xFFFFFF, 0xFFFFFF, 0xF2F4F8, 0xEDF1F6, 0xE2E8F0, 0xE0E6EE, 0xEDF0F5, 0x7D8AA0, 0x0F1A2E, 0x485569, 0x5B6779,
+                0x101D35, 0x0A1426, 0xE3E9F3, 0x30496D, 0xFFFFFF, 0xEDF0F5, 0xEDF0F5, 0x8695AB, 0x4A6890, 0x101D35,
+            ],
+            (ColorTheme::Midnight, true) => [
+                0x0E1012, 0x151618, 0x18191C, 0x1C1E21, 0x202226, 0x272A2E, 0x232529, 0x232529, 0x6B7480, 0xF3F5F8, 0xA3ABB7, 0x8D96A3,
+                0xA8BCD8, 0xC6D3E6, 0x1B2230, 0xA8BCD8, 0x101D35, 0x1F2329, 0x20252B, 0x5F6F87, 0x4A6890, 0x000000,
+            ],
+            (ColorTheme::Graphite, false) => [
+                0xF1F2F4, 0xFFFFFF, 0xFFFFFF, 0xF3F4F6, 0xEEF0F2, 0xE5E7EB, 0xE2E4E8, 0xEEF0F2, 0x868C96, 0x16181C, 0x4D535C, 0x60666F,
+                0x17191D, 0x0D0E10, 0xE8EAED, 0x515967, 0xFFFFFF, 0xEEF0F2, 0xEEF0F2, 0x8E949D, 0x515967, 0x17191D,
+            ],
+            (ColorTheme::Graphite, true) => [
+                0x0E1012, 0x141517, 0x17181B, 0x1B1C1F, 0x1F2023, 0x26282B, 0x232528, 0x232528, 0x6E7278, 0xF4F4F5, 0xA7ABB1, 0x8F939A,
+                0xC1C8D2, 0xDDE1E7, 0x1F2125, 0xC1C8D2, 0x17191D, 0x1F2023, 0x212225, 0x676C74, 0x515967, 0x000000,
+            ],
+            (ColorTheme::Emerald, _) => unreachable!(),
+        };
+        let names = [
+            "ground",
+            "surface",
+            "surface_top",
+            "raised",
+            "hover",
+            "active",
+            "border",
+            "rule",
+            "control",
+            "text",
+            "muted",
+            "faint",
+            "accent",
+            "accent_hover",
+            "accent_tint",
+            "accent_text",
+            "on_accent",
+            "neutral_tint",
+            "grid",
+            "chart_reference",
+            "chart_secondary",
+            "shadow_ink",
+        ];
+        std::array::from_fn(|i| (names[i], v[i]))
+    }
+
+    #[test]
+    fn midnight_and_graphite_are_the_webs_and_keep_every_status_color() {
+        for theme in [ColorTheme::Midnight, ColorTheme::Graphite] {
+            for dark in [false, true] {
+                let p = Palette::web(theme, dark);
+                let emerald = Palette::web(ColorTheme::Emerald, dark);
+                let got: std::collections::HashMap<_, _> = tokens(&p).into_iter().collect();
+                for (name, v) in theme_tokens(theme, dark) {
+                    assert_eq!(got[name], hex(v), "{} {} {name}", theme.key(), if dark { "dark" } else { "light" });
+                }
+                // Money and statuses never change with the theme.
+                let mine: Vec<_> = tokens(&p).into_iter().filter(|(n, _)| !theme_tokens(theme, dark).iter().any(|(m, _)| m == n)).collect();
+                let theirs: Vec<_> =
+                    tokens(&emerald).into_iter().filter(|(n, _)| !theme_tokens(theme, dark).iter().any(|(m, _)| m == n)).collect();
+                assert_eq!(mine, theirs);
+                assert!(mine.iter().any(|(n, _)| *n == "positive") && mine.iter().any(|(n, _)| *n == "st_later"));
+                assert_eq!((p.dark, p.web_cards, p.color_theme), (dark, true, theme));
+                assert_eq!(p.soft_positive(), emerald.soft_positive());
+            }
+        }
+        // Emerald is the web's first palettes, unchanged.
+        same(&Palette::web(ColorTheme::Emerald, false), &PWA_LIGHT);
+        same(&Palette::web(ColorTheme::Emerald, true), &PWA_DARK);
+    }
+
+    #[test]
+    fn midnight_is_the_default_and_presses_in_ocean() {
+        let p = Palette::for_choice(ColorTheme::default(), ThemePref::Light);
+        assert_eq!(p.color_theme, ColorTheme::Midnight);
+        for dark in [false, true] {
+            let c = Palette::web(ColorTheme::Midnight, dark).primary();
+            assert_eq!((c.fill, c.down, c.ring, c.ink), (hex(OCEAN), hex(DEEP_OCEAN), hex(OCEAN), hex(0xFFFFFF)));
+            // Emerald and Graphite press in their accent.
+            for theme in [ColorTheme::Emerald, ColorTheme::Graphite] {
+                let p = Palette::web(theme, dark);
+                assert_eq!((p.primary().fill, p.primary().ink), (p.accent, p.on_accent));
+            }
+        }
+        // The signed-out screens keep their own buttons.
+        assert_eq!(Palette::signed_out(false).primary().fill, Palette::signed_out(false).accent);
+    }
+
     #[test]
     fn the_light_dark_choice_picks_the_web_set() {
         same(&Palette::for_pref(ThemePref::Light), &PWA_LIGHT);
@@ -372,7 +617,8 @@ mod tests {
 
     #[test]
     fn the_open_section_pill_reads_in_every_look() {
-        for p in [Palette::light(), Palette::dark(), Palette::signed_out(false), Palette::signed_out(true)] {
+        let themes = ColorTheme::ALL.into_iter().flat_map(|t| [Palette::web(t, false), Palette::web(t, true)]);
+        for p in themes.chain([Palette::signed_out(false), Palette::signed_out(true)]) {
             let h = p.hero();
             let c = contrast(h.pill_ink, h.pill);
             assert!(c >= 4.5, "pill words ({}, web {}): {c:.2}", if p.dark { "dark" } else { "light" }, p.web_cards);
@@ -393,8 +639,9 @@ mod tests {
     #[test]
     fn the_words_read_on_every_ground_and_surface_they_sit_on() {
         let mut low = Vec::new();
-        for p in [Palette::light(), Palette::dark()] {
-            let mode = if p.dark { "dark" } else { "light" };
+        let all = ColorTheme::ALL.into_iter().flat_map(|t| [Palette::web(t, false), Palette::web(t, true)]);
+        for p in all {
+            let mode = format!("{} {}", p.color_theme.key(), if p.dark { "dark" } else { "light" });
             let words = [
                 ("text", p.text),
                 ("muted", p.muted),
@@ -426,6 +673,11 @@ mod tests {
             }
             let c = contrast(p.on_accent, p.accent);
             assert!(c >= 4.5, "{mode} on_accent on accent: {c:.2}");
+            let press = p.primary();
+            for under in [press.fill, press.hover, press.down] {
+                let c = contrast(press.ink, under);
+                assert!(c >= 4.5, "{mode} primary button words: {c:.2}");
+            }
         }
         assert!(low.is_empty(), "under 4.5:1: {low:#?}");
     }

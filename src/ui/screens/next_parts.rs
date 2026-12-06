@@ -217,9 +217,9 @@ pub(crate) fn empty_line(p: &Palette, glyph: &'static str, words: String) -> Any
         .into_any_element()
 }
 
-/// The dark Emerald pill button (`.cl-btn.dark`): white words on Deep Emerald.
+/// The dark pill button (`.cl-btn.dark`): white words on the brand (Ocean in Midnight).
 pub(crate) fn emerald_button(p: &Palette, id: impl Into<ElementId>, icon: Option<&'static str>, label: &str, small: bool) -> Stateful<Div> {
-    let (from, to) = p.emerald_button();
+    let (from, to) = p.pill_button();
     let ink = p.fab().ink;
     h_flex()
         .id(id)

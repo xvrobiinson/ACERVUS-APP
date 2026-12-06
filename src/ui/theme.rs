@@ -6,12 +6,13 @@
 
 use gpui_kit::*;
 
-use crate::services::settings::ThemePref;
+use crate::services::settings::{ColorTheme, ThemePref};
 
 mod frame;
 mod web;
 
 pub use frame::{FabColors, HeadColors, PageColors, SideColors, SwitchColors};
+pub use web::PressColors;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -82,6 +83,11 @@ pub struct Palette {
     /// marks): every signed-in palette. `false` only for the signed-out
     /// screens, which keep the clean look's shadows (V1, 0.16.2).
     pub web_cards: bool,
+    /// The colour theme these colors are (Midnight, Emerald, Graphite): the
+    /// brand spots and the Ocean on things you press follow it
+    /// (`theme/frame.rs`, `Palette::primary`). Emerald for the signed-out
+    /// screens and the clean look's base.
+    pub color_theme: ColorTheme,
     pub dark: bool,
 }
 
@@ -232,7 +238,11 @@ impl Palette {
             good: self.positive,
             mark: if self.web_cards { self.mark_tile() } else { self.text },
             mark_ink: match (self.web_cards, self.dark) {
-                (true, _) => hex(0xF5F5F0),
+                (true, _) => match self.color_theme {
+                    ColorTheme::Emerald => hex(0xF5F5F0),
+                    ColorTheme::Midnight => hex(0xF5F6F8),
+                    ColorTheme::Graphite => hex(0xF5F5F6),
+                },
                 (false, true) => hex(0x15181B),
                 (false, false) => hex(0xFFFFFF),
             },
@@ -299,6 +309,7 @@ impl Palette {
             splash: SplashColors::light(),
             wash: None,
             web_cards: false,
+            color_theme: ColorTheme::Emerald,
             dark: false,
         }
     }
@@ -356,6 +367,7 @@ impl Palette {
             splash: SplashColors::dark(),
             wash: None,
             web_cards: false,
+            color_theme: ColorTheme::Emerald,
             dark: true,
         }
     }
@@ -421,12 +433,15 @@ impl Palette {
         }
     }
 
+    /// Emerald in light or dark (the web's first palettes).
     pub fn for_pref(pref: ThemePref) -> Self {
+        Self::for_choice(ColorTheme::Emerald, pref)
+    }
+
+    /// The colour theme in light or dark.
+    pub fn for_choice(theme: ColorTheme, pref: ThemePref) -> Self {
         // Auto is resolved before it gets here (`apply`); unresolved, it is light.
-        match pref {
-            ThemePref::Light | ThemePref::System => Self::light(),
-            ThemePref::Dark => Self::dark(),
-        }
+        Self::web(theme, pref == ThemePref::Dark)
     }
 }
 
@@ -711,7 +726,7 @@ pub fn tabular() -> FontFeatures {
 
 /// Loads bundled fonts and pushes the palette into GPUI Component's theme so
 /// inputs, menus and dialogs match the app.
-pub fn install(pref: ThemePref, cx: &mut App) {
+pub fn install(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
     let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
         // The hero's big thin figures (2026-11-06).
         std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Light.ttf")),
@@ -725,7 +740,7 @@ pub fn install(pref: ThemePref, cx: &mut App) {
         log::warn!("could not load bundled fonts: {e}");
     }
     cx.set_reduce_motion(motion::system_reduces_motion());
-    apply(pref, cx);
+    apply(pref, theme, cx);
 }
 
 /// Whether Windows itself is showing dark apps.
@@ -733,9 +748,11 @@ pub fn system_dark(cx: &App) -> bool {
     matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
 }
 
-pub fn apply(pref: ThemePref, cx: &mut App) {
+/// Light, dark or Auto (this PC's) in the colour theme (the account's).
+pub fn apply(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
-    let p = Palette::for_pref(pref.resolved(system_dark(cx)));
+    let p = Palette::for_choice(theme, pref.resolved(system_dark(cx)));
+    let press = p.primary();
     cx.set_global(p);
     Theme::change(if p.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     // `Theme::update` reconciles the semantic tokens components read with
@@ -762,7 +779,7 @@ pub fn apply(pref: ThemePref, cx: &mut App) {
         c.foreground = p.text;
         c.border = p.border;
         c.input = p.control;
-        c.ring = p.accent;
+        c.ring = press.ring;
         c.caret = p.accent;
         c.selection = {
             let mut s = p.accent;
@@ -773,14 +790,14 @@ pub fn apply(pref: ThemePref, cx: &mut App) {
         c.muted_foreground = p.muted;
         c.accent = p.hover;
         c.accent_foreground = p.text;
-        c.primary = p.accent;
-        c.primary_hover = p.accent_hover;
-        c.primary_active = p.accent_hover;
-        c.primary_foreground = p.on_accent;
-        c.button_primary = p.accent;
-        c.button_primary_hover = p.accent_hover;
-        c.button_primary_active = p.accent_hover;
-        c.button_primary_foreground = p.on_accent;
+        c.primary = press.fill;
+        c.primary_hover = press.hover;
+        c.primary_active = press.down;
+        c.primary_foreground = press.ink;
+        c.button_primary = press.fill;
+        c.button_primary_hover = press.hover;
+        c.button_primary_active = press.down;
+        c.button_primary_foreground = press.ink;
         c.secondary = p.surface;
         c.secondary_hover = p.hover;
         c.secondary_active = p.active;

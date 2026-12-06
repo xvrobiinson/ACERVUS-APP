@@ -72,6 +72,87 @@ impl ThemePref {
     }
 }
 
+/// The colour theme (the web's Appearance Studio, owner 2026-11-30; Visual
+/// Evolution Q01): Midnight is Acervus's own and the default, Emerald and
+/// Graphite are the person's to pick. It follows the person: kept with their
+/// account as `palette` (`app::prefs`), this PC keeping a copy. Light, dark
+/// or Auto stays this PC's own (`ThemePref`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ColorTheme {
+    #[default]
+    Midnight,
+    Emerald,
+    Graphite,
+}
+
+impl ColorTheme {
+    pub const ALL: [ColorTheme; 3] = [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite];
+
+    /// The name stored here and sent to the account (the web's `Palette`).
+    pub fn key(self) -> &'static str {
+        match self {
+            ColorTheme::Midnight => "midnight",
+            ColorTheme::Emerald => "emerald",
+            ColorTheme::Graphite => "graphite",
+        }
+    }
+
+    /// A stored or sent name; anything else is none.
+    pub fn from_key(v: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == v)
+    }
+
+    /// Proper names, the same in every language.
+    pub fn name(self) -> &'static str {
+        match self {
+            ColorTheme::Midnight => "Midnight",
+            ColorTheme::Emerald => "Emerald",
+            ColorTheme::Graphite => "Graphite",
+        }
+    }
+}
+
+/// The one-time note on the Overview when Acervus turns Midnight (the web's
+/// D12, `src/lib/midnight-note.ts`): not decided yet, retired for someone new
+/// (who never had Emerald), or seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MidnightNote {
+    #[default]
+    Undecided,
+    New,
+    Seen,
+}
+
+impl MidnightNote {
+    pub fn key(self) -> &'static str {
+        match self {
+            MidnightNote::Undecided => "",
+            MidnightNote::New => "new",
+            MidnightNote::Seen => "seen",
+        }
+    }
+
+    /// On the Overview's first view this session: whether to show the note
+    /// now, and what to keep. Shown once to someone who used Acervus before
+    /// (their tour finished or skipped, `tour_settled`) and still has
+    /// Midnight; someone new is marked so, and never sees it.
+    pub fn due(self, tour_settled: bool, theme: ColorTheme) -> (bool, Option<MidnightNote>) {
+        match self {
+            MidnightNote::Undecided if !tour_settled => (false, Some(MidnightNote::New)),
+            MidnightNote::Undecided => (theme == ColorTheme::Midnight, None),
+            _ => (false, None),
+        }
+    }
+
+    fn from_key(v: &str) -> Self {
+        match v {
+            "new" => MidnightNote::New,
+            "seen" => MidnightNote::Seen,
+            _ => MidnightNote::Undecided,
+        }
+    }
+}
+
 /// A payment receipt: the full schedule and history, or what was paid and
 /// the next payment (2026-11-09, each business picks; synced as
 /// `receiptFormat`).
@@ -361,6 +442,10 @@ pub struct Settings {
     /// (this PC's own; V2 slice 5): one of [`PRIVACY_MINUTES`], 0 is off.
     pub privacy_minutes: u8,
     pub theme: ThemePref,
+    /// The colour theme, this PC's copy of the account's ([`ColorTheme`]).
+    pub color_theme: ColorTheme,
+    /// Whether the one-time Midnight note was shown here ([`MidnightNote`]).
+    pub midnight_note: MidnightNote,
     pub chart_range: ChartRange,
     pub show_interest_line: bool,
     /// What the Overview shows and in what order (this PC's own).
@@ -413,6 +498,8 @@ impl Default for Settings {
             receipt_paper: Paper::Letter,
             privacy_minutes: DEFAULT_PRIVACY_MINUTES,
             theme: ThemePref::Light,
+            color_theme: ColorTheme::Midnight,
+            midnight_note: MidnightNote::Undecided,
             chart_range: ChartRange::SixMonths,
             show_interest_line: true,
             overview_layout: OverviewLayout::default(),
@@ -430,6 +517,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Takes this PC's look from another business's copy (`swap_store`):
+    /// light, dark or Auto, the colour theme and the Midnight note.
+    pub fn carry_look(&mut self, from: &Settings) {
+        self.theme = from.theme;
+        self.color_theme = from.color_theme;
+        self.midnight_note = from.midnight_note;
+    }
+
     pub fn from_map(m: &HashMap<String, String>) -> Self {
         let d = Settings::default();
         let get = |k: &str| m.get(k).map(String::as_str);
@@ -479,6 +574,9 @@ impl Settings {
                 Some("system") => ThemePref::System,
                 _ => ThemePref::Light,
             },
+            // Nothing saved yet (every PC before Visual Evolution) is Midnight, the default.
+            color_theme: get("palette").and_then(ColorTheme::from_key).unwrap_or_default(),
+            midnight_note: get("midnight_note").map(MidnightNote::from_key).unwrap_or_default(),
             chart_range: get("chart_range").map(ChartRange::from_key).unwrap_or(d.chart_range),
             show_interest_line: flag("show_interest_line", d.show_interest_line),
             overview_layout: get("overview_layout2").map(OverviewLayout::from_key).unwrap_or_default(),
@@ -522,6 +620,8 @@ impl Settings {
             ("receipt_paper", self.receipt_paper.key().into()),
             ("privacy_minutes", self.privacy_minutes.to_string()),
             ("theme", self.theme.key().into()),
+            ("palette", self.color_theme.key().into()),
+            ("midnight_note", self.midnight_note.key().into()),
             ("chart_range", self.chart_range.key().into()),
             ("show_interest_line", b(self.show_interest_line)),
             // "2": the clean look's blocks (2026-11-09) start everyone on its arrangement.
@@ -581,6 +681,58 @@ mod tests {
         }
         assert_eq!(stored("sepia"), ThemePref::Light);
         assert_eq!(Settings::from_map(&HashMap::new()).theme, ThemePref::Light);
+    }
+
+    /// The colour theme and the Midnight note are saved for this PC and read
+    /// back; nothing saved, or a name not offered, is Midnight, undecided.
+    #[test]
+    fn the_colour_theme_is_saved_and_starts_at_midnight() {
+        for theme in ColorTheme::ALL {
+            let pairs = Settings { color_theme: theme, ..Settings::default() }.to_pairs();
+            let map: HashMap<String, String> = pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            assert_eq!(Settings::from_map(&map).color_theme, theme);
+        }
+        let read = |k: &str, v: &str| Settings::from_map(&HashMap::from([(k.to_string(), v.to_string())]));
+        assert_eq!(read("palette", "sepia").color_theme, ColorTheme::Midnight);
+        assert_eq!(Settings::from_map(&HashMap::new()).color_theme, ColorTheme::Midnight);
+        for note in [MidnightNote::Undecided, MidnightNote::New, MidnightNote::Seen] {
+            assert_eq!(read("midnight_note", note.key()).midnight_note, note);
+        }
+        assert_eq!(read("midnight_note", "later").midnight_note, MidnightNote::Undecided);
+        // The web's names, sent to the account as they are.
+        assert_eq!(ColorTheme::ALL.map(ColorTheme::key), ["midnight", "emerald", "graphite"]);
+        assert_eq!(ColorTheme::from_key("emerald"), Some(ColorTheme::Emerald));
+    }
+
+    #[test]
+    fn a_business_copy_takes_this_pcs_look_and_nothing_else() {
+        let from = Settings {
+            theme: ThemePref::Dark,
+            color_theme: ColorTheme::Graphite,
+            midnight_note: MidnightNote::Seen,
+            receipt_name: "A".into(),
+            tour: "done:1".into(),
+            ..Settings::default()
+        };
+        let mut s = Settings { receipt_name: "B".into(), ..Settings::default() };
+        s.carry_look(&from);
+        assert_eq!((s.theme, s.color_theme, s.midnight_note), (ThemePref::Dark, ColorTheme::Graphite, MidnightNote::Seen));
+        assert_eq!((s.receipt_name.as_str(), s.tour.as_str()), ("B", ""));
+    }
+
+    // The web's midnight-note.test.ts rules.
+    #[test]
+    fn the_midnight_note_is_for_people_who_had_emerald_and_shows_once() {
+        use ColorTheme::*;
+        // Someone new (tour not settled) is marked and never sees it.
+        assert_eq!(MidnightNote::Undecided.due(false, Midnight), (false, Some(MidnightNote::New)));
+        // Someone who used Acervus before sees it while on Midnight only.
+        assert_eq!(MidnightNote::Undecided.due(true, Midnight), (true, None));
+        assert_eq!(MidnightNote::Undecided.due(true, Emerald), (false, None));
+        // Decided once: never again.
+        for n in [MidnightNote::New, MidnightNote::Seen] {
+            assert_eq!(n.due(true, Midnight), (false, None));
+        }
     }
 
     #[test]

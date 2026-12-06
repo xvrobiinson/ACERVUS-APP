@@ -106,13 +106,11 @@ struct Colors {
 
 fn colors(p: &Palette, kind: ButtonKind) -> Colors {
     match kind {
-        ButtonKind::Primary => Colors {
-            rest: p.accent,
-            hover: p.accent_hover,
-            press: mix(p.accent_hover, p.shadow_ink, 0.12),
-            ink: p.on_accent,
-            edge: p.accent,
-        },
+        ButtonKind::Primary => {
+            // Ocean in Midnight, the accent otherwise (`Palette::primary`).
+            let c = p.primary();
+            Colors { rest: c.fill, hover: c.hover, press: c.down, ink: c.ink, edge: c.fill }
+        }
         ButtonKind::Secondary => Colors { rest: p.surface, hover: p.hover, press: p.active, ink: p.text, edge: p.control },
         ButtonKind::Ghost => Colors { rest: faded(p.hover, 0.0), hover: p.hover, press: p.active, ink: p.text, edge: faded(p.hover, 0.0) },
         ButtonKind::DangerGhost => Colors {
@@ -138,7 +136,7 @@ fn depth(p: &Palette, kind: ButtonKind) -> Vec<BoxShadow> {
     let contact = |a: f32| BoxShadow::new(px(0.), px(1.), faded(p.shadow_ink, a * p.shadow_gain)).blur_radius(px(2.));
     match kind {
         ButtonKind::Primary | ButtonKind::Danger => {
-            let glow = if kind == ButtonKind::Primary { p.accent } else { p.negative };
+            let glow = if kind == ButtonKind::Primary { p.primary().fill } else { p.negative };
             vec![
                 contact(0.10),
                 BoxShadow::new(px(0.), px(6.), faded(glow, 0.45)).blur_radius(px(14.)).spread_radius(px(-6.)),
@@ -152,7 +150,7 @@ fn depth(p: &Palette, kind: ButtonKind) -> Vec<BoxShadow> {
 
 /// The focus ring, outside the button's edge.
 fn ring(p: &Palette) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.), px(0.), faded(p.accent, 0.35)).spread_radius(px(3.))]
+    vec![BoxShadow::new(px(0.), px(0.), faded(p.primary().ring, 0.35)).spread_radius(px(3.))]
 }
 
 #[derive(IntoElement)]
@@ -345,7 +343,7 @@ impl RenderOnce for Button {
                     .cursor_pointer()
                     .on_hover(on_hover)
                     .active(move |s| s.bg(c.press).top(px(1.)))
-                    .focus_visible(move |s| s.border_color(p.accent).shadow(focus_shadows))
+                    .focus_visible(move |s| s.border_color(p.primary().ring).shadow(focus_shadows))
             })
             .when(self.disabled, |d| d.opacity(0.5))
             .when_some(self.tooltip.filter(|_| !self.loading), |d, tip| d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)))

@@ -1,7 +1,86 @@
 //! The web app's frame and Overview colors (with `web.rs`). Every value is the
 //! web's, read from the files named on each set (Acervus-PWA-app at bc2c1d4).
+//! The brand spots follow the colour theme (`Brand`, the web's `--brand-*`
+//! in palettes.css); Midnight's rail circle and + are Ocean (ocean.css).
 
+use super::web::{ABYSS, DEEP_OCEAN, OCEAN};
 use super::*;
+
+/// One colour theme's brand spots (palettes.css `--brand-*`, `--m1`).
+struct Brand {
+    /// `--brand-base`, `--brand-light` (the brand on dark), `--brand-soft`, `--brand-on-deep`.
+    base: u32,
+    light: u32,
+    soft: u32,
+    on_deep: u32,
+    /// `--brand-deep`'s three stops.
+    deep: [u32; 3],
+    /// `--brand-btn` and `--brand-seal` (top, bottom).
+    btn: (u32, u32),
+    /// `--brand-fab` (Midnight's + is Ocean instead).
+    fab: (u32, u32),
+    fab_shadow: u32,
+    side_shadow: u32,
+    /// `--brand-past` and `--brand-faint`, (light, dark).
+    past: (u32, u32),
+    faint: (u32, u32),
+    /// `--m1`: the second series and the paid-back bar.
+    m1: u32,
+    /// The rail: (light, dark) ground and its icons.
+    side_bg: (u32, u32),
+    side_ink: u32,
+}
+
+const EMERALD: Brand = Brand {
+    base: 0x0F3329,
+    light: 0xA3E9C9,
+    soft: 0xB9D6CB,
+    on_deep: 0xCFE3DA,
+    deep: [0x0D2C24, 0x11392F, 0x174A3C],
+    btn: (0x1D5243, 0x0F3329),
+    fab: (0x1E5B4E, 0x10362D),
+    fab_shadow: 0x0A2B23,
+    side_shadow: 0x061E18,
+    past: (0xCFE5DA, 0x2B3A35),
+    faint: (0x8FB3A5, 0x5F8A79),
+    m1: 0x2A8C6E,
+    side_bg: (0x0F3329, 0x0D2A22),
+    side_ink: 0xB7CDC5,
+};
+
+const MIDNIGHT: Brand = Brand {
+    base: 0x101D35,
+    light: 0xA8BCD8,
+    soft: 0xB9C6D8,
+    on_deep: 0xCDD8E8,
+    deep: [0x0C1628, 0x101D35, 0x1C2E4D],
+    btn: (0x2A3F61, 0x101D35),
+    fab: (0x2A3F61, 0x101D35),
+    fab_shadow: 0x0A1428,
+    side_shadow: 0x060E1E,
+    past: (0xD3DCEA, 0x262E3A),
+    faint: (0x8695AB, 0x5F6F87),
+    m1: 0x4A6890,
+    side_bg: (0x101D35, 0x0C1729),
+    side_ink: 0xB9C6D8,
+};
+
+const GRAPHITE: Brand = Brand {
+    base: 0x17191D,
+    light: 0xC1C8D2,
+    soft: 0xC1C8D2,
+    on_deep: 0xD5DAE1,
+    deep: [0x111214, 0x17191D, 0x2A2E35],
+    btn: (0x3A3F48, 0x17191D),
+    fab: (0x3A3F48, 0x17191D),
+    fab_shadow: 0x0A0A0C,
+    side_shadow: 0x08080A,
+    past: (0xD9DCE1, 0x2C2E32),
+    faint: (0x8E949D, 0x676C74),
+    m1: 0x515967,
+    side_bg: (0x17191D, 0x111214),
+    side_ink: 0xC1C8D2,
+};
 
 /// The floating rail (`--side-*`, clean.css:32, :52, :72; side-nav.css).
 #[derive(Clone, Copy)]
@@ -114,27 +193,46 @@ pub struct PageColors {
 }
 
 impl Palette {
+    fn brand(&self) -> &'static Brand {
+        match self.color_theme {
+            ColorTheme::Midnight => &MIDNIGHT,
+            ColorTheme::Emerald => &EMERALD,
+            ColorTheme::Graphite => &GRAPHITE,
+        }
+    }
+
+    /// The brand as ink: its base in light, its light shade in dark.
+    fn brand_ink(&self) -> Hsla {
+        let b = self.brand();
+        hex(if self.dark { b.light } else { b.base })
+    }
+
     pub fn pages(&self) -> PageColors {
         let d = self.dark;
+        let b = self.brand();
+        let pick = |(l, k): (u32, u32)| hex(if d { k } else { l });
         PageColors {
-            cover: hex(0x0F3329),
+            cover: hex(b.base),
             face_from: hex(0xFFFFFF),
             face_to: hex(0xEEEEEA),
             face_ink: hex(0x1F2A26),
-            bar: if d { hex(0xA3E9C9) } else { hex(0x0F3329) },
-            bar_past: if d { hex(0x2B3A35) } else { hex(0xCFE5DA) },
-            bar_due: if d { hex(0x5F8A79) } else { hex(0x8FB3A5) },
+            bar: self.brand_ink(),
+            bar_past: pick(b.past),
+            bar_due: pick(b.faint),
+            // "All on time" is a status: green in every theme.
             ok_bg: if d { hexa(0xA3E9C9, 0.12) } else { hex(0xE1F2EA) },
             ok_ink: if d { hex(0xA3E9C9) } else { hex(0x1F6B52) },
-            cash_from: hex(0x0D2C24),
-            cash_mid: hex(0x11392F),
-            cash_to: hex(0x174A3C),
-            cash_label: hex(0xB9D6CB),
-            cash_line: hex(0xCFE3DA),
+            cash_from: hex(b.deep[0]),
+            cash_mid: hex(b.deep[1]),
+            cash_to: hex(b.deep[2]),
+            cash_label: hex(b.soft),
+            cash_line: hex(b.on_deep),
+            // Money in and a gain are green in every theme (portfolio-page.css
+            // `.pg-kpi.lead b.pos`); the money-out bars are the brand.
             flow_in: if d { hex(0x4ADE80) } else { hex(0x1F7A5C) },
-            flow_out: if d { hex(0xA3E9C9) } else { hex(0x0F3329) },
+            flow_out: self.brand_ink(),
             gain: if d { hex(0xA3E9C9) } else { hex(0x1F6B52) },
-            paid_back: hex(0x2A8C6E),
+            paid_back: hex(b.m1),
         }
     }
 
@@ -177,15 +275,22 @@ impl Palette {
     }
 
     pub fn side(&self) -> SideColors {
+        let b = self.brand();
+        // The open section's circle: Ocean with white in Midnight, else the
+        // brand's light shade with its base.
+        let (on_bg, on_ink, ring, glow) = match self.color_theme {
+            ColorTheme::Midnight => (hex(OCEAN), hex(0xFFFFFF), hexa(OCEAN, 0.35), hexa(OCEAN, 0.45)),
+            _ => (hex(b.light), hex(b.base), hexa(b.light, 0.22), hexa(b.light, 0.40)),
+        };
         SideColors {
-            bg: if self.dark { hex(0x0D2A22) } else { hex(0x0F3329) },
-            ink: hex(0xB7CDC5),
+            bg: hex(if self.dark { b.side_bg.1 } else { b.side_bg.0 }),
+            ink: hex(b.side_ink),
             hover: hexa(0xFFFFFF, 0.08),
-            on_bg: hex(0xA3E9C9),
-            on_ink: hex(0x0F3329),
-            ring: hexa(0xA3E9C9, 0.22),
-            glow: hexa(0xA3E9C9, 0.40),
-            shadow: if self.dark { hexa(0x000000, 0.7) } else { hexa(0x061E18, 0.55) },
+            on_bg,
+            on_ink,
+            ring,
+            glow,
+            shadow: if self.dark { hexa(0x000000, 0.7) } else { hexa(b.side_shadow, 0.55) },
             alert: hex(0xF87171),
             waiting: hex(0xE9B35C),
             tip_bg: self.text,
@@ -194,6 +299,15 @@ impl Palette {
     }
 
     pub fn head(&self) -> HeadColors {
+        let h = self.emerald_head();
+        if self.color_theme == ColorTheme::Emerald {
+            return h;
+        }
+        // Midnight and Graphite: the web's flat card (`.ov-head.light`, the surface).
+        HeadColors { from: self.surface, mid: self.surface, to: self.surface, ..h }
+    }
+
+    fn emerald_head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
                 from: hex(0x1B1F1D),
@@ -202,8 +316,8 @@ impl Palette {
                 to: hex(0x13201B),
                 angle: 115.,
                 name: hex(0xF2C6A6),
-                seal_from: hex(0x1D5243),
-                seal_to: hex(0x0F3329),
+                seal_from: hex(self.brand().btn.0),
+                seal_to: hex(self.brand().btn.1),
                 seal_ink: hex(0xF5F5F0),
                 logo_from: hex(0xFBFAF6),
                 logo_to: hex(0xECEBE4),
@@ -219,8 +333,8 @@ impl Palette {
                 to: hex(0xA8D9C7),
                 angle: 100.,
                 name: hex(0x9A5B33),
-                seal_from: hex(0x1D5243),
-                seal_to: hex(0x0F3329),
+                seal_from: hex(self.brand().btn.0),
+                seal_to: hex(self.brand().btn.1),
                 seal_ink: hex(0xF5F5F0),
                 logo_from: hex(0xFBFAF6),
                 logo_to: hex(0xECEBE4),
@@ -232,13 +346,25 @@ impl Palette {
     }
 
     pub fn fab(&self) -> FabColors {
+        let b = self.brand();
+        if self.color_theme == ColorTheme::Midnight {
+            // Ocean (ocean.css): darker in light, the brighter pearl in dark.
+            return FabColors {
+                from: if self.dark { hex(0x2A93CC) } else { hex(0x1D6F9F) },
+                to: if self.dark { hex(DEEP_OCEAN) } else { hex(ABYSS) },
+                ink: hex(0xFFFFFF),
+                shadow: if self.dark { hexa(0x000000, 0.5) } else { hexa(ABYSS, 0.55) },
+                ring: hexa(OCEAN, 0.20),
+                glow: hexa(OCEAN, 0.45),
+            };
+        }
         FabColors {
-            from: hex(0x1E5B4E),
-            to: hex(0x10362D),
+            from: hex(b.fab.0),
+            to: hex(b.fab.1),
             ink: hex(0xFFFFFF),
-            shadow: if self.dark { hexa(0x000000, 0.45) } else { hexa(0x0A2B23, 0.24) },
-            ring: hexa(0xA3E9C9, 0.30),
-            glow: hexa(0xA3E9C9, 0.55),
+            shadow: if self.dark { hexa(0x000000, 0.45) } else { hexa(b.fab_shadow, 0.24) },
+            ring: hexa(b.light, 0.30),
+            glow: hexa(b.light, 0.55),
         }
     }
 
@@ -246,10 +372,11 @@ impl Palette {
     /// Emerald with white in light, mint with Deep Emerald in dark. Returns
     /// (fill, day number, weekday, dot).
     pub fn week_today(&self) -> (Hsla, Hsla, Hsla, Hsla) {
+        let b = self.brand();
         if self.dark {
-            (hex(0xA3E9C9), hex(0x0F3329), hex(0x0F3329), hex(0x0F3329))
+            (hex(b.light), hex(b.base), hex(b.base), hex(b.base))
         } else {
-            (hex(0x0F3329), hex(0xFFFFFF), hex(0xB9D6CB), hex(0xA3E9C9))
+            (hex(b.base), hex(0xFFFFFF), hex(b.soft), hex(b.light))
         }
     }
 
@@ -261,12 +388,31 @@ impl Palette {
     /// The selected tab's underline in the Payments feed and the receipt
     /// button's fill (Deep Emerald; mint in dark).
     pub fn emerald(&self) -> Hsla {
-        if self.dark { hex(0xA3E9C9) } else { hex(0x0F3329) }
+        self.brand_ink()
     }
 
-    /// The receipt button's gradient (180deg, #1d5243 to #0f3329).
+    /// The receipt button's gradient (`--brand-btn`, 180deg).
     pub fn emerald_button(&self) -> (Hsla, Hsla) {
-        (hex(0x1D5243), hex(0x0F3329))
+        let b = self.brand();
+        (hex(b.btn.0), hex(b.btn.1))
+    }
+
+    /// A colour theme's little preview in Settings › Appearance (settings-page.css
+    /// `.pal-*`): its rail, its page and a dot of its color, the same in light and dark.
+    pub fn theme_chip(theme: ColorTheme) -> (Hsla, Hsla, Hsla) {
+        match theme {
+            ColorTheme::Midnight => (hex(0x101D35), hex(0xEEF1F5), hex(0x4A6890)),
+            ColorTheme::Emerald => (hex(0x0F3329), hex(0xEDF0EC), hex(0x1F8A66)),
+            ColorTheme::Graphite => (hex(0x17191D), hex(0xF1F2F4), hex(0x515967)),
+        }
+    }
+
+    /// The client page's dark pill buttons (`.cl-btn.dark`): Ocean's Pearl in
+    /// Midnight (ocean.css), the brand's button otherwise. The web's Pearl
+    /// starts at #1A7FB8 (4.4:1 under white words); two stops here, so it
+    /// starts at Ocean's hover, #0A78B3 (4.8:1).
+    pub fn pill_button(&self) -> (Hsla, Hsla) {
+        if self.color_theme == ColorTheme::Midnight { (hex(0x0A78B3), hex(DEEP_OCEAN)) } else { self.emerald_button() }
     }
 }
 
@@ -293,18 +439,57 @@ mod tests {
         assert_eq!([l.bg, d.bg, l.on_bg, l.ink], [hex(0x0F3329), hex(0x0D2A22), hex(0xA3E9C9), hex(0xB7CDC5)]);
     }
 
+    fn six() -> impl Iterator<Item = Palette> {
+        ColorTheme::ALL.into_iter().flat_map(|t| [Palette::web(t, false), Palette::web(t, true)])
+    }
+
     #[test]
     fn rail_icons_read_on_the_rail() {
-        for p in [Palette::light(), Palette::dark()] {
+        for p in six() {
             let s = p.side();
-            assert!(contrast(s.ink, s.bg) >= 4.5, "rail icons");
-            assert!(contrast(s.on_ink, s.on_bg) >= 4.5, "open section");
+            let name = format!("{} dark {}", p.color_theme.key(), p.dark);
+            assert!(contrast(s.ink, s.bg) >= 4.5, "rail icons, {name}");
+            assert!(contrast(s.on_ink, s.on_bg) >= 4.5, "open section, {name}");
+            // The + is a glyph, not words: 3:1 (WCAG 1.4.11) at its lightest
+            // corner (Midnight dark's #2A93CC, the web's own).
+            let f = p.fab();
+            assert!(contrast(f.ink, f.from) >= 3.0 && contrast(f.ink, f.to) >= 4.5, "the +, {name}");
+            // White words on the pill buttons.
+            let (a, b) = p.pill_button();
+            assert!(contrast(f.ink, a) >= 4.5 && contrast(f.ink, b) >= 4.5, "pill buttons, {name}");
+            // Today in the week strip.
+            let (fill, day, _, _) = p.week_today();
+            assert!(contrast(day, fill) >= 4.5, "today, {name}");
         }
     }
 
     #[test]
+    fn the_brand_spots_follow_the_colour_theme() {
+        let m = Palette::web(ColorTheme::Midnight, false);
+        assert_eq!([m.side().bg, m.side().on_bg, m.side().on_ink], [hex(0x101D35), hex(OCEAN), hex(0xFFFFFF)]);
+        assert_eq!(m.fab().to, hex(ABYSS));
+        assert_eq!(m.emerald_button(), (hex(0x2A3F61), hex(0x101D35)));
+        assert_eq!(m.pages().cover, hex(0x101D35));
+        assert_eq!(m.head().from, m.surface);
+        let g = Palette::web(ColorTheme::Graphite, true);
+        assert_eq!([g.side().bg, g.side().on_bg, g.side().on_ink], [hex(0x111214), hex(0xC1C8D2), hex(0x17191D)]);
+        assert_eq!(g.pages().paid_back, hex(0x515967));
+        // Emerald keeps the values it had.
+        let e = Palette::light();
+        assert_eq!(e.emerald_button(), (hex(0x1D5243), hex(0x0F3329)));
+        assert_eq!(e.pill_button(), e.emerald_button());
+        assert_eq!((e.pages().gain, e.pages().flow_out), (hex(0x1F6B52), hex(0x0F3329)));
+        assert_eq!(e.head().mid, hex(0xD6EDE2));
+        // Statuses and a gain are green in every theme.
+        assert_eq!(m.pages().ok_ink, e.pages().ok_ink);
+        assert_eq!((m.pages().gain, g.pages().gain), (e.pages().gain, Palette::dark().pages().gain));
+        assert_eq!(m.pill_button(), (hex(0x0A78B3), hex(DEEP_OCEAN)));
+        assert_eq!(m.feed_money(), e.feed_money());
+    }
+
+    #[test]
     fn feed_amounts_read_on_their_rows() {
-        for p in [Palette::light(), Palette::dark()] {
+        for p in six() {
             let (inflow, outflow) = p.feed_money();
             assert!(contrast(inflow, p.raised) >= 4.5);
             assert!(contrast(outflow, p.raised) >= 4.5);

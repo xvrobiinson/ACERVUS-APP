@@ -221,7 +221,7 @@ pub(crate) fn test_app(cx: &mut TestAppContext, store: crate::services::Store) -
     use std::rc::Rc;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::ui::theme::install(Default::default(), cx);
+        crate::ui::theme::install(Default::default(), Default::default(), cx);
         cx.set_reduce_motion(true);
     });
     let slot = Rc::new(RefCell::new(None));

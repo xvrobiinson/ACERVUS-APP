@@ -16,7 +16,7 @@ use super::next_parts::{card, page_head, tab, tabs_pill};
 use super::settings::SettingsPanel;
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
-use crate::services::settings::{ChartRange, ThemePref};
+use crate::services::settings::{ChartRange, ColorTheme, ThemePref};
 use crate::ui::components::{icon, sel};
 use crate::ui::kit::{Button, ListRow, ThemePill};
 use crate::ui::screens::role_label;
@@ -55,6 +55,42 @@ fn set_row(p: &Palette, first: bool, title: &str, hint: Option<&str>, control: i
                 .children(hint.map(|h| div().text_size(px(12.5)).text_color(p.muted).child(h.to_string()))),
         )
         .child(div().flex_none().child(control))
+}
+
+/// One colour theme to pick (`.pal-opt`): its preview and its name; the
+/// chosen one has the accent's edge.
+fn theme_option(p: &Palette, theme: ColorTheme, on: bool) -> Stateful<Div> {
+    let (rail, page, dot) = Palette::theme_chip(theme);
+    let mut edge = p.shadow_ink;
+    edge.a = 0.08;
+    let chip = h_flex()
+        .flex_none()
+        .w(px(34.))
+        .h(px(26.))
+        .rounded(px(7.))
+        .overflow_hidden()
+        .border_1()
+        .border_color(edge)
+        .child(div().w(px(9.)).h_full().bg(rail))
+        .child(h_flex().flex_1().h_full().justify_center().bg(page).child(div().size(px(8.)).rounded_full().bg(dot)));
+    h_flex()
+        .id(SharedString::from(format!("set-palette-{}", theme.key())))
+        .h(px(40.))
+        .pl(px(6.))
+        .pr(px(12.))
+        .gap(px(8.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(if on { p.accent } else { p.border })
+        .when(on, |d| d.shadow(vec![BoxShadow::new(px(0.), px(0.), p.accent).spread_radius(px(1.))]))
+        .bg(p.surface)
+        .cursor_pointer()
+        .hover(|s| s.bg(p.hover))
+        .text_size(px(13.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.text)
+        .child(chip)
+        .child(theme.name())
 }
 
 /// A card's title row with a rule under it (`.card-head`).
@@ -140,7 +176,7 @@ impl VzApp {
     /// follows Windows), then Windows' chart range and capital line (S-1).
     fn appearance_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
-        let (theme, range, line) = (s.theme, s.chart_range, s.show_interest_line);
+        let (theme, range, line, colors) = (s.theme, s.chart_range, s.show_interest_line, s.color_theme);
         let dark = p.dark;
         let switch = ThemePill::new(
             "set-dark",
@@ -157,6 +193,18 @@ impl VzApp {
             .child(pick("set-theme-auto", ThemePref::System, t("Auto", "Auto"), cx))
             .child(pick("set-theme-light", ThemePref::Light, t("Light", "Claro"), cx))
             .child(pick("set-theme-dark", ThemePref::Dark, t("Dark", "Oscuro"), cx));
+        let palettes = h_flex().gap(px(8.)).children(
+            ColorTheme::ALL
+                .map(|c| theme_option(p, c, c == colors).on_click(cx.listener(move |this, _, w, cx| this.set_color_theme(c, w, cx)))),
+        );
+        let reset = Button::new("set-look-reset")
+            .small()
+            .label(t("Reset", "Restablecer"))
+            .disabled(colors == ColorTheme::Midnight && theme == ThemePref::System)
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.set_color_theme(ColorTheme::Midnight, w, cx);
+                this.update_settings(|s| s.theme = ThemePref::System, w, cx);
+            }));
         let ranges = tabs_pill(p).children(ChartRange::ALL.iter().map(|&r| {
             tab(p, SharedString::from(format!("set-range-{}", r.label())), r.label(), None, range == r)
                 .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.chart_range = r, w, cx)))
@@ -174,7 +222,17 @@ impl VzApp {
                 Some(t("Changes the look on this PC only", "Cambia el aspecto solo en esta PC")),
                 switch,
             ))
-            .child(set_row(p, false, t("Theme", "Tema"), Some(t("Auto follows Windows", "Auto sigue a Windows")), themes))
+            .child(set_row(p, false, t("Color mode", "Modo de color"), Some(t("Auto follows Windows", "Auto sigue a Windows")), themes))
+            .child(set_row(
+                p,
+                false,
+                t("Color theme", "Tema de color"),
+                Some(t(
+                    "Midnight is Acervus's own; Emerald and Graphite are yours to pick",
+                    "Midnight es el de Acervus; Emerald y Graphite son para elegir",
+                )),
+                palettes,
+            ))
             .child(set_row(p, false, t("Default chart range", "Rango del gráfico"), None, ranges))
             .child(set_row(
                 p,
@@ -182,6 +240,13 @@ impl VzApp {
                 t("Show capital invested line", "Mostrar línea de capital invertido"),
                 Some(t("A dashed reference line on portfolio charts", "Una línea punteada de referencia en los gráficos")),
                 capital,
+            ))
+            .child(set_row(
+                p,
+                false,
+                t("Default look", "Aspecto por defecto"),
+                Some(t("Midnight, following Windows", "Midnight, siguiendo a Windows")),
+                reset,
             ))
             .into_any_element()
     }

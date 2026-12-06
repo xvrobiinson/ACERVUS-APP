@@ -238,6 +238,10 @@ pub struct VzApp {
     pub(crate) profile: profile::Profile,
     pub(crate) tour_targets: crate::ui::kit::TourTargets,
     pub(crate) prefs_known: bool,
+    /// Where the colour theme stands with the account (`app/prefs.rs`).
+    pub(crate) palette_sync: prefs::PaletteSync,
+    /// The Midnight note, decided on the Overview's first view (None until then).
+    pub(crate) midnight_note_due: Option<bool>,
     /// The business switcher under the sidebar's business name is open.
     pub(crate) brand_open: bool,
     /// Debug start screens only: the "+" button starts open.
@@ -358,7 +362,7 @@ impl VzApp {
         // Auto follows Windows' light or dark as it changes.
         subs.push(cx.observe_window_appearance(window, |this, _, cx| {
             if this.settings().theme == crate::services::settings::ThemePref::System {
-                theme::apply(crate::services::settings::ThemePref::System, cx);
+                this.apply_theme(cx);
                 cx.notify();
             }
         }));
@@ -432,6 +436,8 @@ impl VzApp {
             profile: Default::default(),
             tour_targets: Default::default(),
             prefs_known: false,
+            palette_sync: Default::default(),
+            midnight_note_due: None,
             brand_open: false,
             add_open_at_start: false,
             show_confirm_tab: false,
@@ -1091,6 +1097,12 @@ impl VzApp {
         .detach();
     }
 
+    /// Paints the app in this PC's light, dark or Auto and the colour theme.
+    pub(crate) fn apply_theme(&self, cx: &mut App) {
+        let s = self.settings();
+        theme::apply(s.theme, s.color_theme, cx);
+    }
+
     pub fn update_settings(&mut self, f: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut Context<Self>) {
         let mut s = self.snap.settings.clone();
         let old = s.clone();
@@ -1100,8 +1112,8 @@ impl VzApp {
             self.notify_error(msg, window, cx);
             return;
         }
-        if s.theme != old.theme {
-            theme::apply(s.theme, cx);
+        if s.theme != old.theme || s.color_theme != old.color_theme {
+            self.apply_theme(cx);
         }
         self.reload(cx);
         if s.language != old.language {

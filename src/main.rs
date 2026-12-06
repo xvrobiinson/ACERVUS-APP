@@ -268,12 +268,13 @@ fn main() {
         log_environment(p);
     }
     let store = path.as_ref().map_err(|e| format!("{e:#}")).and_then(|p| Store::open(p.clone()).map_err(|e| format!("{e:#}")));
-    let theme_pref = store.as_ref().ok().and_then(|s| s.snapshot().ok()).map(|s| s.settings.theme).unwrap_or_default();
+    let (theme_pref, color_theme) =
+        store.as_ref().ok().and_then(|s| s.snapshot().ok()).map(|s| (s.settings.theme, s.settings.color_theme)).unwrap_or_default();
     let path_text = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
 
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
-        ui::theme::install(theme_pref, cx);
+        ui::theme::install(theme_pref, color_theme, cx);
         app::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

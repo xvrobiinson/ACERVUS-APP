@@ -17,6 +17,7 @@ use gpui_kit::*;
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::services::overview_layout::Block;
+use crate::services::settings::{ColorTheme, MidnightNote};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, sel};
@@ -72,12 +73,70 @@ impl VzApp {
         v_flex()
             .gap(px(14.))
             .child(top)
+            .children(self.midnight_note(&p, window, cx))
             .children(self.support_banner(&p, cx))
             .children(self.pending_banner(&p, cx))
             .child(figures)
             .children(blocks)
             .child(arrange)
             .into_any_element()
+    }
+
+    /// The one-time note when Acervus turns Midnight (the web's D12,
+    /// `screens/midnight-note.tsx`): decided on the Overview's first view
+    /// once the splash has opened and the tour's state is known (kept here,
+    /// or the account has answered); shown while the theme is still Midnight.
+    /// "Open Appearance" goes to Settings, where Appearance is the first card.
+    fn midnight_note(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tour_known = !self.settings().tour.is_empty() || self.prefs_known;
+        if self.midnight_note_due.is_none() && !self.motion.covering && tour_known {
+            let s = self.settings();
+            let (show, keep) = s.midnight_note.due(!s.tour.is_empty(), s.color_theme);
+            self.midnight_note_due = Some(show);
+            if let Some(n) = keep {
+                cx.defer_in(window, move |this, w, cx| this.update_settings(|s| s.midnight_note = n, w, cx));
+            }
+        }
+        let s = self.settings();
+        if self.midnight_note_due != Some(true) || s.color_theme != ColorTheme::Midnight || s.midnight_note == MidnightNote::Seen {
+            return None;
+        }
+        let close = |this: &mut Self, w: &mut Window, cx: &mut Context<Self>| {
+            this.midnight_note_due = Some(false);
+            this.update_settings(|s| s.midnight_note = MidnightNote::Seen, w, cx);
+        };
+        Some(
+            h_flex()
+                .gap(px(12.))
+                .px(px(16.))
+                .py(px(10.))
+                .rounded(px(14.))
+                .bg(p.accent_tint)
+                .child(crate::ui::components::icon(gpui_kit::assets::IconName::Info, p.accent_text, 16.))
+                .child(div().flex_1().min_w_0().text_size(px(13.5)).text_color(p.accent_text).child(t(
+                    "Acervus is now Midnight. You can switch back to Emerald in Settings › Appearance.",
+                    "Acervus ahora es Midnight. Puedes volver a Emerald en Ajustes › Apariencia.",
+                )))
+                .child(
+                    crate::ui::kit::Button::new("midnight-note-open")
+                        .small()
+                        .primary()
+                        .label(t("Open Appearance", "Abrir Apariencia"))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            close(this, w, cx);
+                            this.navigate(Route::Settings, w, cx);
+                        })),
+                )
+                .child(
+                    crate::ui::kit::Button::new("midnight-note-close")
+                        .small()
+                        .ghost()
+                        .icon(gpui_kit::assets::IconName::Close)
+                        .tooltip(t("Close", "Cerrar"))
+                        .on_click(cx.listener(move |this, _, w, cx| close(this, w, cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The blocks in the saved order, in rows of four columns as on the web

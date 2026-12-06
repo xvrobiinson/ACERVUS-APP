@@ -814,6 +814,9 @@ impl VzApp {
         // Nothing of the team stays open for the next person.
         self.crew.drawer = None;
         self.crew.open = None;
+        // The next person's account answers afresh (the web remounts its sync).
+        self.palette_sync = Default::default();
+        self.midnight_note_due = None;
         if let Some(stored) = vault::load(&cloud.endpoints.cloud) {
             let ep = cloud.endpoints.clone();
             cx.background_spawn(async move { auth::sign_out(&ep, &stored.session) }).detach();
@@ -951,12 +954,31 @@ impl VzApp {
     }
 
     fn swap_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
+        let look = self.settings().clone();
         self.store = store;
         self.history.clear();
         self.route = super::Route::Overview;
         self.reload(cx);
+        self.carry_look(&look, cx);
         self.reset_setting_inputs(window, cx);
-        crate::ui::theme::apply(self.settings().theme, cx);
+        self.apply_theme(cx);
+    }
+
+    /// The look is this PC's (and the colour theme the person's), not a
+    /// business's: every business's copy keeps its own settings, so the one
+    /// just opened takes light, dark or Auto, the colour theme and the
+    /// Midnight note from the one before.
+    fn carry_look(&mut self, from: &crate::services::settings::Settings, cx: &mut Context<Self>) {
+        let mut s = self.snap.settings.clone();
+        s.carry_look(from);
+        if s == self.snap.settings {
+            return;
+        }
+        // This PC's own settings: kept here, never sent as the business's.
+        match self.store.save_settings(&s) {
+            Ok(()) => self.reload(cx),
+            Err(e) => log::warn!("the look wasn't kept for this business's copy: {e:#}"),
+        }
     }
 
     // ----- saving -----------------------------------------------------------
