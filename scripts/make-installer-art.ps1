@@ -1,15 +1,16 @@
-# Makes the installer's two wizard pictures (item 7, owner picks 7a A and 7c A,
-# 2026-12-06): the side picture on the first and last pages, the Acervus ring
-# with the word "Acervus" under it on Midnight navy, and the corner square on
-# the pages between, the ring alone on the same navy. Each is made at 100%,
-# 150% and 200% display scaling. The setup program's icon is the app's own
-# (assets\icons\acervus.ico), so nothing here makes an icon.
+# Makes the installer's two wizard pictures (Option D of the Visual Evolution
+# directive, 2026-12-06): the side picture on the first and last pages, the
+# Acervus ring in Midnight with ACERVUS FINANCE under it on a light neutral
+# ground, and the corner square on the pages between, the ring alone on white.
+# Each is made at 100%, 150% and 200% display scaling. The setup program's icon
+# is the app's own (assets\icons\acervus.ico), so nothing here makes an icon.
 #
 # Microsoft Edge, which comes with Windows, draws each picture from the ring's
-# own shape (the web's public/logo.svg) and the word in Manrope (the app's
-# assets\fonts), so the art matches the sign-in pages; System.Drawing then saves
-# it as the 24-bit bitmap Inno Setup takes. Nothing is installed and nothing
-# leaves the PC. Run it again after changing the mark or the navy:
+# own shapes, read from assets\logo.svg (a copy of the web's public/logo.svg),
+# and the word in Manrope (the app's assets\fonts), so the art matches the web;
+# System.Drawing then saves it as the 24-bit bitmap Inno Setup takes. Nothing
+# is installed and nothing leaves the PC. Run it again after changing the mark
+# or the colours:
 #   powershell -ExecutionPolicy Bypass -File scripts\make-installer-art.ps1
 
 $ErrorActionPreference = "Stop"
@@ -17,12 +18,19 @@ Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root "installer\branding"
 
-# Midnight's brand tile and its ink (the web's --brand-tile and --brand-ink).
-$navy = "#101d35"
-$ink = "#f5f6f8"
-# The ring and its dot on the logo's 512 grid; the view box is cropped to the
-# ring itself so its size is the ring's size.
-$ring = '<svg viewBox="91 106 328 328" width="{0}" height="{0}"><path d="M386.7 251.5 A133 133 0 1 1 300.5 145" fill="none" stroke="' + $ink + '" stroke-width="54" stroke-linecap="round"/><circle cx="357" cy="184" r="27" fill="' + $ink + '"/></svg>'
+# The light neutral side area (the installer's WizardImageBackColor matches it),
+# Midnight's ink for the ring and the word, and the white of the pages between.
+$ground = "#f4f6f9"
+$ink = "#101d35"
+$white = "#ffffff"
+# The ring and its dot, taken from the logo without its tile and recoloured;
+# the view box, on the logo's 512 grid, is cropped to the ring itself so its
+# size is the ring's size.
+$logo = [IO.File]::ReadAllText((Join-Path $root "assets\logo.svg"))
+$shapes = ([regex]::Matches($logo, '<(path|circle)[^>]*/>') | ForEach-Object { $_.Value }) -join ''
+if (-not $shapes.Contains('<path') -or -not $shapes.Contains('<circle')) { throw "assets\logo.svg has no ring or dot" }
+$shapes = $shapes -replace '#FFFFFF', $ink
+$ring = '<svg viewBox="91 106 328 328" width="{0}" height="{0}">' + $shapes + '</svg>'
 
 $edge = @(
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
@@ -35,15 +43,16 @@ $font = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root "asse
 $work = Join-Path $env:TEMP ("acervus-installer-art-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
 
-# One page the size of the picture, with the content centred on the navy.
-function New-Page([int]$w, [int]$h, [string]$content) {
+# One page the size of the picture, with the content centred on its ground.
+# The word is set in capitals with open spacing, as on the web's splash.
+function New-Page([int]$w, [int]$h, [string]$content, [string]$bg) {
     return @"
 <!doctype html><meta charset="utf-8"><style>
 @font-face { font-family: Manrope; src: url(data:font/woff2;base64,$font) format("woff2"); font-weight: 200 800; }
-html, body { margin: 0; width: ${w}px; height: ${h}px; overflow: hidden; background: $navy; }
+html, body { margin: 0; width: ${w}px; height: ${h}px; overflow: hidden; background: $bg; }
 main { width: ${w}px; height: ${h}px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 svg { display: block; }
-b { font: 700 var(--size) / 1 Manrope, sans-serif; letter-spacing: -0.01em; color: $ink; }
+b { font: 700 var(--size) / 1 Manrope, sans-serif; letter-spacing: 0.18em; text-transform: uppercase; white-space: nowrap; color: $ink; }
 </style><main>$content</main>
 "@
 }
@@ -82,9 +91,9 @@ function Save-Bitmap([string]$png, [string]$bmpPath, [int]$w, [int]$h) {
     } finally { $src.Dispose() }
 }
 
-function New-Picture([string]$name, [int]$w, [int]$h, [string]$content) {
+function New-Picture([string]$name, [int]$w, [int]$h, [string]$content, [string]$bg) {
     $png = Join-Path $work "$name.png"
-    Invoke-Edge (New-Page $w $h $content) $png $w $h
+    Invoke-Edge (New-Page $w $h $content $bg) $png $w $h
     Save-Bitmap $png (Join-Path $work "$name.bmp") $w $h
 }
 
@@ -93,17 +102,17 @@ try {
     # a little above the middle.
     foreach ($size in @(@(164, 314), @(246, 471), @(328, 628))) {
         $w, $h = $size
-        $side = [math]::Round($w * 0.36)
-        $word = [math]::Round($w * 0.11)
+        $side = [math]::Round($w * 0.40)
+        $word = [math]::Round($w * 0.068)
         $gap = [math]::Round($w * 0.08)
         $lift = [math]::Round($h * 0.06)
         $content = "<div style=`"display:flex;flex-direction:column;align-items:center;gap:${gap}px;margin-bottom:${lift}px;--size:${word}px`">" +
-            ($ring -f $side) + "<b>Acervus</b></div>"
-        New-Picture "wizard-$w" $w $h $content
+            ($ring -f $side) + "<b>Acervus Finance</b></div>"
+        New-Picture "wizard-$w" $w $h $content $ground
     }
-    # Corner square (the pages between): the ring alone.
+    # Corner square (the pages between): the ring alone, on the pages' white.
     foreach ($s in 55, 83, 110) {
-        New-Picture "wizard-small-$s" $s $s ($ring -f [math]::Round($s * 0.56))
+        New-Picture "wizard-small-$s" $s $s ($ring -f [math]::Round($s * 0.56)) $white
     }
     # Only once all six are made do they replace the old ones, so a failed run
     # never leaves old and new art mixed.

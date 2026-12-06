@@ -15,6 +15,12 @@
   #define AppVersion "0.1.0"
 #endif
 
+; The white wizard (WizardBackColor) needs Inno Setup 6.7 or newer; an older
+; compiler would quietly build the grey wizard instead, so it stops here.
+#if Ver < EncodeVer(6, 7, 0)
+  #error Inno Setup 6.7 or newer is needed (WizardBackColor)
+#endif
+
 [Setup]
 ; Never change AppId: it is how upgrades find the existing installation.
 AppId={{0ECA0F62-FCA8-4844-A6F4-8E1E43FAC220}
@@ -37,14 +43,21 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\dist
 OutputBaseFilename=AcervusFinance-Setup-{#AppVersion}
-; The setup program carries the app's own icon, and the wizard the Acervus ring
-; on Midnight navy (item 7, 2026-12-06); VZ Labs stays the publisher.
+; Option D (Visual Evolution, 2026-12-06): the setup program carries the app's
+; own icon; the wizard is white, its side area light neutral with the Acervus
+; ring in Midnight and ACERVUS FINANCE under it; VZ Labs stays the publisher,
+; in the version info and Windows › Apps only.
 SetupIconFile=..\assets\icons\acervus.ico
 WizardImageFile=branding\wizard-164.bmp,branding\wizard-246.bmp,branding\wizard-328.bmp
 WizardSmallImageFile=branding\wizard-small-55.bmp,branding\wizard-small-83.bmp,branding\wizard-small-110.bmp
 WizardImageStretch=no
-; Midnight navy #101D35, which Inno writes blue-green-red.
-WizardImageBackColor=$351D10
+; The side picture's light neutral ground, around it on larger windows.
+WizardImageBackColor=#f4f6f9
+; The corner picture's box is a little larger than the picture: white too.
+WizardSmallImageBackColor=white
+WizardBackColor=white
+; Inno skips the welcome page unless asked; Option D opens on it.
+DisableWelcomePage=no
 UninstallDisplayIcon={app}\acervus.exe
 UninstallDisplayName=Acervus Finance
 Compression=lzma2/max
@@ -56,6 +69,12 @@ VersionInfoVersion={#AppVersion}
 VersionInfoProductName=Acervus Finance
 VersionInfoCompany=VZ Labs
 VersionInfoDescription=Acervus Finance setup
+
+[Messages]
+; "Acervus Finance Setup" in the title bar (Inno's own is "Setup - %1").
+SetupWindowTitle=%1 Setup
+WelcomeLabel1=Welcome to Acervus
+WelcomeLabel2=Lending, organized.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked

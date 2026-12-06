@@ -100,10 +100,16 @@ new messages on the bell.
 Brand (2026-11-07): the ring-and-dot mark everywhere (`kit::Logo`,
 `kit::paint_mark`, the web's `public/logo.svg` on its 512 grid); the app
 icon `assets/icons/acervus.ico` is made from that SVG and is also the setup
-program's icon; the installer's wizard shows the ring (and the word on its
-first and last pages) on Midnight navy, made by
-`scripts/make-installer-art.ps1` (item 7, 2026-12-06; VZ Labs stays the
-publisher in Windows › Apps). The launch splash is "Orbit" over the hero's
+program's icon. The installer is Option D (Visual Evolution P1-11,
+2026-12-06): "Acervus Finance Setup", a white wizard (`WizardBackColor`,
+Inno Setup 6.7 or newer, checked at compile time), opening on "Welcome to
+Acervus" / "Lending, organized."; its side area is light neutral (#F4F6F9)
+with the ring in Midnight and ACERVUS FINANCE under it, the pages between
+show the ring alone on white. `scripts/make-installer-art.ps1` draws them
+from `assets/logo.svg` (a copy of the web's `public/logo.svg`; copy it again
+when the mark changes). Next stays Windows' own button (a Midnight one needs
+a custom style file). VZ Labs stays the publisher in the version info and
+Windows › Apps only. The launch splash is "Orbit" over the hero's
 picture: the dot circles the ring and lands, the name rises, then the ring
 grows past the window's corners while the picture fades ("through the
 ring"). The sign-in screen and the business welcome show one solid card
