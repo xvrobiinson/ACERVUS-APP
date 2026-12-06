@@ -196,7 +196,8 @@ impl LoanBook {
         match installments::run(&self.facts, plan, &plan.payments, as_of, NaiveDate::MAX) {
             Ok(s) => Some(s),
             Err((i, e)) => {
-                log::error!("loan {} could not be replayed at payment {i}: {e:?}", self.id);
+                // The error's kind only: its amounts never go in the log (S7).
+                log::error!("loan {} could not be replayed at payment {i}: {}", self.id, e.kind());
                 None
             }
         }

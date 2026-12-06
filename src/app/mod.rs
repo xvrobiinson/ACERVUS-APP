@@ -11,6 +11,11 @@ pub use demo::guard_before_open as demo_guard_before_open;
 mod dialogs;
 pub(crate) use dialogs::{ConfirmAct, open_confirm};
 mod drive;
+pub use drive::sweep_drive_temp;
+mod drive_old;
+mod drive_plain;
+pub(crate) mod drive_restore;
+pub use drive_restore::{forget_restore_copies, sweep_restore_temp};
 mod frame;
 pub(crate) use frame::TOOLS_ROOM;
 
@@ -288,7 +293,8 @@ impl VzApp {
             }
         };
         i18n::set(snap.settings.language);
-        window.set_window_title(crate::APP_NAME);
+        // "Acervus Finance", or a debug build playing another PC's name.
+        window.set_window_title(crate::sync::vault::prefix());
         let client_search = cx.new(|cx| InputState::new(window, cx));
         let global_search =
             cx.new(|cx| InputState::new(window, cx).placeholder(t("Search clients & loans…", "Buscar clientes y préstamos…")));
@@ -572,8 +578,9 @@ impl VzApp {
                         // or several businesses to choose from.
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
-                        "welcome" | "choose" | "switcher" | "drive" | "restore" | "update" | "bell-demo" | "bell-empty"
-                        | "confirm-demo" | "collector-demo" | "accountant-demo" => {
+                        "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
+                        | "restore" | "restore-key" | "update" | "bell-demo" | "bell-empty" | "confirm-demo" | "collector-demo"
+                        | "accountant-demo" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -606,11 +613,55 @@ impl VzApp {
                                 if start == "drive" {
                                     app.navigate(Route::Settings, window, cx);
                                 }
+                                // The recovery key dialog: a new, made-up key; or
+                                // asking for the key of copies in Drive (B3 Q9); or
+                                // a new key over the business's (5b-4): shown after
+                                // Windows Hello, the current one asked for first, or
+                                // the one made on another PC asked for.
+                                if ["drive-key", "drive-enter", "drive-new", "drive-current", "drive-replace"].contains(&start) {
+                                    use crate::ui::forms::drive_key::{Source, Start};
+                                    let enter = |from| Start::Enter { key_id: "000000000000".into(), from };
+                                    let start = match crate::sync::encrypted::RecoveryCode::generate() {
+                                        Ok(code) if start == "drive-key" => Start::New(code),
+                                        Ok(code) if start == "drive-new" => Start::Rotate(code),
+                                        _ if start == "drive-current" => Start::Current,
+                                        _ if start == "drive-replace" => enter(Source::Replace),
+                                        _ => enter(Source::Drive),
+                                    };
+                                    app.open_drive_key("b1".into(), "Préstamos Aurora".into(), start, window, cx);
+                                }
                                 // Restoring the demo database over itself (give it a
                                 // sync_state row for business b1 first).
                                 if start == "restore" {
                                     let path = app.store.path().to_path_buf();
-                                    app.open_cloud_restore(path, window, cx);
+                                    app.open_cloud_restore(path, None, window, cx);
+                                }
+                                // Asking before old plain copies go to Drive's
+                                // trash (B3 Q9), with made-up ids.
+                                if start == "drive-trash" {
+                                    app.open_drive_trash(
+                                        vec!["a1".into(), "a2".into(), "a3".into()],
+                                        "2026-12-03 09:00".into(),
+                                        crate::ui::forms::drive_trash::Kind::Plain,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                // The same for copies made with an old
+                                // recovery key (B3 Q9 5b-5), more left.
+                                if start == "drive-trash-old" {
+                                    let kind = crate::ui::forms::drive_trash::Kind::OldKey {
+                                        first: "2026-11-02 08:00".into(),
+                                        last: "2026-11-20 08:00".into(),
+                                        more: true,
+                                        key: "000000000000".into(),
+                                    };
+                                    app.open_drive_trash(vec!["a1".into(), "a2".into()], "2026-12-03 09:00".into(), kind, window, cx);
+                                }
+                                // Asking for the key of an encrypted Drive copy
+                                // this PC doesn't have (B3 Q9).
+                                if start == "restore-key" {
+                                    app.open_backup_key(PathBuf::new(), "b1".into(), "000000000000".into(), window, cx);
                                 }
                                 // The "Update available" window, with made-up notes.
                                 if start == "update" {
@@ -1213,7 +1264,7 @@ impl VzApp {
     // ----- backup ---------------------------------------------------------
 
     pub fn default_backup_name(&self) -> String {
-        format!("acervus-finance-backup-{}.db", chrono::Local::now().format("%Y-%m-%d-%H%M"))
+        format!("{}{}.db", crate::sync::drive::BACKUP_PREFIX, chrono::Local::now().format("%Y-%m-%d-%H%M"))
     }
 
     // ----- Windows file windows -----------------------------------------

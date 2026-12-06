@@ -72,6 +72,22 @@ pub struct InsufficientCash {
 #[error("An account would go below zero")]
 pub struct CashShortfall(pub Shortfall);
 
+/// What kind of error this is, for the log (S7): a message for a person can
+/// name amounts, dates and clients, which never go in the log.
+pub fn error_kind(e: &anyhow::Error) -> &'static str {
+    if e.downcast_ref::<Invalid>().is_some() {
+        "invalid"
+    } else if e.downcast_ref::<InsufficientCash>().is_some() {
+        "insufficient_cash"
+    } else if e.downcast_ref::<CashShortfall>().is_some() {
+        "cash_shortfall"
+    } else if e.downcast_ref::<rusqlite::Error>().is_some() {
+        "database"
+    } else {
+        "other"
+    }
+}
+
 fn invalid<T>(msg: impl Into<String>) -> Result<T> {
     Err(Invalid(msg.into()).into())
 }
@@ -414,8 +430,13 @@ impl Store {
     /// Saves a change with the local rules. In a database linked to the
     /// cloud it is also queued for the cloud, and the queued entry is
     /// returned for sending. A change naming a record the cloud doesn't have
-    /// yet is refused before anything is saved.
+    /// yet is refused before anything is saved. The change and its queue
+    /// entry are one write: neither is kept without the other.
     pub fn save(&mut self, change: &CloudChange, today: NaiveDate) -> Result<(Saved, Option<Queued>)> {
+        self.atomically(|s| s.save_now(change, today))
+    }
+
+    fn save_now(&mut self, change: &CloudChange, today: NaiveDate) -> Result<(Saved, Option<Queued>)> {
         let link = self.cloud_link()?;
         let op = match &link {
             Some(_) => Some(change.op(&self.conn)?),
@@ -443,7 +464,7 @@ impl Store {
                 continue;
             }
             if let Err(e) = change.run(self, today) {
-                log::info!("waiting change no longer fits the books: {e:#}");
+                log::info!("waiting change no longer fits the books: {}", error_kind(&e));
             }
         }
         Ok(())
@@ -483,6 +504,14 @@ impl Store {
     /// apply the last copy from the cloud again so the books show it.
     pub fn outbox_finish(&mut self, q: &Queued, outcome: &outbox::Outcome) -> Result<bool> {
         outbox::finish(&self.conn, q, outcome)
+    }
+
+    pub fn outbox_mark_sent(&mut self, op_id: &str) -> Result<()> {
+        outbox::mark_sent(&self.conn, op_id)
+    }
+
+    pub fn outbox_recover(&mut self) -> Result<bool> {
+        outbox::recover(&self.conn)
     }
 
     pub fn outbox_retry(&mut self, op_id: &str, args: Option<&serde_json::Value>) -> Result<()> {
@@ -531,7 +560,40 @@ impl Store {
         Ok(copy)
     }
 
+    /// Runs `f` as one write: everything it writes is kept together, or
+    /// nothing is (an error or a panic takes it all back). The writes inside
+    /// become savepoints of this one (`write`).
+    fn atomically<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            // Never happens unless a write was left open; never kept.
+            log::error!("a write was left open; taking it back");
+            self.conn.execute_batch("ROLLBACK")?;
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        let kept = match out {
+            Ok(Ok(v)) => self.conn.execute_batch("COMMIT").map(|()| v).map_err(anyhow::Error::from),
+            Ok(Err(e)) => Err(e),
+            Err(panic) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                std::panic::resume_unwind(panic);
+            }
+        };
+        if kept.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        kept
+    }
+
     fn write<T>(&mut self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        // Inside a larger write (`atomically`): part of it, kept or taken back with it.
+        if !self.conn.is_autocommit() {
+            let sp = self.conn.savepoint()?;
+            // On an error, dropping the savepoint takes back what `f` wrote.
+            let out = f(&sp)?;
+            sp.commit()?;
+            return Ok(out);
+        }
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let out = f(&tx)?;
         tx.commit()?;
@@ -738,7 +800,13 @@ impl Store {
         database::validate_backup(path)
     }
 
+    /// Puts a backup in place of the PC's own books. A backup from a cloud
+    /// business never does, whatever its business or account (Q17): that
+    /// would go round the cloud's restore checks. Nothing is written then.
     pub fn restore_from(&mut self, source: &Path) -> Result<PathBuf> {
+        if crate::sync::replica::file_link(source)?.is_some() {
+            return Err(anyhow!("{}", crate::sync::refusal::cloud_backup_here()));
+        }
         let dir = self.backups_dir();
         let safety = database::restore_from(&mut self.conn, source, &dir)?;
         self.number_book()?;
@@ -863,5 +931,7 @@ mod tests_installments;
 mod tests_receipts;
 #[cfg(test)]
 mod tests_references;
+#[cfg(test)]
+mod tests_upgrade;
 #[cfg(test)]
 mod tests_v6;

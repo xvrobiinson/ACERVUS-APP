@@ -174,6 +174,9 @@ submit_impl!(
     EntryForm,
     AdjustForm,
     crate::ui::forms::reset::ResetForm,
+    crate::ui::forms::drive_key::DriveKeyForm,
+    crate::ui::forms::backup_key::BackupKeyForm,
+    crate::ui::forms::drive_trash::DriveTrashForm,
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
@@ -584,7 +587,10 @@ impl VzApp {
         let request = crate::file_picker::Request {
             title: t("Choose a backup to restore", "Elige una copia para restaurar").into(),
             ok_label: t("Restore", "Restaurar").into(),
-            pick: crate::file_picker::Pick::File { type_name: t("Backups", "Copias de seguridad").into(), patterns: vec!["*.db"] },
+            pick: crate::file_picker::Pick::File {
+                type_name: t("Backups", "Copias de seguridad").into(),
+                patterns: vec!["*.db", "*.acvb"],
+            },
             start: vec![self.store.backups_dir()],
         };
         self.pick_path(
@@ -610,10 +616,19 @@ impl VzApp {
         let info = match Store::inspect_backup(&path) {
             Ok(i) => i,
             Err(e) => {
-                self.notify_error(tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}"), window, cx);
+                self.notify_error(crate::sync::refusal::unreadable_backup(&e), window, cx);
                 return;
             }
         };
+        // Q17: a cloud business's backup never replaces the PC's own books
+        // (the store refuses it again on Restore).
+        match crate::sync::replica::file_link(&path) {
+            Ok(None) => {}
+            Ok(Some(_)) => return self.notify_error(crate::sync::refusal::cloud_backup_here(), window, cx),
+            Err(e) => {
+                return self.notify_error(crate::sync::refusal::unreadable_backup(&e), window, cx);
+            }
+        }
         let app = cx.entity().downgrade();
         let (clients, loans, payments) = (info.clients, info.loans, info.payments);
         let dir = self.store.backups_dir().display().to_string();
@@ -758,6 +773,69 @@ impl VzApp {
         });
     }
 
+    /// The recovery key of a business's Google Drive backups (B3 Q9).
+    pub(crate) fn open_drive_key(
+        &mut self,
+        business: String,
+        name: String,
+        start: crate::ui::forms::drive_key::Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let app = cx.entity().downgrade();
+        let form = cx.new(|cx| crate::ui::forms::drive_key::DriveKeyForm::new(app, business, name, start, window, cx));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let dialog = dialog.entrance(DialogEntrance::FadeSlide);
+            if let Some(handle) = form.read(cx).first_input().map(|i| i.focus_handle(cx)) {
+                focus_once(&first, &handle, window, cx);
+            }
+            dialog.title(form.read(cx).title()).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
+        });
+    }
+
+    /// Asks the Owner before old copies go to Drive's trash: plain ones, or
+    /// ones made with an old recovery key.
+    pub(crate) fn open_drive_trash(
+        &mut self,
+        ids: Vec<String>,
+        checked: String,
+        kind: crate::ui::forms::drive_trash::Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::forms::drive_trash::{DriveTrashForm, Kind};
+        let title = match kind {
+            Kind::Plain => t("Move old copies to Drive's trash?", "¿Mover las copias viejas a la papelera de Drive?"),
+            Kind::OldKey { .. } => t(
+                "Move copies made with an old key to Drive's trash?",
+                "¿Mover a la papelera de Drive las copias hechas con una clave vieja?",
+            ),
+        };
+        let app = cx.entity().downgrade();
+        let form = cx.new(|_| DriveTrashForm::new(app, ids, checked, kind));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.entrance(DialogEntrance::FadeSlide).title(title).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
+        });
+    }
+
+    /// Asks for the recovery key an encrypted Drive copy was made with.
+    pub(crate) fn open_backup_key(&mut self, path: PathBuf, business: String, key_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        let form = cx.new(|cx| crate::ui::forms::backup_key::BackupKeyForm::new(app, path, business, key_id, window, cx));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            let handle = form.read(cx).typed.focus_handle(cx);
+            focus_once(&first, &handle, window, cx);
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia"))
+                .w(px(520.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
+        });
+    }
+
     /// Changes the name and time zone of the business this PC follows.
     pub fn open_business_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((id, name, zone)) =
@@ -855,12 +933,19 @@ impl VzApp {
     }
 
     /// Restores the backup at `path`: on a cloud business for everyone,
-    /// elsewhere over the open books.
+    /// elsewhere over the open books. An encrypted Drive copy is opened
+    /// first (B3 Q9).
     pub(crate) fn restore_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.refuse_restore(window, cx) {
             return;
         }
-        if self.is_linked() { self.open_cloud_restore(path, window, cx) } else { self.confirm_restore(path, window, cx) }
+        if super::drive_restore::is_encrypted_copy(&path) {
+            self.restore_encrypted(path, window, cx)
+        } else if self.is_linked() {
+            self.open_cloud_restore(path, None, window, cx)
+        } else {
+            self.confirm_restore(path, window, cx)
+        }
     }
 
     /// Reports: admins and viewers (collectors have none).
@@ -969,8 +1054,15 @@ impl VzApp {
         });
     }
 
-    /// Restoring a backup over the cloud business open on this PC.
-    pub(crate) fn open_cloud_restore(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Restoring a backup over the cloud business open on this PC; `copy`
+    /// when it is an encrypted Drive copy's books, deleted with the window.
+    pub(crate) fn open_cloud_restore(
+        &mut self,
+        path: PathBuf,
+        copy: Option<super::drive_restore::DecryptedCopy>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(link) = self.store.cloud_link().ok().flatten() else { return };
         let app = cx.entity().downgrade();
         let now = crate::sync::import::Counts {
@@ -978,8 +1070,13 @@ impl VzApp {
             loans: self.snap.loans.len(),
             payments: self.snap.payments.len(),
         };
-        let form =
-            cx.new(|cx| crate::ui::forms::restore::RestoreForm::new(app, path, link.business_id, link.business_name, now, window, cx));
+        let form = cx.new(|cx| {
+            let form = crate::ui::forms::restore::RestoreForm::new(app, path, link.business_id, link.business_name, now, window, cx);
+            match copy {
+                Some(copy) => form.decrypted(copy),
+                None => form,
+            }
+        });
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             let handle = form.read(cx).confirm.focus_handle(cx);
@@ -1082,6 +1179,34 @@ mod tests {
             window.close_dialog(cx);
         });
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    }
+
+    /// Q17: with no cloud business open, a cloud-linked backup is refused
+    /// before the restore question; a standalone one gets the question.
+    #[gpui::test]
+    fn the_pcs_own_books_refuse_a_cloud_backup_before_asking(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = Store::open(dir.path().join("source.db")).unwrap();
+        let (standalone, linked) = (dir.path().join("standalone.db"), dir.path().join("linked.db"));
+        source.backup_to(&standalone).unwrap();
+        source.backup_to(&linked).unwrap();
+        rusqlite::Connection::open(&linked)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, applied_at) VALUES (1, 'b1', 'Cobros del Este', 'America/Santo_Domingo', 'u1', 'owner', '2026-11-04', '2026-11-04T12:00:00Z')",
+                [],
+            )
+            .unwrap();
+        let (app, cx) = test_app(cx, Store::in_memory());
+        cx.update(|window, cx| app.update(cx, |a, cx| a.restore_file(linked.clone(), window, cx)));
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "no restore question");
+        let said = app.read_with(cx, |a, _| a.toasts.borrow().shown.iter().map(|t| (t.1.to_string(), t.2)).collect::<Vec<_>>());
+        assert!(said.iter().any(|(text, error)| *error && text.contains("comes from a cloud business")), "{said:?}");
+
+        cx.update(|window, cx| app.update(cx, |a, cx| a.restore_file(standalone.clone(), window, cx)));
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "a standalone backup is asked about");
     }
 
     /// Escape climbs one level inside a settings popup, then closes it.

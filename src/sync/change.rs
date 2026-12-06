@@ -180,6 +180,13 @@ pub struct Op {
 /// however often it is sent, so they can wait in the outbox while offline.
 pub const OFFLINE: [&str; 3] = ["clients:create", "payments:record", "money:addEntry"];
 
+/// Mutations that make a record without naming one, so a restore can't turn
+/// them away by a missing id: they carry the restore counter of the books
+/// the person saw (`seenEpoch`, B3 W11), taken when the change is made and
+/// sent as stored. The cloud refuses them once a restore has replaced those
+/// books (`stale`, `restored`). Never on any other call.
+pub const COUNTED: [&str; 4] = ["clients:create", "money:addEntry", "money:addCapital", "money:adjustBalances"];
+
 impl Op {
     pub fn works_offline(&self) -> bool {
         OFFLINE.contains(&self.mutation)
@@ -433,6 +440,13 @@ impl Change {
             Logo(None) => ("settings:setLogo", json!({ "storageId": null })),
             Settings(s) => ("settings:update", settings(conn, s)?),
         };
+        let mut args = args;
+        // Only while the cloud gives one: an older server refuses an argument it doesn't know.
+        if COUNTED.contains(&mutation)
+            && let Some(epoch) = replica::restore_epoch(conn)?
+        {
+            args["seenEpoch"] = json!(epoch);
+        }
         Ok(Op { mutation, args })
     }
 
@@ -957,5 +971,137 @@ mod tests {
         assert_eq!((q.op.mutation, q.op.args["upload"]["contentType"].as_str()), ("settings:setLogo", Some("image/png")));
         let (_, q) = s.save(&Change::Logo(None), today()).unwrap();
         assert_eq!(q.unwrap().op.args, json!({ "storageId": null }));
+    }
+
+    // ----- C8: a save and its queue entry are one write ----------------------
+
+    /// Every table's row count: equal before and after means nothing was written.
+    fn rows_everywhere(s: &Store) -> Vec<(String, i64)> {
+        let c = s.conn();
+        let tables: Vec<String> = c
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        tables.into_iter().map(|t| (t.clone(), c.query_row(&format!("SELECT COUNT(*) FROM \"{t}\""), [], |r| r.get(0)).unwrap())).collect()
+    }
+
+    /// Makes inserts into `table` fail, as a full disk or a locked file would.
+    fn refuse_inserts(s: &Store, table: &str) {
+        s.conn()
+            .execute_batch(&format!("CREATE TRIGGER refuse_{table} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'disk full'); END;"))
+            .unwrap();
+    }
+
+    fn allow_inserts(s: &Store, table: &str) {
+        s.conn().execute_batch(&format!("DROP TRIGGER refuse_{table};")).unwrap();
+    }
+
+    #[test]
+    fn a_payment_whose_queue_entry_fails_is_not_kept() {
+        let mut s = linked();
+        let before = rows_everywhere(&s);
+        refuse_inserts(&s, "outbox");
+        assert!(s.save(&payment(20000), today()).is_err(), "the person is told it wasn't saved");
+        assert_eq!(rows_everywhere(&s), before, "no payment, split, late fee or history left behind");
+        // The same save works once the disk does.
+        allow_inserts(&s, "outbox");
+        let (id, q) = s.save(&payment(20000), today()).unwrap();
+        assert!(id.is_some());
+        assert_eq!(s.outbox_waiting().unwrap(), vec![q.unwrap()], "exactly one entry, for the payment kept");
+    }
+
+    #[test]
+    fn no_change_is_kept_without_its_queue_entry() {
+        let on = today();
+        let changes = [
+            Change::NewClient { input: juan(), photo: PhotoChange::Keep },
+            Change::EditClient { id: 7, input: juan(), photo: PhotoChange::Keep },
+            Change::NewEntry { kind: EntryKind::Expense, account: Account::Interest, amount: 500, on, description: "Gas".into() },
+            Change::NewEntry { kind: EntryKind::Income, account: Account::Interest, amount: 500, on, description: "Fee".into() },
+            Change::DeleteLoan { id: 3, reason: "Entered twice".into() },
+        ];
+        for change in changes {
+            let mut s = linked();
+            let before = rows_everywhere(&s);
+            refuse_inserts(&s, "outbox");
+            assert!(s.save(&change, on).is_err(), "{change:?}");
+            assert_eq!(rows_everywhere(&s), before, "{change:?} left something behind");
+        }
+    }
+
+    #[test]
+    fn a_local_write_that_fails_queues_nothing() {
+        let mut s = linked();
+        let before = rows_everywhere(&s);
+        refuse_inserts(&s, "payments");
+        assert!(s.save(&payment(20000), today()).is_err());
+        assert_eq!(rows_everywhere(&s), before);
+        assert!(s.outbox_waiting().unwrap().is_empty());
+    }
+
+    #[test]
+    fn books_that_cant_be_written_keep_nothing() {
+        let mut s = linked();
+        let before = rows_everywhere(&s);
+        s.conn().execute_batch("PRAGMA query_only = ON;").unwrap();
+        assert!(s.save(&payment(20000), today()).is_err());
+        s.conn().execute_batch("PRAGMA query_only = OFF;").unwrap();
+        assert_eq!(rows_everywhere(&s), before);
+    }
+
+    #[test]
+    fn lending_with_added_capital_is_all_or_nothing() {
+        use crate::domain::loans::{Frequency, Method};
+        use crate::domain::money::Rate;
+        let on = today();
+        let terms = LoanTerms {
+            principal: 1_000_000,
+            rate: Rate(100_000),
+            interest_period: Frequency::Monthly,
+            frequency: Frequency::Monthly,
+            start_date: on,
+            method: Method::Declining,
+            installments: Some(5),
+            late_fee_rate: Rate(50_000),
+        };
+        let choices = LoanChoices { fee_mode: FeeMode::Monthly, reinvest: 0, add_capital: 2_000_000 };
+        // On this PC's own books and on a business's copy alike.
+        for linked_books in [false, true] {
+            let mut s = if linked_books { linked() } else { Store::in_memory() };
+            let client = match linked_books {
+                true => s.snapshot().unwrap().clients[0].id,
+                false => s.create_client(&juan()).unwrap(),
+            };
+            let before = rows_everywhere(&s);
+            // The loan can't be written: the capital added for it isn't kept either.
+            refuse_inserts(&s, "loans");
+            let lend =
+                Change::NewLoan { client_id: client, terms: terms.clone(), schedule: None, notes: String::new(), choices: choices.clone() };
+            assert!(s.save(&lend, on).is_err());
+            assert_eq!(rows_everywhere(&s), before, "linked: {linked_books}");
+        }
+    }
+
+    #[test]
+    fn the_same_change_saved_twice_is_two_entries() {
+        let mut s = linked();
+        let (_, first) = s.save(&payment(1000), today()).unwrap();
+        let (_, second) = s.save(&payment(1000), today()).unwrap();
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_ne!(first.op_id, second.op_id, "never merged");
+        assert_eq!(first.op.args["opId"], first.op_id);
+        assert_eq!(s.outbox_waiting().unwrap(), vec![first, second]);
+    }
+
+    #[test]
+    fn a_collectors_payment_whose_queue_entry_fails_leaves_nothing() {
+        let mut s = as_collector();
+        let before = rows_everywhere(&s);
+        refuse_inserts(&s, "outbox");
+        assert!(s.save(&payment(20000), today()).is_err());
+        assert_eq!(rows_everywhere(&s), before);
     }
 }

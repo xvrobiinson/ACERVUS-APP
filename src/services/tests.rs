@@ -314,3 +314,74 @@ fn pruning_keeps_the_newest_daily_copies_only() {
     assert!(left.iter().any(|n| n == "acervus-finance-backup-2026-10-01-1200.db"), "hand-made backups stay");
     assert_eq!(Store::prune_backups(dir.path(), "acervus-daily-b1-", 7), 0);
 }
+
+/// C8: a save that stops half-way, even by a panic, leaves the file as it
+/// was, and the books keep working afterwards.
+#[test]
+fn a_save_stopped_half_way_leaves_the_file_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("books.db");
+    let today = d(2026, 3, 1);
+    let mut s = Store::open(path.clone()).unwrap();
+    client(&mut s);
+    let capital = |s: &Store| s.snapshot().unwrap().capital.len();
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = s.atomically(|s| {
+            s.add_capital(CapitalKind::Contribution, 50_000, today, "", today)?;
+            panic!("the app stopped here");
+            #[allow(unreachable_code)]
+            Ok(())
+        });
+    }));
+    assert!(stopped.is_err());
+    assert_eq!(capital(&s), 0, "nothing kept in the open books");
+    assert!(s.conn().is_autocommit(), "no write left half-open");
+    // Another save works, and the file has only what was finished.
+    s.add_capital(CapitalKind::Contribution, 70_000, today, "", today).unwrap();
+    drop(s);
+    let s = Store::open(path).unwrap();
+    assert_eq!(s.snapshot().unwrap().capital.iter().map(|c| c.amount).collect::<Vec<_>>(), [70_000]);
+}
+
+/// C8: an error inside a save takes back every write of that save, including
+/// the ones that finished before it.
+#[test]
+fn an_error_takes_back_the_whole_save() {
+    let today = d(2026, 3, 1);
+    let mut s = Store::in_memory();
+    let cid = client(&mut s);
+    let out: Result<()> = s.atomically(|s| {
+        s.add_capital(CapitalKind::Contribution, 50_000, today, "", today)?;
+        s.create_loan(cid, &terms(10_000, today), "", today)?;
+        anyhow::bail!("the queue entry failed")
+    });
+    assert!(out.is_err());
+    let snap = s.snapshot().unwrap();
+    assert!(snap.capital.is_empty() && snap.loans.is_empty());
+}
+
+/// C8: a write somehow left open is never kept: the next save starts clean.
+#[test]
+fn a_write_left_open_is_taken_back_before_the_next_save() {
+    let today = d(2026, 3, 1);
+    let mut s = Store::in_memory();
+    s.conn().execute_batch("BEGIN").unwrap();
+    s.conn().execute("INSERT INTO capital_transactions (kind, amount, occurred_on, notes, created_at) VALUES ('contribution', 1, '2026-03-01', '', 'x')", []).unwrap();
+    s.atomically(|s| s.add_capital(CapitalKind::Contribution, 70_000, today, "", today)).unwrap();
+    assert!(s.conn().is_autocommit());
+    assert_eq!(s.snapshot().unwrap().capital.iter().map(|c| c.amount).collect::<Vec<_>>(), [70_000], "only the finished save");
+}
+
+/// S7: an error from the books goes in the log by its kind. Its message can
+/// name amounts and dates ("The payment of 1,234.00 on ... no longer fits").
+#[test]
+fn an_error_is_logged_by_its_kind_never_its_message() {
+    let invalid: anyhow::Error = Invalid("The payment of 1,234.00 on Mar 3 no longer fits".into()).into();
+    assert_eq!(error_kind(&invalid), "invalid");
+    assert_eq!(error_kind(&invalid.context("replaying")), "invalid");
+    let short: anyhow::Error = InsufficientCash { available: 123_456, account: None }.into();
+    assert_eq!(error_kind(&short), "insufficient_cash");
+    let db: anyhow::Error = rusqlite::Error::QueryReturnedNoRows.into();
+    assert_eq!(error_kind(&db), "database");
+    assert_eq!(error_kind(&anyhow::anyhow!("Maria Lopez owes 123456")), "other");
+}

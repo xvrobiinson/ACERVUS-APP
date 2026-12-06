@@ -171,6 +171,10 @@ pub struct Business {
     pub id: String,
     pub name: String,
     pub timezone: String,
+    /// The restore counter (B3 W11, close-out Q7): 0 until the business's
+    /// first restore or undo. None from a server without it.
+    #[serde(default)]
+    pub restore_epoch: Option<i64>,
     /// The letters of its loan references ("PA"); none until the cloud's
     /// one-time fill (V2 slice 4).
     #[serde(default)]

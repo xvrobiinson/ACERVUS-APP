@@ -47,7 +47,7 @@ impl Item<'_> {
     }
 }
 
-fn field_label(entity: Entity, field: &str) -> String {
+pub(crate) fn field_label(entity: Entity, field: &str) -> String {
     match field {
         "principal" if entity == Entity::Payment => t("Capital", "Capital"),
         "client" => t("Client", "Cliente"),
@@ -85,6 +85,31 @@ fn field_label(entity: Entity, field: &str) -> String {
         "waived" => t("Waived", "Perdonado"),
         "notes" => t("Notes", "Notas"),
         "backup_restored" => t("Backup restored, made on", "Copia restaurada, hecha el"),
+        // What a restore did (S6): record numbers, as the cloud writes them.
+        "server_copy" => t("Copy kept in the cloud", "Copia guardada en la nube"),
+        "payments_removed" => t("Payments removed", "Pagos quitados"),
+        "payments_back" => t("Payments back", "Pagos que volvieron"),
+        "payments_changed" => t("Payments changed", "Pagos cambiados"),
+        "loans_removed" => t("Loans removed", "Préstamos quitados"),
+        "loans_back" => t("Loans back", "Préstamos que volvieron"),
+        "loans_changed" => t("Loans changed", "Préstamos cambiados"),
+        "capital_removed" => t("Capital records removed", "Movimientos de capital quitados"),
+        "capital_back" => t("Capital records back", "Movimientos de capital que volvieron"),
+        "capital_changed" => t("Capital records changed", "Movimientos de capital cambiados"),
+        "cash_entries_removed" => t("Income and expenses removed", "Ingresos y gastos quitados"),
+        "cash_entries_back" => t("Income and expenses back", "Ingresos y gastos que volvieron"),
+        "cash_entries_changed" => t("Income and expenses changed", "Ingresos y gastos cambiados"),
+        "clients_removed" => t("Clients removed", "Clientes quitados"),
+        "clients_back" => t("Clients back", "Clientes que volvieron"),
+        "collector_payments_removed" => t("Collector payments removed", "Cobros quitados"),
+        "history_relinked" => t("History entries relinked", "Entradas del historial enlazadas de nuevo"),
+        "photos_kept" => t("ID photos kept", "Fotos conservadas"),
+        "photos_kept_clients" => t("Clients whose ID photo was kept", "Clientes cuya foto se conservó"),
+        // What a restore preview names as different on a loan.
+        "loan" => t("Loan", "Préstamo"),
+        "status" => t("Status", "Estado"),
+        "status_date" => t("Status date", "Fecha del estado"),
+        "late_fees" => t("Late fees", "Moras"),
         // A field from a newer version: its own name, in words.
         other => {
             let w = other.replace('_', " ");

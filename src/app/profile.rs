@@ -80,11 +80,13 @@ pub(crate) fn initials_of(name: &str, email: &str) -> String {
 
 /// The photo's bytes, at most 4 MB.
 pub(super) fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let mut res = crate::sync::auth::agent().get(url).call().map_err(|e| e.to_string())?;
+    // The address can carry a storage key, so errors say the kind only.
+    let failed = |e: ureq::Error| crate::sync::auth::request_failure(&e);
+    let mut res = crate::sync::auth::agent().get(url).call().map_err(failed)?;
     if res.status() != 200 {
         return Err(format!("HTTP {}", res.status()));
     }
-    res.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec().map_err(|e| e.to_string())
+    res.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec().map_err(failed)
 }
 
 impl VzApp {
@@ -148,7 +150,7 @@ impl VzApp {
                         }
                     });
                 }
-                Err(e) => log::info!("profile photo not loaded: {e}"),
+                Err(e) => log::info!("profile photo not loaded ({e})"),
             }
         })
         .detach();

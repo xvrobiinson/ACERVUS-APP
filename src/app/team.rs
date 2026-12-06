@@ -164,7 +164,7 @@ impl VzApp {
                             cx.notify();
                         });
                     }
-                    Err(e) => log::info!("team photo not loaded: {e}"),
+                    Err(e) => log::info!("team photo not loaded ({e})"),
                 }
             })
             .detach();

@@ -1,7 +1,7 @@
 //! Whether a newer version is out: asked of the Acervus site while signed
-//! in and online, at launch and every few hours (`sync::update`). The
-//! sidebar's foot shows "Update available" only then, and opens the window
-//! with what's new and "Update now".
+//! in and online, or turned away by the cloud as too old, at launch and
+//! every few hours (`sync::update`). The account panel shows "Version … is
+//! ready" only then, and opens the window with what's new and "Update now".
 
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,7 @@ impl VzApp {
         if self.updates.asking {
             return;
         }
-        let Some(ep) = self.cloud.as_ref().filter(|c| c.online).map(|c| c.endpoints.clone()) else {
+        let Some(ep) = self.update_site() else {
             self.updates.manual = Some(Manual::Offline);
             cx.notify();
             return;
@@ -74,19 +74,26 @@ impl VzApp {
         .detach();
     }
 
+    /// Where to ask for a newer version, when it can be asked: signed in and
+    /// online, or turned away by the cloud as too old. The site isn't the
+    /// cloud's sync, and a build too old to sync needs the update most.
+    fn update_site(&self) -> Option<crate::sync::auth::Endpoints> {
+        // The demo never asks the real cloud.
+        self.cloud.as_ref().filter(|c| !super::demo::active() && (c.online || c.update_required.is_some())).map(|c| c.endpoints.clone())
+    }
+
     /// Asks for a newer version when it's time (called every minute and
     /// when the cloud comes online).
     pub(crate) fn maybe_check_update(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = self.cloud.as_ref().filter(|_| !super::demo::active()) else { return };
         let due = match self.updates.asked {
             None => true,
             Some((at, ok)) => at.elapsed() >= if ok { EVERY } else { RETRY },
         };
-        if !c.online || self.updates.asking || !due {
+        if self.updates.asking || !due {
             return;
         }
+        let Some(ep) = self.update_site() else { return };
         self.updates.asking = true;
-        let ep = c.endpoints.clone();
         let task = cx.background_spawn(async move { update::check(&ep) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -106,5 +113,50 @@ impl VzApp {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // The test macro's own name, and GPUI's crate name for `#[gpui::test]`.
+    use ::gpui;
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::services::Store;
+
+    fn asking(app: &gpui::Entity<VzApp>, cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|_, cx| app.read(cx).updates.asking)
+    }
+
+    #[gpui::test]
+    fn a_build_too_old_to_sync_still_looks_for_its_update(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = crate::ui::forms::test_app(cx, Store::open(dir.path().join("pc.db")).unwrap());
+        // Signed in, the cloud out of reach (a closed local port).
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| {
+                app.demo_gate(Vec::new(), Vec::new(), window, cx);
+                app.cloud.as_mut().unwrap().online = false;
+            })
+        });
+        cx.update(|_, cx| app.update(cx, |app, cx| app.maybe_check_update(cx)));
+        assert!(!asking(&app, cx), "offline: nothing to ask");
+        cx.update(|window, cx| app.update(cx, |app, cx| app.check_update_now(window, cx)));
+        assert_eq!(cx.update(|_, cx| app.read(cx).updates.manual), Some(Manual::Offline));
+
+        // The cloud turned this build away: the site is asked all the same.
+        cx.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.cloud.as_mut().unwrap().update_required = Some("0.99.0".into());
+                app.maybe_check_update(cx);
+            })
+        });
+        assert!(asking(&app, cx), "looks for the newer version it needs");
+        cx.run_until_parked();
+        // Settings › About's "Check for updates" asks too, instead of "offline".
+        cx.update(|window, cx| app.update(cx, |app, cx| app.check_update_now(window, cx)));
+        assert_eq!(cx.update(|_, cx| app.read(cx).updates.manual), Some(Manual::Checking));
+        cx.run_until_parked();
     }
 }

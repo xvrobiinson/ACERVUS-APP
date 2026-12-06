@@ -76,6 +76,10 @@ impl VzApp {
         if admin {
             if let Some(e) = self.cloud.as_ref().and_then(|c| c.drive.error.clone()) {
                 out.push(Reason { sev: 3, text: e, fix: Some((t("Open", "Abrir"), Fix::Settings)) });
+            } else if let Some(notice) = self.drive_notice() {
+                // Drive backups on before encryption wait for a recovery key
+                // without failing, so nothing else would say they stopped.
+                out.push(Reason { sev: 3, text: notice.into(), fix: Some((t("Open", "Abrir"), Fix::Settings)) });
             }
             let old = match &self.settings().last_backup_at {
                 None => Some(t("Not backed up yet", "Sin copia de seguridad").to_string()),
@@ -109,6 +113,14 @@ impl VzApp {
         }
         out.sort_by_key(|r| std::cmp::Reverse(r.sev));
         (out.first().map_or(1, |r| r.sev), out)
+    }
+
+    /// What the ring says, most serious first, for tests.
+    #[cfg(test)]
+    pub(super) fn status_lines(&self) -> (Severity, Vec<String>) {
+        self.begin_frame();
+        let (sev, reasons) = self.app_status();
+        (sev, reasons.into_iter().map(|r| r.text).collect())
     }
 
     fn ring_color(p: &Palette, sev: Severity) -> Hsla {

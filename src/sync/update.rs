@@ -54,11 +54,12 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 /// The newest release when it is newer than this app (None: up to date, or
 /// no installer to get right now).
 pub fn check(ep: &Endpoints) -> Result<Option<Release>, String> {
-    let mut res = auth::agent().get(&format!("{}/download/windows/info", ep.origin)).call().map_err(|e| e.to_string())?;
+    let failed = |e: ureq::Error| auth::request_failure(&e);
+    let mut res = auth::agent().get(&format!("{}/download/windows/info", ep.origin)).call().map_err(failed)?;
     if res.status() != 200 {
         return Err(format!("HTTP {}", res.status()));
     }
-    let info: Info = res.body_mut().read_json().map_err(|e| e.to_string())?;
+    let info: Info = res.body_mut().read_json().map_err(failed)?;
     Ok(newer(info, env!("CARGO_PKG_VERSION")))
 }
 
@@ -102,8 +103,10 @@ pub enum DownloadError {
 pub fn download(ep: &Endpoints, release: &Release, dir: &Path, progress: impl Fn(u64, Option<u64>)) -> Result<PathBuf, DownloadError> {
     let want = release.sha256.clone().ok_or(DownloadError::NoChecksum)?;
     let failed = |e: &dyn std::fmt::Display| DownloadError::Failed(e.to_string());
-    let mut res =
-        auth::agent_waiting(Duration::from_secs(15 * 60)).get(&format!("{}/download/windows", ep.origin)).call().map_err(|e| failed(&e))?;
+    let mut res = auth::agent_waiting(Duration::from_secs(15 * 60))
+        .get(&format!("{}/download/windows", ep.origin))
+        .call()
+        .map_err(|e| DownloadError::Failed(auth::request_failure(&e)))?;
     if res.status() != 200 {
         return Err(failed(&format!("HTTP {}", res.status())));
     }
@@ -139,6 +142,13 @@ pub fn download(ep: &Endpoints, release: &Release, dir: &Path, progress: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_check_never_repeats_the_address() {
+        let ep = Endpoints::new("https://x.convex.cloud", "/SECRETKEY?token=SECRETTOKEN");
+        let e = check(&ep).unwrap_err();
+        assert!(!e.contains("SECRET"), "{e}");
+    }
 
     #[test]
     fn only_a_higher_plain_version_is_newer() {

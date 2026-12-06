@@ -6,7 +6,30 @@ use serde_json::Value;
 
 use crate::i18n::t;
 use crate::services::settings::Settings;
+use crate::sync::outbox::Outcome;
 use crate::tr;
+
+/// A log line's worth of a refusal: the code only. The reply can carry
+/// amounts and names, which never go in the log.
+pub fn code_only(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Refused(e) => format!("refused: {}", e["code"].as_str().unwrap_or("no code")),
+        Outcome::Accepted(_) => "accepted".into(),
+        Outcome::NoAnswer => "no answer".into(),
+        Outcome::NotSent => "not sent".into(),
+    }
+}
+
+/// How many figures an `import_mismatch` refusal says differ. The figures
+/// themselves are money, so they never go in the log.
+pub fn differences_count(e: &Value) -> usize {
+    match &e["differences"] {
+        Value::Array(a) => a.len(),
+        Value::Object(o) => o.len(),
+        Value::Null => 0,
+        _ => 1,
+    }
+}
 
 pub fn describe(e: &Value, s: &Settings) -> String {
     let money = |k: &str| s.money().format(e[k].as_i64().unwrap_or(0));
@@ -16,14 +39,30 @@ pub fn describe(e: &Value, s: &Settings) -> String {
             .map(|d| s.date_style.format(d))
             .unwrap_or_default()
     };
+    let reason = e["reason"].as_str().unwrap_or_default();
     let text = match e["code"].as_str().unwrap_or_default() {
         "unauthenticated" => t("Your session ended. Sign in again.", "Tu sesión terminó. Inicia sesión de nuevo."),
         "forbidden" => forbidden(),
         "not_found" => t("That record no longer exists.", "Ese registro ya no existe."),
-        "invalid" => invalid(e),
+        "invalid" => return invalid(e),
+        "conflict" if reason == "restore_suspended" => t(
+            "Restoring a backup into a cloud business isn't available yet, so nothing changed.",
+            "Todavía no se puede restaurar una copia en un negocio en la nube, así que nada cambió.",
+        ),
         "conflict" => t(
             "Someone changed this record while you were editing it. Review the current values and try again.",
             "Alguien cambió este registro mientras lo editabas. Revisa los valores actuales e inténtalo de nuevo.",
+        ),
+        "stale" if e["field"] == "acknowledged" => t(
+            "The books changed after you reviewed this restore, so nothing changed. Review it again.",
+            "Los registros cambiaron después de revisar esta restauración, así que nada cambió. Revísala de nuevo.",
+        ),
+        // The restore counter (Q7): the books were replaced after this was made.
+        "stale" if reason == "restored" => restored(),
+        // Recorded earlier (same id), then a restore removed it (`outbox::replaced_notice`).
+        "stale" if reason == "replaced" => t(
+            "This was recorded earlier, but a restore later removed it from the books. The cloud keeps it in its copy from before the restore. Nothing more will be sent.",
+            "Esto se registró antes, pero una restauración lo quitó después de los registros. La nube lo guarda en su copia de antes de la restauración. No se enviará nada más.",
         ),
         "stale" => t(
             "The loan changed after this payment was entered (another payment may have been recorded). Review the loan, then send it again or discard it.",
@@ -92,8 +131,54 @@ pub fn forbidden() -> &'static str {
     t("Your role doesn't allow this. Ask an admin.", "Tu rol no permite esto. Pídeselo a un administrador.")
 }
 
-fn invalid(e: &Value) -> &'static str {
-    match e["reason"].as_str().unwrap_or_default() {
+/// The cloud's `not_linked`, also said before a restore is sent.
+pub fn not_linked() -> &'static str {
+    t(
+        "This backup isn't linked to a cloud business, so it can't replace these books. Nothing changed.",
+        "Esta copia no está vinculada a un negocio en la nube, así que no puede reemplazar estos registros. Nada cambió.",
+    )
+}
+
+/// A restore preview found collector payments waiting (S6).
+pub fn waiting_to_restore() -> String {
+    waiting(&serde_json::json!({ "field": "book" }))
+}
+
+/// Books linked to a cloud business offered for a Move (Q15).
+pub fn already_linked() -> &'static str {
+    t(
+        "These books are already linked to a cloud business, so they can't be moved again. Nothing was sent.",
+        "Estos registros ya están vinculados a un negocio en la nube, así que no se pueden mover de nuevo. No se envió nada.",
+    )
+}
+
+/// A backup file that can't be read or checked.
+pub fn unreadable_backup(e: &anyhow::Error) -> String {
+    crate::tr!("This file can't be restored: {e:#}", "Este archivo no se puede restaurar: {e:#}")
+}
+
+/// A backup from a cloud business offered for the PC's own books (Q17).
+pub fn cloud_backup_here() -> &'static str {
+    t(
+        "This backup comes from a cloud business, so it can't replace the books on this PC. Nothing changed.",
+        "Esta copia viene de un negocio en la nube, así que no puede reemplazar los registros de esta PC. Nada cambió.",
+    )
+}
+
+/// The books were restored after this was made (`stale`, `restored`).
+fn restored() -> &'static str {
+    t(
+        "The books were restored after this was entered. Check it against the restored books, then send it again or discard it.",
+        "Los registros se restauraron después de anotar esto. Revísalo con los registros restaurados y luego envíalo de nuevo o descártalo.",
+    )
+}
+
+fn invalid(e: &Value) -> String {
+    // A restore counter the cloud never gave: sent again by a person, like a restore's refusal.
+    if e["field"] == "seenEpoch" {
+        return restored().to_string();
+    }
+    let text = match e["reason"].as_str().unwrap_or_default() {
         "required" => t("Fill in the required fields", "Completa los campos obligatorios"),
         "too_long" => t("That text is too long", "El texto es muy largo"),
         "one_line" => t("Write it on one line", "Escríbelo en una sola línea"),
@@ -109,9 +194,71 @@ fn invalid(e: &Value) -> &'static str {
         "before_start" => t("The date is before the loan started", "La fecha es anterior al inicio del préstamo"),
         "before_last_payment" => t("The date is before the latest payment", "La fecha es anterior al último pago"),
         "photo" => t("Use a JPEG, PNG or WebP picture under 4 MB", "Usa una foto JPEG, PNG o WebP de menos de 4 MB"),
-        "confirm_name" => t("Type the business name exactly as shown", "Escribe el nombre del negocio tal como aparece"),
+        // `name` is the restore's (`confirmName`).
+        "confirm_name" | "name" => t("Type the business name exactly as shown", "Escribe el nombre del negocio tal como aparece"),
         "logo" => t("Use a PNG, JPEG or WebP picture under 1 MB", "Usa una imagen PNG, JPEG o WebP de menos de 1 MB"),
+        "collector_payment_waiting" => return waiting(e),
+        "too_large" => match e["operation"].as_str() {
+            // A Move or a restore that wouldn't fit in one cloud step.
+            Some("move") => t(
+                "These books are too large to move to the cloud in one step, so nothing was moved. Contact Acervus support.",
+                "Estos registros son demasiado grandes para pasarlos a la nube en un solo paso, así que no se pasó nada. Contacta al soporte de Acervus.",
+            ),
+            // A restore, the undo right after it, or reading the books for it.
+            Some(_) => t(
+                "This backup is too large to restore in one step, so nothing changed. Contact Acervus support.",
+                "Esta copia es demasiado grande para restaurarla en un solo paso, así que nada cambió. Contacta al soporte de Acervus.",
+            ),
+            None => t("That value is too large", "Ese valor es demasiado grande"),
+        },
+        "update_required" => t(
+            "This version of the app is too old for this. Update the app and try again.",
+            "Esta versión de la app es muy vieja para esto. Actualiza la app e inténtalo de nuevo.",
+        ),
+        "not_linked" => not_linked(),
+        "other_business" => t(
+            "These books are linked to another cloud business, so nothing changed.",
+            "Estos registros están vinculados a otro negocio en la nube, así que nada cambió.",
+        ),
         _ => t("Check the values and try again", "Revisa los valores e inténtalo de nuevo"),
+    };
+    text.to_string()
+}
+
+/// The loan freeze: collector payments wait for confirmation, named by their
+/// receipt numbers (the web's `waitingText`). A restore is held for the whole
+/// book, not for one loan.
+fn waiting(e: &Value) -> String {
+    let nos: Vec<i64> = e["receiptNos"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let list = nos.iter().map(|n| format!("#{n}")).collect::<Vec<_>>().join(", ");
+    let n = nos.len();
+    if e["field"] == "book" {
+        if n == 0 {
+            return t(
+                "Collector payments are waiting for confirmation. Confirm or reject them first, then restore.",
+                "Hay cobros esperando confirmación. Confírmalos o recházalos primero y luego restaura.",
+            )
+            .to_string();
+        }
+        return tr!(
+            "Collector payments are waiting for confirmation (receipt(s) {list}). Confirm or reject them first, then restore.",
+            "Hay cobros esperando confirmación (recibo(s) {list}). Confírmalos o recházalos primero y luego restaura."
+        );
+    }
+    match n {
+        0 => t(
+            "A collector payment on this loan is waiting for confirmation. Confirm or reject it first.",
+            "Un cobro de este préstamo espera confirmación. Confírmalo o recházalo primero.",
+        )
+        .to_string(),
+        1 => tr!(
+            "A collector payment on this loan is waiting for confirmation (receipt {list}). Confirm or reject it first.",
+            "Un cobro de este préstamo espera confirmación (recibo {list}). Confírmalo o recházalo primero."
+        ),
+        _ => tr!(
+            "{n} collector payments on this loan are waiting for confirmation (receipts {list}). Confirm or reject them first.",
+            "{n} cobros de este préstamo esperan confirmación (recibos {list}). Confírmalos o recházalos primero."
+        ),
     }
 }
 
@@ -121,6 +268,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn the_log_line_for_a_refusal_has_the_code_and_no_figures() {
+        let e = json!({ "code": "insufficient_cash", "available": 123456, "name": "Maria Lopez" });
+        assert_eq!(code_only(&Outcome::Refused(e)), "refused: insufficient_cash");
+        assert_eq!(code_only(&Outcome::NoAnswer), "no answer");
+    }
+
+    #[test]
+    fn differences_are_counted_never_shown() {
+        let two = json!({ "code": "import_mismatch", "differences": [{ "field": "cash", "ours": 100 }, { "field": "x" }] });
+        assert_eq!(differences_count(&two), 2);
+        assert_eq!(differences_count(&json!({ "differences": { "cash": 1 } })), 1);
+        assert_eq!(differences_count(&json!({ "code": "import_mismatch" })), 0);
+    }
+
+    #[test]
     fn codes_become_sentences() {
         let s = Settings::default();
         let conflict = describe(&json!({ "code": "conflict" }), &s);
@@ -128,5 +290,63 @@ mod tests {
         assert!(describe(&json!({ "code": "insufficient_cash", "available": 150000 }), &s).contains("1,500.00"));
         assert!(describe(&json!({ "code": "server", "message": "boom" }), &s).ends_with("boom"));
         assert_eq!(describe(&json!({ "code": "something_new" }), &s), describe(&json!({}), &s));
+    }
+
+    // ----- W4: the contract's refusals and the loan freeze --------------------
+
+    fn says(e: serde_json::Value) -> String {
+        describe(&e, &Settings::default())
+    }
+
+    #[test]
+    fn the_loan_freeze_names_the_collector_payments_that_wait() {
+        let waiting = |nos: serde_json::Value| says(json!({ "code": "invalid", "reason": "collector_payment_waiting", "receiptNos": nos }));
+        let check = says(json!({ "code": "invalid" }));
+        let (none, one, two) = (waiting(json!([])), waiting(json!([12])), waiting(json!([12, 15])));
+        for text in [&none, &one, &two] {
+            assert_ne!(text, &check, "not \"check the values\"");
+        }
+        assert!(one.contains("#12"), "{one}");
+        assert!(two.contains("#12, #15") && two.starts_with("2 "), "{two}");
+        assert_eq!(waiting(json!(["x", 12, 1.5])), one, "only whole receipt numbers are named");
+        assert_eq!(says(json!({ "code": "invalid", "reason": "collector_payment_waiting" })), none);
+        // A restore is refused for the whole book, not for one loan.
+        let book = says(json!({ "code": "invalid", "field": "book", "reason": "collector_payment_waiting", "receiptNos": [12] }));
+        assert!(book.contains("#12") && book != one, "{book}");
+    }
+
+    #[test]
+    fn too_large_says_what_couldnt_be_done_in_one_step() {
+        let large =
+            |op: &str| says(json!({ "code": "invalid", "field": "book", "reason": "too_large", "operation": op, "limit": "codeTime" }));
+        let check = says(json!({ "code": "invalid" }));
+        let (moving, restoring) = (large("move"), large("restore"));
+        assert!(moving != check && restoring != check && moving != restoring);
+        assert_eq!(large("undo"), restoring, "the undo right after a restore is part of it");
+        assert_eq!(large("read"), restoring);
+        assert_ne!(says(json!({ "code": "invalid", "reason": "too_large" })), check, "a value too large");
+    }
+
+    #[test]
+    fn each_restore_refusal_has_its_own_sentence() {
+        let texts = [
+            says(json!({ "code": "conflict", "reason": "restore_suspended" })),
+            says(json!({ "code": "invalid", "field": "bookBusinessId", "reason": "not_linked" })),
+            says(json!({ "code": "invalid", "field": "bookBusinessId", "reason": "other_business" })),
+            says(json!({ "code": "stale", "field": "acknowledged" })),
+            says(json!({ "code": "stale", "reason": "restored" })),
+            says(json!({ "code": "invalid", "reason": "update_required" })),
+            // Known codes alone keep their sentences.
+            says(json!({ "code": "conflict" })),
+            says(json!({ "code": "stale" })),
+            says(json!({ "code": "invalid" })),
+        ];
+        let distinct: std::collections::HashSet<&String> = texts.iter().collect();
+        assert_eq!(distinct.len(), texts.len(), "{texts:#?}");
+        assert_eq!(
+            says(json!({ "code": "invalid", "field": "confirmName", "reason": "name" })),
+            says(json!({ "code": "invalid", "reason": "confirm_name" })),
+            "the typed business name"
+        );
     }
 }

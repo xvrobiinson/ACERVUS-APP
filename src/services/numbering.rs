@@ -58,8 +58,13 @@ pub fn set_letters(c: &Connection, typed: &str) -> Result<String> {
     Ok(letters)
 }
 
+/// Whether the book has a cloud link row. Books older than cloud sync have no
+/// `sync_state` table: not linked. A row that can't be read still counts, so
+/// such books are never numbered here and still open (B3 refuses to move them).
 fn linked(c: &Connection) -> Result<bool> {
-    Ok(crate::sync::replica::link(c)?.is_some())
+    let table: bool =
+        c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state')", [], |r| r.get(0))?;
+    Ok(table && c.query_row("SELECT EXISTS(SELECT 1 FROM sync_state WHERE id = 1)", [], |r| r.get(0))?)
 }
 
 /// Gives a new client the next number, if the book is numbered.
