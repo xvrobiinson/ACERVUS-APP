@@ -11,7 +11,7 @@ use crate::app::{CompanyField, VzApp};
 use crate::domain::loans::{Frequency, RATE_PRESETS};
 use crate::domain::money::{NumberStyle, Rate};
 use crate::i18n::{Lang, t};
-use crate::services::settings::{Paper, ReceiptFormat, ReceiptShow};
+use crate::services::settings::{PRIVACY_MINUTES, Paper, ReceiptFormat, ReceiptShow};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{icon, kbd, sel};
@@ -1412,8 +1412,24 @@ impl VzApp {
             )));
 
         let sync = self.sync_settings(&p, cx);
+        let privacy_opts = PRIVACY_MINUTES.map(|m| (m, if m == 0 { t("Off", "No").to_string() } else { format!("{m} min") }));
         let privacy = v_flex()
             .gap(px(space::M))
+            // The privacy screen (V2 slice 5), this PC's own.
+            .child(row(
+                &p,
+                t("Privacy screen", "Pantalla de privacidad"),
+                Some(t(
+                    "Hides the app after this long without use, and when the window is minimized. Nothing is signed out.",
+                    "Oculta la app tras este tiempo sin uso y al minimizar la ventana. No se cierra la sesión.",
+                )),
+                sheet::choice_inline(
+                    Segmented::pick("privacy-minutes", privacy_opts, s.privacy_minutes, cx, |app, v, w, cx| {
+                        app.update_settings(|s| s.privacy_minutes = v, w, cx)
+                    }),
+                    &p,
+                ),
+            ))
             .child(
                 h_flex()
                     .gap(px(space::S))

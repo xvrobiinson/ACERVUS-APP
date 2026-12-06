@@ -1916,5 +1916,10 @@
 "Client #{no} · {n} open loans":["Kliente #{no} · {n} fiansa habrí","Klant #{no} · {n} open leningen"],
 "The letters new loans start with. References already given never change.":["E lettenan ku fiansa nobo ta kuminsá kuné. Referensianan ku a duna kaba nunka ta kambia.","De letters waarmee nieuwe leningen beginnen. Al gegeven referenties veranderen nooit."],
 "{letters} · like {sample}":["{letters} · manera {sample}","{letters} · zoals {sample}"],
-"New loans only, like {sample}. References already given never change.":["Fiansa nobo so, manera {sample}. Referensianan ku a duna kaba nunka ta kambia.","Alleen nieuwe leningen, zoals {sample}. Al gegeven referenties veranderen nooit."]
+"New loans only, like {sample}. References already given never change.":["Fiansa nobo so, manera {sample}. Referensianan ku a duna kaba nunka ta kambia.","Alleen nieuwe leningen, zoals {sample}. Al gegeven referenties veranderen nooit."],
+"Acervus is hidden":["Acervus ta skondí","Acervus is verborgen"],
+"Click or press a key to continue":["Klek of primi un tecla pa sigui","Klik of druk op een toets om verder te gaan"],
+"Hides the app after this long without use, and when the window is minimized. Nothing is signed out.":["Ta skonde e app despues di e tempu aki sin uso, i ora e bentana ta minimisá. Niun hende no ta sali for di sesion.","Verbergt de app na zo lang zonder gebruik en als het venster wordt geminimaliseerd. Er wordt niemand afgemeld."],
+"Off":["Pagá","Uit"],
+"Privacy screen":["Pantaya di privasidat","Privacyscherm"]
 }

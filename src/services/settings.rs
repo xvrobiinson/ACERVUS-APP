@@ -302,6 +302,16 @@ impl Default for ReceiptCompanyFields {
     }
 }
 
+/// The privacy screen's choices, in minutes without use; 0 is off (V2 slice 5).
+pub const PRIVACY_MINUTES: [u8; 5] = [0, 1, 2, 5, 10];
+/// The privacy screen covers after 2 minutes unless this PC chose otherwise.
+pub const DEFAULT_PRIVACY_MINUTES: u8 = 2;
+
+/// A saved privacy choice, or the default for a missing or unknown one.
+fn privacy_minutes(saved: Option<&str>) -> u8 {
+    saved.and_then(|v| v.parse().ok()).filter(|m| PRIVACY_MINUTES.contains(m)).unwrap_or(DEFAULT_PRIVACY_MINUTES)
+}
+
 /// Company details printed on a receipt (see `Settings::receipt_company_lines`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompanyLines {
@@ -347,6 +357,9 @@ pub struct Settings {
     pub default_reinvest: u8,
     /// The paper this PC prints receipts on (this PC's own).
     pub receipt_paper: Paper,
+    /// The privacy screen's minutes without use before it covers the app
+    /// (this PC's own; V2 slice 5): one of [`PRIVACY_MINUTES`], 0 is off.
+    pub privacy_minutes: u8,
     pub theme: ThemePref,
     pub chart_range: ChartRange,
     pub show_interest_line: bool,
@@ -398,6 +411,7 @@ impl Default for Settings {
             late_fee_mode: crate::domain::installments::FeeMode::Installment,
             default_reinvest: 0,
             receipt_paper: Paper::Letter,
+            privacy_minutes: DEFAULT_PRIVACY_MINUTES,
             theme: ThemePref::Light,
             chart_range: ChartRange::SixMonths,
             show_interest_line: true,
@@ -459,6 +473,7 @@ impl Settings {
             late_fee_mode: get("late_fee_mode").map(crate::domain::installments::FeeMode::from_key).unwrap_or_default(),
             default_reinvest: get("default_reinvest").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0).min(100),
             receipt_paper: get("receipt_paper").map(Paper::from_key).unwrap_or_default(),
+            privacy_minutes: privacy_minutes(get("privacy_minutes")),
             theme: match get("theme") {
                 Some("dark") => ThemePref::Dark,
                 Some("system") => ThemePref::System,
@@ -505,6 +520,7 @@ impl Settings {
             ("late_fee_mode", self.late_fee_mode.key().into()),
             ("default_reinvest", self.default_reinvest.to_string()),
             ("receipt_paper", self.receipt_paper.key().into()),
+            ("privacy_minutes", self.privacy_minutes.to_string()),
             ("theme", self.theme.key().into()),
             ("chart_range", self.chart_range.key().into()),
             ("show_interest_line", b(self.show_interest_line)),
@@ -573,5 +589,22 @@ mod tests {
         assert_eq!(ThemePref::System.resolved(false), ThemePref::Light);
         assert_eq!(ThemePref::Light.resolved(true), ThemePref::Light);
         assert_eq!(ThemePref::Dark.resolved(false), ThemePref::Dark);
+    }
+
+    /// The privacy screen's minutes (V2 slice 5): each choice is saved and
+    /// read back; nothing saved, or a value not offered, reads as 2.
+    #[test]
+    fn the_privacy_screen_is_saved_for_this_pc_and_starts_at_two_minutes() {
+        for m in PRIVACY_MINUTES {
+            let saved = Settings { privacy_minutes: m, ..Settings::default() }.to_pairs();
+            let map: HashMap<String, String> = saved.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            assert_eq!(Settings::from_map(&map).privacy_minutes, m);
+        }
+        assert_eq!(Settings::default().privacy_minutes, 2);
+        assert_eq!(Settings::from_map(&HashMap::new()).privacy_minutes, 2);
+        for odd in ["3", "-1", "300", "two"] {
+            let map = HashMap::from([("privacy_minutes".to_string(), odd.to_string())]);
+            assert_eq!(Settings::from_map(&map).privacy_minutes, 2, "{odd}");
+        }
     }
 }

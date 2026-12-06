@@ -13,7 +13,12 @@ use crate::ui::theme::Palette;
 /// The product mark: the ring and dot on the palette's tile (`kit::Logo`):
 /// black in the app, Deep Emerald on the signed-out screens.
 pub(crate) fn mark(p: &Palette) -> crate::ui::kit::Logo {
-    let logo = crate::ui::kit::Logo::new(24.).colors(p.splash.tile, p.splash.ring);
+    mark_at(p, 24.)
+}
+
+/// The product mark at another size (the privacy screen's is 56).
+pub(crate) fn mark_at(p: &Palette, size: f32) -> crate::ui::kit::Logo {
+    let logo = crate::ui::kit::Logo::new(size).colors(p.splash.tile, p.splash.ring);
     match p.splash.tile_line {
         Some(edge) => logo.edge(edge),
         None => logo,

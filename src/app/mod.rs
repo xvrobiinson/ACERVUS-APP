@@ -19,6 +19,7 @@ mod hero;
 pub(crate) mod links;
 pub(crate) mod motion;
 mod prefs;
+mod privacy;
 mod profile;
 mod receipt_window;
 pub(crate) use profile::initials_of;
@@ -150,6 +151,8 @@ pub struct VzApp {
     pub(crate) receipt_pdf_busy: bool,
     /// The folder the last receipt PDF went to, while the app runs.
     pub(crate) receipt_pdf_dir: Option<std::path::PathBuf>,
+    /// The privacy screen's cover and last use (V2 slice 5).
+    pub(crate) privacy: Rc<privacy::Privacy>,
     /// Disk facts shown in Settings (backups, folder checks).
     pub(crate) settings_facts: Option<crate::ui::screens::settings::SettingsFacts>,
     /// The Settings category open in a popup, if any.
@@ -376,6 +379,7 @@ impl VzApp {
             file_dialog: None,
             receipt_pdf_busy: false,
             receipt_pdf_dir: None,
+            privacy: privacy::Privacy::new(focus.clone(), cx),
             settings_facts: None,
             settings_panel: None,
             settings_page: None,
@@ -734,6 +738,8 @@ impl VzApp {
                         }
                         // The message after saving a payment.
                         "saved" => app.notify_success(t("Payment saved", "Pago guardado"), window, cx),
+                        // The privacy screen's cover (V2 slice 5).
+                        "privacy" => app.privacy.cover(window, cx),
                         _ => {}
                     }
                 }
@@ -764,14 +770,17 @@ impl VzApp {
         .detach();
         // The Team section: here when the window comes to the front, gone
         // when it goes to the back.
-        cx.observe_window_activation(window, |app, window, _| {
+        cx.observe_window_activation(window, |app, window, cx| {
             if window.is_window_active() {
                 app.team_beat(window);
             } else {
                 app.team_leave();
+                // Minimizing leaves the window too: cover at once.
+                app.privacy_tick(window, cx);
             }
         })
         .detach();
+        app.start_privacy(window, cx);
         app
     }
 
@@ -1504,6 +1513,9 @@ impl Render for VzApp {
             // Messages over everything, dialogs included; they take no clicks.
             .children(self.render_tour(window, cx).map(|t| deferred(t).with_priority(3)))
             .child(deferred(self.render_toasts()).with_priority(2))
+            // The privacy screen, over everything (V2 slice 5).
+            .child(self.privacy_watcher())
+            .children(self.render_privacy(cx))
             .when(self.motion.splash, |d| d.child(crate::ui::kit::Splash::new("launch-splash")))
     }
 }

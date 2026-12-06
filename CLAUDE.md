@@ -337,6 +337,14 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   its facts, this PC's paper, WhatsApp (payment receipts), Save PDF (headless
   Edge prints a Letter page, `services/edge_pdf.rs`; the print window when Edge
   fails) and Print (the browser's print window); nothing prints by itself.
+- The privacy screen (V2 slice 5, `app/privacy.rs`) covers the whole window,
+  popups included, after the minutes without use this PC chose (Settings ›
+  Privacy, 2 by default, Off) and when the window is minimized; not when it
+  only loses focus. Keys are watched with `cx.intercept_keystrokes` (they
+  reach dialogs without passing through the app's tree), and the cover takes
+  the keyboard while it shows: GPUI still hands a stopped key to the first
+  capture listener on the focus path, which would mark an open form as typed
+  in. Its `deferred` priority, 1000, keeps it above popups (100).
 - Form tests run in a GPUI test window (`#[gpui::test]`, dev-dependency
   `gpui-pre` with `test-support`). In a test module that does `use super::*`
   over the kit's glob import, add `use core::prelude::v1::test;` and
@@ -355,7 +363,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `settings-data`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `settings-data`, `settings-receipt-look`,
   `settings-receipt-parts`). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the
   app isn't the foreground window they land in the user's other programs.
