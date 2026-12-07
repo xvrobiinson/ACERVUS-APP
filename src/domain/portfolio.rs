@@ -682,7 +682,7 @@ mod tests {
     }
 
     fn pay(l: &mut LoanBook, amount: Cents, on: NaiveDate) {
-        let a = allocate(&l.facts, &l.payments, amount, 0, on, d(2030, 1, 1)).unwrap();
+        let a = allocate(&l.facts, &l.payments, amount, 0, on, d(2030, 1, 1), None).unwrap();
         l.payments.push(PaymentFact { paid_on: on, principal: a.principal, interest: a.interest, fee: 0 });
         if a.pays_off() {
             l.facts.status = ContractStatus::PaidOff;

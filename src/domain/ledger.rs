@@ -14,6 +14,7 @@
 
 use chrono::NaiveDate;
 
+use crate::domain::installments::Part;
 use crate::domain::loans::{Frequency, PeriodRate};
 use crate::domain::money::Cents;
 use crate::i18n::t;
@@ -271,6 +272,15 @@ pub enum PaymentError {
     LoanClosed,
     #[error("fee too large")]
     FeeTooLarge,
+    /// A chosen split whose parts and fee don't add up to the payment.
+    #[error("split mismatch")]
+    SplitMismatch { allocated: Cents, amount: Cents },
+    /// A chosen split with more of one part than is owed.
+    #[error("exceeds part")]
+    ExceedsPart { part: Part, owed: Cents },
+    /// A chosen split on a loan that is no longer interest only.
+    #[error("chosen split method")]
+    ChosenSplitMethod,
 }
 
 impl PaymentError {
@@ -285,12 +295,30 @@ impl PaymentError {
             PaymentError::InFuture => t("The date is in the future", "La fecha está en el futuro"),
             PaymentError::LoanClosed => t("This loan is closed", "Este préstamo está cerrado"),
             PaymentError::FeeTooLarge => t("The fee is larger than the payment", "El cargo es mayor que el pago"),
+            // With their figures in `services::lending`; these are the words without them.
+            PaymentError::SplitMismatch { .. } | PaymentError::ExceedsPart { .. } => {
+                t("Check the values and try again", "Revisa los valores e inténtalo de nuevo")
+            }
+            PaymentError::ChosenSplitMethod => t(
+                "It was applied as Extra to capital or By hand, which only an interest-only loan can keep",
+                "Se aplicó como Abono a capital o Manual, y eso solo lo conserva un préstamo de solo interés",
+            ),
         }
     }
 }
 
+/// An interest and capital split chosen by the person in the web app (Extra
+/// to capital, By hand), not the automatic one. The fee is the payment's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChosenSplit {
+    pub interest: Cents,
+    pub principal: Cents,
+}
+
 /// Allocates a payment received on `paid_on`: fee as entered, then interest
-/// owed, then capital. Amounts above what is owed are refused.
+/// owed, then capital. Amounts above what is owed are refused. With a chosen
+/// `split`, its interest and capital are used as given if they fit (the
+/// web's `allocate` and `checkSplit`); with none, the split is worked out.
 pub fn allocate(
     loan: &LoanFacts,
     payments: &[PaymentFact],
@@ -298,6 +326,7 @@ pub fn allocate(
     fee: Cents,
     paid_on: NaiveDate,
     today: NaiveDate,
+    split: Option<ChosenSplit>,
 ) -> Result<Allocation, PaymentError> {
     if amount <= 0 {
         return Err(PaymentError::NotPositive);
@@ -324,8 +353,16 @@ pub fn allocate(
     if available > pos.payoff() {
         return Err(PaymentError::Overpayment { payoff: pos.payoff() + fee });
     }
-    let interest = available.min(pos.interest_outstanding.max(0));
-    let principal = (available - interest).min(pos.principal_outstanding);
+    let (interest, principal) = match split {
+        None => {
+            let interest = available.min(pos.interest_outstanding.max(0));
+            (interest, (available - interest).min(pos.principal_outstanding))
+        }
+        Some(s) => {
+            check_split(s, amount, fee, &pos)?;
+            (s.interest, s.principal)
+        }
+    };
     Ok(Allocation {
         interest,
         principal,
@@ -336,12 +373,35 @@ pub fn allocate(
     })
 }
 
-/// A recorded payment before its split is known.
+/// Whether a chosen split fits the payment and what is owed at its moment,
+/// in the web's order: no negative part, parts and fee add up to the amount,
+/// no more interest than is owed, no more capital than is owed.
+fn check_split(s: ChosenSplit, amount: Cents, fee: Cents, pos: &Position) -> Result<(), PaymentError> {
+    if s.interest < 0 || s.principal < 0 {
+        return Err(PaymentError::NotPositive);
+    }
+    let allocated = fee + s.interest + s.principal;
+    if allocated != amount {
+        return Err(PaymentError::SplitMismatch { allocated, amount });
+    }
+    let interest_owed = pos.interest_outstanding.max(0);
+    if s.interest > interest_owed {
+        return Err(PaymentError::ExceedsPart { part: Part::Interest, owed: interest_owed });
+    }
+    if s.principal > pos.principal_outstanding {
+        return Err(PaymentError::ExceedsPart { part: Part::Principal, owed: pos.principal_outstanding });
+    }
+    Ok(())
+}
+
+/// A recorded payment before its split is known. `split` is set when the
+/// person chose it: it is kept, or the whole run is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaymentInput {
     pub paid_on: NaiveDate,
     pub amount: Cents,
     pub fee: Cents,
+    pub split: Option<ChosenSplit>,
 }
 
 /// Splits every payment on a loan again, oldest first, from the loan's
@@ -365,7 +425,7 @@ pub fn reallocate(loan: &LoanFacts, payments: &[PaymentInput], today: NaiveDate)
         }
         // After a payoff nothing is owed, so a later payment is refused as
         // an overpayment.
-        let a = allocate(&open, &facts, p.amount, p.fee, p.paid_on, today).map_err(|e| (i, e))?;
+        let a = allocate(&open, &facts, p.amount, p.fee, p.paid_on, today, p.split).map_err(|e| (i, e))?;
         facts.push(PaymentFact { paid_on: p.paid_on, principal: a.principal, interest: a.interest, fee: a.fee });
         out.push(a);
     }
@@ -510,7 +570,7 @@ mod tests {
     }
 
     fn pay(l: &LoanFacts, history: &mut Vec<PaymentFact>, amount: Cents, on: NaiveDate) -> Allocation {
-        let a = allocate(l, history, amount, 0, on, d(2030, 1, 1)).expect("allocates");
+        let a = allocate(l, history, amount, 0, on, d(2030, 1, 1), None).expect("allocates");
         history.push(PaymentFact { paid_on: on, principal: a.principal, interest: a.interest, fee: 0 });
         a
     }
@@ -597,7 +657,7 @@ mod tests {
     fn payoff_closes_and_overpayment_is_refused() {
         let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
         let mut h = Vec::new();
-        assert_eq!(allocate(&l, &h, 200_000, 0, d(2026, 1, 10), d(2030, 1, 1)), Err(PaymentError::Overpayment { payoff: 110_000 }));
+        assert_eq!(allocate(&l, &h, 200_000, 0, d(2026, 1, 10), d(2030, 1, 1), None), Err(PaymentError::Overpayment { payoff: 110_000 }));
         let a = pay(&l, &mut h, 110_000, d(2026, 1, 10));
         assert!(a.pays_off());
         // No interest is charged once the capital is repaid.
@@ -612,19 +672,19 @@ mod tests {
         let mut h = Vec::new();
         pay(&l, &mut h, 1_000, d(2026, 3, 1));
         let today = d(2026, 4, 1);
-        assert_eq!(allocate(&l, &h, 100, 0, d(2026, 2, 1), today), Err(PaymentError::BeforeLastPayment { last: d(2026, 3, 1) }));
-        assert_eq!(allocate(&l, &h, 100, 0, d(2026, 4, 2), today), Err(PaymentError::InFuture));
-        assert_eq!(allocate(&l, &h, 100, 0, d(2025, 12, 31), today), Err(PaymentError::BeforeStart));
-        assert_eq!(allocate(&l, &h, 0, 0, today, today), Err(PaymentError::NotPositive));
-        assert_eq!(allocate(&l, &h, 100, 200, today, today), Err(PaymentError::FeeTooLarge));
+        assert_eq!(allocate(&l, &h, 100, 0, d(2026, 2, 1), today, None), Err(PaymentError::BeforeLastPayment { last: d(2026, 3, 1) }));
+        assert_eq!(allocate(&l, &h, 100, 0, d(2026, 4, 2), today, None), Err(PaymentError::InFuture));
+        assert_eq!(allocate(&l, &h, 100, 0, d(2025, 12, 31), today, None), Err(PaymentError::BeforeStart));
+        assert_eq!(allocate(&l, &h, 0, 0, today, today, None), Err(PaymentError::NotPositive));
+        assert_eq!(allocate(&l, &h, 100, 200, today, today, None), Err(PaymentError::FeeTooLarge));
         l.status = ContractStatus::PaidOff;
-        assert_eq!(allocate(&l, &h, 100, 0, today, today), Err(PaymentError::LoanClosed));
+        assert_eq!(allocate(&l, &h, 100, 0, today, today, None), Err(PaymentError::LoanClosed));
     }
 
     #[test]
     fn fee_comes_first() {
         let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
-        let a = allocate(&l, &[], 15_000, 2_500, d(2026, 1, 10), d(2030, 1, 1)).unwrap();
+        let a = allocate(&l, &[], 15_000, 2_500, d(2026, 1, 10), d(2030, 1, 1), None).unwrap();
         assert_eq!((a.fee, a.interest, a.principal), (2_500, 10_000, 2_500));
     }
 
@@ -641,7 +701,7 @@ mod tests {
 
     #[test]
     fn reallocation_follows_edited_terms() {
-        let input = |amount: Cents, on: NaiveDate| PaymentInput { paid_on: on, amount, fee: 0 };
+        let input = |amount: Cents, on: NaiveDate| PaymentInput { paid_on: on, amount, fee: 0, split: None };
         let payments = [input(60_000, d(2026, 2, 1)), input(5_000, d(2026, 3, 1))];
         let today = d(2026, 6, 1);
         let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
@@ -668,10 +728,81 @@ mod tests {
     fn nothing_is_owed_after_a_payoff() {
         let l = loan(100_000, 10, Frequency::Monthly, d(2026, 1, 1));
         let payments = [
-            PaymentInput { paid_on: d(2026, 1, 10), amount: 110_000, fee: 0 },
-            PaymentInput { paid_on: d(2026, 2, 1), amount: 1_000, fee: 0 },
+            PaymentInput { paid_on: d(2026, 1, 10), amount: 110_000, fee: 0, split: None },
+            PaymentInput { paid_on: d(2026, 2, 1), amount: 1_000, fee: 0, split: None },
         ];
         assert_eq!(reallocate(&l, &payments, d(2026, 6, 1)), Err((1, PaymentError::Overpayment { payoff: 0 })));
+    }
+
+    /// The owner's example (2026-12-07): 300 at 25% a month, interest only,
+    /// from Oct 30. On Dec 2 two periods' interest is charged (150), so 175
+    /// splits automatically as 150 + 25. Applied as Extra to capital in the
+    /// web app it is stored as 75 interest and 100 capital: that split is
+    /// used as given.
+    #[test]
+    fn a_chosen_split_is_used_as_given() {
+        let l = loan(30_000, 25, Frequency::Monthly, d(2026, 10, 30));
+        let (on, today) = (d(2026, 12, 2), d(2026, 12, 7));
+        let auto = allocate(&l, &[], 17_500, 0, on, today, None).unwrap();
+        assert_eq!((auto.interest, auto.principal, auto.principal_after), (15_000, 2_500, 27_500), "automatic, as before");
+
+        let a = allocate(&l, &[], 17_500, 0, on, today, Some(ChosenSplit { interest: 7_500, principal: 10_000 })).unwrap();
+        assert_eq!((a.fee, a.interest, a.principal), (0, 7_500, 10_000));
+        assert_eq!((a.principal_before, a.principal_after, a.interest_after), (30_000, 20_000, 7_500));
+        // The next period's interest is on the 200 left.
+        let paid = [PaymentFact { paid_on: on, principal: 10_000, interest: 7_500, fee: 0 }];
+        assert_eq!(position(&l, &paid, d(2026, 12, 30)).periods.last().map(|p| (p.balance, p.interest)), Some((20_000, 5_000)));
+    }
+
+    /// The same checks, in the same order, as the web's `checkSplit`.
+    #[test]
+    fn a_chosen_split_that_doesnt_fit_is_refused() {
+        let l = loan(30_000, 25, Frequency::Monthly, d(2026, 10, 30));
+        let split = |amount: Cents, fee: Cents, interest: Cents, principal: Cents| {
+            allocate(&l, &[], amount, fee, d(2026, 12, 2), d(2026, 12, 7), Some(ChosenSplit { interest, principal }))
+        };
+        assert_eq!(split(17_500, 0, -500, 18_000), Err(PaymentError::NotPositive));
+        assert_eq!(split(17_500, 0, 7_500, 9_000), Err(PaymentError::SplitMismatch { allocated: 16_500, amount: 17_500 }));
+        assert_eq!(split(17_500, 500, 7_500, 10_000), Err(PaymentError::SplitMismatch { allocated: 18_000, amount: 17_500 }));
+        // On Dec 2, 150 of interest and 300 of capital are owed.
+        assert_eq!(split(20_000, 0, 16_000, 4_000), Err(PaymentError::ExceedsPart { part: Part::Interest, owed: 15_000 }));
+        assert_eq!(split(31_000, 0, 0, 31_000), Err(PaymentError::ExceedsPart { part: Part::Principal, owed: 30_000 }));
+        // More than everything owed is still an overpayment, checked first.
+        assert_eq!(split(50_000, 0, 15_000, 35_000), Err(PaymentError::Overpayment { payoff: 45_000 }));
+        // The charge comes on top of the chosen parts.
+        let a = split(18_000, 500, 7_500, 10_000).unwrap();
+        assert_eq!((a.fee, a.interest, a.principal), (500, 7_500, 10_000));
+    }
+
+    /// Owner decision D1 (2026-12-07), "Keep as recorded": when an earlier
+    /// payment changes, a chosen split stays as stored while it fits, and
+    /// the change is refused when it no longer does.
+    #[test]
+    fn reallocation_keeps_a_chosen_split_or_refuses() {
+        let l = loan(30_000, 25, Frequency::Monthly, d(2026, 10, 30));
+        let today = d(2026, 12, 7);
+        let chosen = PaymentInput {
+            paid_on: d(2026, 12, 2),
+            amount: 17_500,
+            fee: 0,
+            split: Some(ChosenSplit { interest: 7_500, principal: 10_000 }),
+        };
+        let earlier = |amount: Cents| PaymentInput { paid_on: d(2026, 11, 30), amount, fee: 0, split: None };
+
+        let a = reallocate(&l, &[earlier(7_500), chosen], today).unwrap();
+        assert_eq!((a[1].interest, a[1].principal, a[1].principal_after), (7_500, 10_000, 20_000));
+        // The earlier payment deleted: kept as recorded, 75 of interest still owed.
+        let a = reallocate(&l, &[chosen], today).unwrap();
+        assert_eq!((a[0].interest, a[0].principal, a[0].interest_after), (7_500, 10_000, 7_500));
+        // The earlier payment made larger: only 56.25 of interest is owed on Dec 2.
+        assert_eq!(
+            reallocate(&l, &[earlier(15_000), chosen], today),
+            Err((1, PaymentError::ExceedsPart { part: Part::Interest, owed: 5_625 }))
+        );
+        // Without a choice, the same payments split automatically, as before.
+        let auto = PaymentInput { split: None, ..chosen };
+        let a = reallocate(&l, &[auto], today).unwrap();
+        assert_eq!((a[0].interest, a[0].principal), (15_000, 2_500));
     }
 
     #[test]

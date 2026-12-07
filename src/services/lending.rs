@@ -50,9 +50,26 @@ fn payment_problem(c: &Connection, p: &Payment, e: &PaymentError) -> anyhow::Err
             "The payment of {amount} on {date} is after the loan was marked as defaulted.",
             "El pago de {amount} del {date} es posterior a cuando el préstamo se marcó incobrable."
         ),
+        // A split chosen in the web app that no longer fits (kept or refused, D1).
+        PaymentError::SplitMismatch { .. } | PaymentError::ExceedsPart { .. } | PaymentError::ChosenSplitMethod => {
+            let why = chosen_split_problem(e, &money);
+            tr!("The payment of {amount} on {date} no longer fits: {why}", "El pago de {amount} del {date} ya no cuadra: {why}")
+        }
         other => other.message().to_string(),
     };
     Invalid(msg).into()
+}
+
+/// Why a chosen split doesn't fit, in the words the installment engine uses
+/// for the same checks.
+pub(crate) fn chosen_split_problem(e: &PaymentError, money: &MoneyFormat) -> String {
+    match e {
+        PaymentError::SplitMismatch { allocated, amount } => {
+            PlanError::SplitMismatch { allocated: *allocated, amount: *amount }.message(money)
+        }
+        PaymentError::ExceedsPart { part, owed } => PlanError::ExceedsPart { part: *part, owed: *owed }.message(money),
+        other => other.message().to_string(),
+    }
 }
 
 /// The same for an installment loan.
@@ -198,7 +215,10 @@ pub(super) fn reallocate_loan(c: &Connection, loan_id: i64, today: NaiveDate) ->
     let loan = loans::get(c, loan_id)?.ok_or_else(|| anyhow!("loan not found"))?;
     let live: Vec<Payment> = payments::for_loan(c, loan_id)?.into_iter().filter(|p| !p.is_reversed()).collect();
     if !loan.terms.method.has_installments() {
-        let inputs: Vec<PaymentInput> = live.iter().map(|p| PaymentInput { paid_on: p.paid_on, amount: p.amount, fee: p.fee }).collect();
+        // A split chosen in the web app is never worked out again: it is kept
+        // as recorded, or the change that would alter it is refused.
+        let inputs: Vec<PaymentInput> =
+            live.iter().map(|p| PaymentInput { paid_on: p.paid_on, amount: p.amount, fee: p.fee, split: p.chosen_split() }).collect();
         let allocs = reallocate(&loan_facts(&loan), &inputs, today).map_err(|(i, e)| payment_problem(c, &live[i], &e))?;
         for (p, a) in live.iter().zip(&allocs) {
             if (p.principal, p.interest, p.fee) != (a.principal, a.interest, a.fee) {
@@ -213,6 +233,11 @@ pub(super) fn reallocate_loan(c: &Connection, loan_id: i64, today: NaiveDate) ->
         }
         let paid_off_on = live.last().filter(|_| allocs.last().is_some_and(Allocation::pays_off)).map(|p| p.paid_on);
         return update_paid_off_status(c, &loan, paid_off_on, today);
+    }
+    // Only an interest-only loan can keep a chosen split (the cloud refuses
+    // the same change).
+    if let Some(p) = live.iter().find(|p| p.split_choice.is_some()) {
+        return Err(payment_problem(c, p, &PaymentError::ChosenSplitMethod));
     }
     let stored = late_fees::for_loan(c, loan_id)?;
     let plan = plan_for(&loan, &stored, Vec::new()).expect("installment loan has a plan");
@@ -522,6 +547,10 @@ impl Store {
             let old = payments::get(c, payment_id)?.ok_or_else(|| anyhow!("payment not found"))?;
             if old.is_reversed() {
                 return invalid(t("A reversed payment can only be deleted", "Un pago anulado solo se puede eliminar"));
+            }
+            // A split chosen in the web app depends on these: they change there.
+            if super::split_locked(&old, amount, fee, on) {
+                return invalid(super::chosen_split_text());
             }
             let diff = Diff::default()
                 .field("amount", old.amount, amount)

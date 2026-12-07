@@ -22,12 +22,13 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, include_str!("migrations/0010_sync_roles.sql")),
     (11, include_str!("migrations/0011_outbox_sent.sql")),
     (12, include_str!("migrations/0012_restore_epoch.sql")),
+    (13, include_str!("migrations/0013_split_choice.sql")),
 ];
 
 /// Migrations that rebuild tables and must run with foreign keys disabled.
 const REBUILDS: &[i64] = &[2, 4, 6];
 
-pub const SCHEMA_VERSION: i64 = 12;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// The tables every Acervus database has had since version 1 (backups
 /// from older versions are upgraded after they are restored).

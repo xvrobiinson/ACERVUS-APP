@@ -55,20 +55,25 @@ fn columns(conn: &Connection) -> BTreeMap<String, Vec<String>> {
 }
 
 /// Books as 0.16.2 leaves them: a copy from the cloud, with `queue`'s
-/// changes on top, in 0.16's schema (10).
-fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) {
+/// changes on top, in 0.16's schema (10). Returns their figures, read
+/// before the columns 0.16 lacks go (this version reads every payment
+/// with its chosen split, which 0.16's file has no column for).
+fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) -> crate::domain::portfolio::Balances {
     let mut s = Store::open(path.to_path_buf()).unwrap();
     s.apply_cloud(&snap(book())).unwrap();
     queue(&mut s);
+    let figures = s.snapshot().unwrap().book.balances_on(today());
     // What 0.16.2's schema lacks.
     s.conn()
         .execute_batch(
             "ALTER TABLE sync_state DROP COLUMN restore_epoch;
              ALTER TABLE outbox DROP COLUMN sent_at;
+             ALTER TABLE payments DROP COLUMN split_choice;
              DELETE FROM schema_migrations WHERE version > 10;",
         )
         .unwrap();
     assert_eq!(crate::database::schema_version(s.conn()).unwrap(), 10);
+    figures
 }
 
 #[test]
@@ -76,7 +81,7 @@ fn books_from_0_16_keep_every_record_and_queued_change() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data").join("biz1.db");
     // Two changes waiting to be sent, one waiting behind them, one refused.
-    made_by_0_16(&path, |s| {
+    let figures_before = made_by_0_16(&path, |s| {
         let client =
             CloudChange::NewClient { input: ClientInput { full_name: "Nuevo".into(), ..Default::default() }, photo: PhotoChange::Keep };
         let payment = CloudChange::NewPayment {
@@ -109,10 +114,7 @@ fn books_from_0_16_keep_every_record_and_queued_change() {
     for table in ["clients", "loans", "payments", "capital_transactions", "cash_entries", "outbox", "sync_state"] {
         assert!(!before[table].is_empty(), "{table} has rows to keep");
     }
-    let (waiting_before, figures_before) = {
-        let s = Store { conn: old, path: path.clone() };
-        (s.outbox_waiting().unwrap(), s.snapshot().unwrap().book.balances_on(today()))
-    };
+    let waiting_before = Store { conn: old, path: path.clone() }.outbox_waiting().unwrap();
     assert_eq!(waiting_before.len(), 3);
 
     // This version opens them.
