@@ -282,7 +282,8 @@ impl VzApp {
             .mb(px(10.))
             .justify_center()
             .cursor_pointer()
-            .child(Logo::new(40.).colors(side.on_bg, side.on_ink))
+            // A bare white ring, no tile, in every theme (side-nav.css `.side-mark`).
+            .child(Logo::new(46.).colors(transparent_black(), white()))
             .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Overview, w, cx)));
         let account = self.rail_account(window, cx);
         v_flex()

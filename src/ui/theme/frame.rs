@@ -104,16 +104,10 @@ pub struct SideColors {
     pub tip_ink: Hsla,
 }
 
-/// The Overview's header card, its light style (overview.css `.ov-head.light`).
+/// The Overview's header card, its light style (overview.css `.ov-head.light`):
+/// flat, the page's surface, in every theme (Visual Evolution P1-2c).
 #[derive(Clone, Copy)]
 pub struct HeadColors {
-    /// The card's wash, as stops (a GPUI gradient has two stops; layers make
-    /// more): from, middle at `mid_at`, to.
-    pub from: Hsla,
-    pub mid: Hsla,
-    pub mid_at: f32,
-    pub to: Hsla,
-    pub angle: f32,
     /// The first name after the greeting (Georgia italic).
     pub name: Hsla,
     /// The initials seal (160deg, #1d5243 to #0f3329) and its ink.
@@ -299,22 +293,8 @@ impl Palette {
     }
 
     pub fn head(&self) -> HeadColors {
-        let h = self.emerald_head();
-        if self.color_theme == ColorTheme::Emerald {
-            return h;
-        }
-        // Midnight and Graphite: the web's flat card (`.ov-head.light`, the surface).
-        HeadColors { from: self.surface, mid: self.surface, to: self.surface, ..h }
-    }
-
-    fn emerald_head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
-                from: hex(0x1B1F1D),
-                mid: hex(0x151918),
-                mid_at: 0.60,
-                to: hex(0x13201B),
-                angle: 115.,
                 name: hex(0xF2C6A6),
                 seal_from: hex(self.brand().btn.0),
                 seal_to: hex(self.brand().btn.1),
@@ -327,11 +307,6 @@ impl Palette {
             }
         } else {
             HeadColors {
-                from: hex(0xFFFFFF),
-                mid: hex(0xD6EDE2),
-                mid_at: 0.72,
-                to: hex(0xA8D9C7),
-                angle: 100.,
                 name: hex(0x9A5B33),
                 seal_from: hex(self.brand().btn.0),
                 seal_to: hex(self.brand().btn.1),
@@ -470,7 +445,6 @@ mod tests {
         assert_eq!(m.fab().to, hex(ABYSS));
         assert_eq!(m.emerald_button(), (hex(0x2A3F61), hex(0x101D35)));
         assert_eq!(m.pages().cover, hex(0x101D35));
-        assert_eq!(m.head().from, m.surface);
         let g = Palette::web(ColorTheme::Graphite, true);
         assert_eq!([g.side().bg, g.side().on_bg, g.side().on_ink], [hex(0x111214), hex(0xC1C8D2), hex(0x17191D)]);
         assert_eq!(g.pages().paid_back, hex(0x515967));
@@ -479,7 +453,6 @@ mod tests {
         assert_eq!(e.emerald_button(), (hex(0x1D5243), hex(0x0F3329)));
         assert_eq!(e.pill_button(), e.emerald_button());
         assert_eq!((e.pages().gain, e.pages().flow_out), (hex(0x1F6B52), hex(0x0F3329)));
-        assert_eq!(e.head().mid, hex(0xD6EDE2));
         // Statuses and a gain are green in every theme.
         assert_eq!(m.pages().ok_ink, e.pages().ok_ink);
         assert_eq!((m.pages().gain, g.pages().gain), (e.pages().gain, Palette::dark().pages().gain));

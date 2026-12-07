@@ -497,17 +497,14 @@ impl VzApp {
         let status = self.status_rotator(&p, window, cx);
         let right = v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(tools).child(status);
 
-        // The wash: GPUI draws two stops, so a second layer adds the third.
-        // Each layer keeps the card's corners (GPUI doesn't clip to them).
-        let layer = || div().absolute().top_0().left_0().size_full().rounded(px(24.));
+        // Flat, the page's surface, like the web's `.ov-head.light`.
         div()
             .relative()
             .h_full()
             .rounded(px(24.))
             .overflow_hidden()
+            .bg(p.surface)
             .shadow(elevation(&p, Elevation::Raised))
-            .child(layer().bg(linear_gradient(hc.angle, linear_color_stop(hc.from, 0.), linear_color_stop(hc.mid, hc.mid_at))))
-            .child(layer().bg(linear_gradient(hc.angle, linear_color_stop(hc.mid.opacity(0.), hc.mid_at), linear_color_stop(hc.to, 1.))))
             .child(
                 h_flex()
                     .relative()

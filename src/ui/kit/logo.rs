@@ -125,4 +125,11 @@ mod tests {
         let plain = Logo::new(24.).look();
         assert_eq!((plain.tile, plain.ring, plain.dot), (still.tile, still.ring, still.dot));
     }
+
+    #[test]
+    fn the_rail_mark_is_a_bare_ring() {
+        // `paint_mark` skips the tile when it is see-through and has no edge.
+        let look = Logo::new(46.).colors(transparent_black(), white()).look();
+        assert_eq!((look.tile.a, look.edge, look.ring), (0.0, None, white()));
+    }
 }
