@@ -124,6 +124,16 @@ pub struct HeadColors {
     pub ok: Hsla,
 }
 
+/// The open page's row in the Settings list (`.st-row.sel`): Ocean in
+/// Midnight (ocean.css), else the accent.
+#[derive(Clone, Copy)]
+pub struct SettingsSelected {
+    pub bg: Hsla,
+    pub name: Hsla,
+    pub tile: Hsla,
+    pub tile_ink: Hsla,
+}
+
 /// The floating + (side-nav.css, Option B).
 #[derive(Clone, Copy)]
 pub struct FabColors {
@@ -292,6 +302,18 @@ impl Palette {
         }
     }
 
+    pub fn settings_selected(&self) -> SettingsSelected {
+        match (self.color_theme, self.dark) {
+            (ColorTheme::Midnight, false) => {
+                SettingsSelected { bg: hexa(OCEAN, 0.08), name: hex(OCEAN), tile: hex(OCEAN), tile_ink: hex(0xFFFFFF) }
+            }
+            (ColorTheme::Midnight, true) => {
+                SettingsSelected { bg: hexa(0x5CB3E4, 0.10), name: hex(0x5CB3E4), tile: hex(OCEAN), tile_ink: hex(0xFFFFFF) }
+            }
+            _ => SettingsSelected { bg: self.accent_tint, name: self.accent_text, tile: self.accent, tile_ink: self.on_accent },
+        }
+    }
+
     pub fn head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
@@ -436,6 +458,18 @@ mod tests {
             let (fill, day, _, _) = p.week_today();
             assert!(contrast(day, fill) >= 4.5, "today, {name}");
         }
+    }
+
+    #[test]
+    fn the_selected_settings_row_reads_in_every_theme() {
+        for p in six() {
+            let s = p.settings_selected();
+            // The row's fill sits on the list's surface.
+            let ground = crate::ui::kit::interact::mix(p.surface, Hsla { a: 1.0, ..s.bg }, s.bg.a);
+            assert!(contrast(s.name, ground) >= 4.5, "name, {:?} dark {}", p.color_theme, p.dark);
+            assert!(contrast(s.tile_ink, s.tile) >= 3.0, "icon, {:?} dark {}", p.color_theme, p.dark);
+        }
+        assert_eq!(Palette::web(ColorTheme::Midnight, false).settings_selected().name, hex(OCEAN));
     }
 
     #[test]

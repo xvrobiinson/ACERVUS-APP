@@ -37,47 +37,57 @@ enum CompanyPart {
     Phone,
 }
 
-/// A group of settings that opens in a popup from its row on the Settings
-/// page. Cloud sync stays on the page itself.
+/// A row of the Settings list and the page it opens: beside the list on
+/// wide windows, in a popup on narrow ones (Visual Evolution P1-3a, the
+/// web's settings-list.tsx).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsPanel {
     Business,
+    /// Receipts and messages: the receipt settings, then WhatsApp's wording.
     Receipts,
-    WhatsApp,
     Team,
+    /// Was the card on top of the page; a row like the web's since P1-3a.
+    Appearance,
     Formats,
     Lending,
     Data,
     Privacy,
     Keyboard,
     About,
-    /// The Settings page's Account row (S-2).
+    /// The Profile row (the web's): name, photo, email and the account.
     Account,
 }
 
 impl SettingsPanel {
-    fn title(self) -> &'static str {
+    pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Business => t("Business", "Negocio"),
-            Self::Receipts => t("Receipts", "Recibos"),
-            Self::WhatsApp => t("WhatsApp messages", "Mensajes de WhatsApp"),
+            Self::Receipts => t("Receipts and messages", "Recibos y mensajes"),
             Self::Team => t("Team", "Equipo"),
+            Self::Appearance => t("Appearance", "Apariencia"),
             Self::Formats => t("Language and formats", "Idioma y formatos"),
             Self::Lending => t("Lending defaults", "Valores de préstamos"),
             Self::Data => t("Data and backups", "Datos y copias"),
             Self::Privacy => t("Privacy", "Privacidad"),
             Self::Keyboard => t("Keyboard shortcuts", "Atajos de teclado"),
             Self::About => t("About", "Acerca de"),
-            Self::Account => t("Account", "Cuenta"),
+            Self::Account => t("Profile", "Perfil"),
         }
     }
 
-    fn summary(self) -> &'static str {
+    /// The line under the page's title (the web's `useRowWords`).
+    pub(crate) fn summary(self) -> &'static str {
         match self {
-            Self::Business => t("Company details and logo", "Datos de la empresa y logo"),
-            Self::Receipts => t("What prints, when to print, wording", "Qué se imprime, cuándo y con qué texto"),
-            Self::WhatsApp => t("What reminders and receipts say", "Qué dicen los recordatorios y recibos"),
-            Self::Team => t("People, roles, invitations, what collectors see", "Personas, roles, invitaciones, qué ven los cobradores"),
+            Self::Business => t(
+                "Company details, logo and time zone, and your other businesses",
+                "Datos de la empresa, logo y zona horaria, y tus otros negocios",
+            ),
+            Self::Receipts => t(
+                "What receipts show, when they open, and what WhatsApp messages say",
+                "Qué muestran los recibos, cuándo se abren y qué dicen los mensajes de WhatsApp",
+            ),
+            Self::Team => t("People, roles, invitations and what collectors see", "Personas, roles, invitaciones y qué ven los cobradores"),
+            Self::Appearance => t("Color mode, color theme and charts", "Modo de color, tema de color y gráficos"),
             Self::Formats => t("Language, currency, numbers and dates", "Idioma, moneda, números y fechas"),
             Self::Lending => t("Rate, payments and late fees for new loans", "Tasa, pagos y mora para préstamos nuevos"),
             Self::Data => t("Backups, Google Drive, exports, diagnostics", "Copias, Google Drive, exportar, diagnóstico"),
@@ -86,33 +96,23 @@ impl SettingsPanel {
             Self::About => {
                 t("Support and contact, updates, terms and privacy", "Soporte y contacto, actualizaciones, términos y privacidad")
             }
-            Self::Account => t("Your name, photo and sign-out", "Tu nombre, foto y cierre de sesión"),
+            Self::Account => t("Your name, photo and email, and your account", "Tu nombre, foto y correo, y tu cuenta"),
         }
     }
 
-    fn icon(self) -> IconName {
+    pub(crate) fn icon(self) -> IconName {
         match self {
             Self::Business => IconName::Building2,
             Self::Receipts => IconName::ReceiptText,
-            Self::WhatsApp => IconName::MessageCircle,
-            Self::Team => IconName::Users,
+            Self::Team => IconName::UserPlus,
+            Self::Appearance => IconName::Moon,
             Self::Formats => IconName::Globe,
             Self::Lending => IconName::HandCoins,
             Self::Data => IconName::DatabaseBackup,
             Self::Privacy => IconName::ShieldCheck,
             Self::Keyboard => IconName::Keyboard,
             Self::About => IconName::Info,
-            Self::Account => IconName::Settings,
-        }
-    }
-
-    /// (icon color, square fill) for its row.
-    fn hue(self, p: &Palette) -> (Hsla, Hsla) {
-        match self {
-            Self::Business | Self::Receipts | Self::Lending => (p.accent_text, p.accent_tint),
-            Self::Data | Self::Account => (p.info, p.info_tint),
-            Self::Formats | Self::Privacy | Self::Team | Self::WhatsApp => (p.positive, p.positive_tint),
-            Self::Keyboard | Self::About => (p.muted, p.neutral_tint),
+            Self::Account => IconName::CircleUser,
         }
     }
 }
@@ -485,44 +485,6 @@ impl VzApp {
                 this.settings_page = Some(page);
                 cx.notify();
             }))
-    }
-
-    /// Category rows, two to a line when there is room, each opening its popup.
-    pub(crate) fn category_rows(&self, p: &Palette, panels: &[SettingsPanel], w: Width, cx: &mut Context<Self>) -> Div {
-        let per_line = if w >= Width::Medium { 2 } else { 1 };
-        let gap = px(space::M);
-        let rows: Vec<AnyElement> = panels
-            .iter()
-            .map(|&which| {
-                ListRow::new(SharedString::from(format!("settings-cat-{which:?}")))
-                    .boxed(true)
-                    .leading(icon_square(which.icon(), which.hue(p), 36.))
-                    .title(which.title())
-                    .subtitle(which.summary())
-                    .trailing(icon(IconName::ChevronRight, p.muted, 16.))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings_panel = Some(which);
-                        this.settings_page = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let mut lines = Vec::new();
-        let mut rest = rows;
-        while !rest.is_empty() {
-            let tail = rest.split_off(per_line.min(rest.len()));
-            let short = per_line - rest.len();
-            lines.push(
-                h_flex()
-                    .items_stretch()
-                    .gap(gap)
-                    .children(rest.into_iter().map(|r| div().flex_1().flex_basis(px(0.)).min_w_0().child(r)))
-                    .children((0..short).map(|_| div().flex_1().flex_basis(px(0.)))),
-            );
-            rest = tail;
-        }
-        v_flex().gap(gap).children(lines)
     }
 
     pub(crate) fn render_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, Option<AnyElement>) {
@@ -1469,19 +1431,24 @@ impl VzApp {
                 .child(kbd(&p, k))
         }));
 
-        // The native page: the web's rows with Account, Appearance on top (S-1 to S-3).
+        // The rows in the web's groups (P1-3a), with who sees which as before.
         let panels: Vec<SettingsPanel> = super::settings_next::PANELS
             .into_iter()
             // Lending defaults are the business's: the Owner and Admins. Everyone keeps
             // Regional formats for this PC's language.
-            .filter(|x| manage || (*x != SettingsPanel::Lending && *x != SettingsPanel::WhatsApp))
+            .filter(|x| manage || *x != SettingsPanel::Lending)
             // The team lives in the cloud: only for a business this PC follows.
             .filter(|x| *x != SettingsPanel::Team || (self.can(Need::TeamCollectors) && self.is_linked()))
             .collect();
-        if self.settings_panel == Some(SettingsPanel::Business) {
+        // Wide windows always show a page beside the list: the one picked,
+        // or Appearance (the web's two panes from 900px); narrow ones open
+        // the picked row in a popup.
+        let wide = w >= Width::Medium;
+        let current = self.settings_panel.filter(|x| panels.contains(x)).or(wide.then_some(SettingsPanel::Appearance));
+        if current == Some(SettingsPanel::Business) {
             self.load_support(window, cx);
         }
-        if self.settings_panel != Some(SettingsPanel::Team) {
+        if current != Some(SettingsPanel::Team) {
             self.team_view = None;
         } else if self.team_view.is_none() {
             let app = cx.entity().downgrade();
@@ -1491,10 +1458,11 @@ impl VzApp {
             self.team_view = Some(cx.new(|cx| crate::ui::screens::team::TeamView::new(app, business, me, wanted, window, cx)));
         }
         let team = self.team_view.clone();
-        let account = (self.settings_panel == Some(SettingsPanel::Account)).then(|| self.account_panel_next(&p, cx));
-        // Which way the popup's content slides: deeper pages come in from
-        // the right, going back from the left.
-        let shown = self.settings_panel.filter(|x| panels.contains(x)).map(|which| {
+        let account = (current == Some(SettingsPanel::Account)).then(|| self.account_panel_next(&p, cx));
+        let appearance = (current == Some(SettingsPanel::Appearance)).then(|| self.appearance_card(&p, cx));
+        // Which way the page slides: deeper pages come in from the right,
+        // going back from the left.
+        let shown = current.map(|which| {
             let page = match which {
                 SettingsPanel::Receipts => self.settings_page.map(|x| format!("{x:?}")),
                 SettingsPanel::Team => team.as_ref().and_then(|v| v.read(cx).person_title()).map(|s| s.to_string()),
@@ -1504,7 +1472,7 @@ impl VzApp {
         });
         let slide_key = shown.as_ref().map(|(k, _)| k.clone()).unwrap_or_default();
         let dir = self.motion.settings_slide(shown);
-        let popup = self.settings_panel.filter(|x| panels.contains(x)).map(|which| {
+        let opened = current.map(|which| {
             let page: Option<SharedString> = match which {
                 SettingsPanel::Receipts => self.settings_page.map(|x| x.title().into()),
                 SettingsPanel::Team => team.as_ref().and_then(|v| v.read(cx).person_title()),
@@ -1516,13 +1484,22 @@ impl VzApp {
                 SettingsPanel::Receipts => match self.settings_page {
                     Some(SettingsPage::ReceiptLook) => receipt_look.into_any_element(),
                     Some(SettingsPage::ReceiptParts) => receipt_parts.into_any_element(),
-                    None => receipts.into_any_element(),
+                    // WhatsApp's wording is the business's: the Owner and Admins.
+                    None => v_flex()
+                        .gap(px(space::L))
+                        .child(receipts)
+                        .when(manage, |d| d.child(subhead(&p, t("WhatsApp messages", "Mensajes de WhatsApp"))).child(whatsapp))
+                        .into_any_element(),
                 },
+                SettingsPanel::Appearance => appearance.unwrap_or_else(|| div().into_any_element()),
                 SettingsPanel::Formats => general.into_any_element(),
                 SettingsPanel::Lending => lending.into_any_element(),
-                SettingsPanel::WhatsApp => whatsapp.into_any_element(),
+                // Cloud sync and Google Drive first, then the PC's copies and exports.
                 SettingsPanel::Data => v_flex()
                     .gap(px(space::L))
+                    .child(subhead(&p, t("Cloud sync", "Sincronización en la nube")))
+                    .child(sync)
+                    .child(subhead(&p, t("On this PC", "En esta PC")))
                     .child(data)
                     .child(subhead(&p, t("Diagnostics", "Diagnóstico")))
                     .child(div().typeset(text::CAPTION).text_color(p.muted).child(t(
@@ -1537,8 +1514,18 @@ impl VzApp {
                 SettingsPanel::Account => account.unwrap_or_else(|| div().into_any_element()),
             };
             let body = crate::ui::kit::motion::slide(body, SharedString::from(format!("settings-body-{slide_key}")), dir);
-            self.settings_popup(&p, which, page, body, window, cx)
+            (which, page, body)
         });
-        (self.settings_page_next(&p, &panels, sync, w, cx), popup)
+        match opened {
+            Some((which, page, body)) if wide => {
+                let pane = self.settings_pane(&p, which, page, body, cx);
+                (self.settings_page_next(&p, &panels, Some(which), Some(pane), cx), None)
+            }
+            Some((which, page, body)) => {
+                let popup = self.settings_popup(&p, which, page, body, window, cx);
+                (self.settings_page_next(&p, &panels, None, None, cx), Some(popup))
+            }
+            None => (self.settings_page_next(&p, &panels, None, None, cx), None),
+        }
     }
 }

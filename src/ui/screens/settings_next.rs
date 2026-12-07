@@ -1,10 +1,11 @@
-//! The native Settings page: the web's Settings
-//! (Acervus-PWA-app src/screens/settings.tsx, ui/appearance.tsx,
-//! settings-page.css). Settings with Sign out by the title; the Appearance
-//! card (Dark mode, Theme with Auto, and Windows' two chart options); the
-//! Cloud sync card (Windows', S-2); the rows, in the web's order with
-//! Account, then Privacy and Keyboard shortcuts (S-3); then Help. Each row
-//! still opens today's panel.
+//! The native Settings page: the web's grouped list (Acervus-PWA-app
+//! src/ui/settings-list.tsx, src/settings-list.css; Visual Evolution P1-3a).
+//! Four short groups of rows, each with its value on the right and the
+//! arrow, Sign out last in red. Wide windows keep the list on the left and
+//! show the picked row's page beside it; narrow ones open it in a popup.
+//! Windows' own rows sit in the matching groups: WhatsApp's wording inside
+//! Receipts and messages, Cloud sync and Google Drive inside Data, Privacy
+//! and Keyboard shortcuts with the preferences.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::switch::Switch;
@@ -18,25 +19,51 @@ use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::services::settings::{ChartRange, ColorTheme, ThemePref};
 use crate::ui::components::{icon, sel};
-use crate::ui::kit::{Button, ListRow, ThemePill};
+use crate::ui::kit::{Button, ThemePill};
 use crate::ui::screens::role_label;
-use crate::ui::theme::{Palette, Width, tabular};
+use crate::ui::theme::{Elevation, Palette, elevation, tabular};
 
-/// The rows in the web's order, then Windows' own two (S-3, owner
-/// 2026-11-27). Appearance is the card on top instead of a row.
+/// Every row that opens a page, in the list's order. Who sees which is
+/// decided in `render_settings`.
 pub(crate) const PANELS: [SettingsPanel; 11] = [
+    SettingsPanel::Account,
     SettingsPanel::Business,
     SettingsPanel::Receipts,
-    SettingsPanel::WhatsApp,
     SettingsPanel::Team,
-    SettingsPanel::Formats,
     SettingsPanel::Lending,
-    SettingsPanel::Account,
-    SettingsPanel::Data,
-    SettingsPanel::About,
+    SettingsPanel::Appearance,
+    SettingsPanel::Formats,
     SettingsPanel::Privacy,
     SettingsPanel::Keyboard,
+    SettingsPanel::Data,
+    SettingsPanel::About,
 ];
+
+/// A row of the list: a page, or Help's two that lead elsewhere.
+#[derive(Clone, Copy, PartialEq)]
+enum Row {
+    Page(SettingsPanel),
+    Help,
+    Tour,
+}
+
+/// The four groups (the web's `settings-rows.ts`), Windows' rows placed in
+/// the one they belong to. Empty groups are left out.
+fn groups(panels: &[SettingsPanel]) -> Vec<(&'static str, Vec<Row>)> {
+    use SettingsPanel as S;
+    let pages = |list: &[S]| list.iter().filter(|x| panels.contains(x)).map(|&x| Row::Page(x)).collect::<Vec<_>>();
+    let mut help = vec![Row::Help, Row::Tour];
+    help.extend(pages(&[S::Data, S::About]));
+    vec![
+        (t("Account", "Cuenta"), pages(&[S::Account])),
+        (t("Business", "Negocio"), pages(&[S::Business, S::Receipts, S::Team, S::Lending])),
+        (t("Preferences", "Preferencias"), pages(&[S::Appearance, S::Formats, S::Privacy, S::Keyboard])),
+        (t("Help and data", "Ayuda y datos"), help),
+    ]
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .collect()
+}
 
 /// A card's row (`.pg-setrow`): the title and a line under it, the control
 /// on the right; a rule above all but the first.
@@ -107,74 +134,202 @@ fn card_title(p: &Palette, title: &str) -> Div {
         .child(title.to_string())
 }
 
-/// The small uppercase label over a group of rows (`.settings-label`).
-fn group_label(p: &Palette, words: &str) -> Div {
-    div().pt(px(10.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(words.to_uppercase())
+/// The small uppercase label over a group of rows (`.st-label`).
+fn group_label(p: &Palette, words: &str, first: bool) -> Div {
+    div()
+        .mt(px(if first { 4. } else { 22. }))
+        .mb(px(8.))
+        .mx(px(6.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .child(words.to_uppercase())
+}
+
+/// A group's card (`.st-group`): the rows on the surface, a rule between
+/// them from the name's edge.
+fn group_card(p: &Palette, rows: Vec<Stateful<Div>>) -> Div {
+    let rule = p.rule;
+    v_flex().bg(p.surface).rounded(px(20.)).shadow(elevation(p, Elevation::Raised)).overflow_hidden().children(
+        rows.into_iter()
+            .enumerate()
+            .map(move |(i, r)| r.when(i > 0, |d| d.child(div().absolute().top_0().left(px(62.)).right_0().h(px(1.)).bg(rule)))),
+    )
+}
+
+/// One row (`.st-row`): the icon tile, the name, the value on the right and
+/// the arrow. The open page's row takes the selected colors; Sign out is red.
+fn st_row(p: &Palette, id: SharedString, glyph: IconName, name: &str, value: Option<String>, on: bool, danger: bool) -> Stateful<Div> {
+    let hover = p.hover;
+    let sel = p.settings_selected();
+    let (tile_bg, tile_ink, name_ink) = if danger {
+        (p.negative_tint, p.negative, p.negative)
+    } else if on {
+        (sel.tile, sel.tile_ink, sel.name)
+    } else {
+        (p.accent_tint, p.accent_text, p.text)
+    };
+    h_flex()
+        .id(id)
+        .relative()
+        .min_h(px(56.))
+        .px(px(14.))
+        .py(px(8.))
+        .gap(px(12.))
+        .cursor_pointer()
+        .when(on, |d| d.bg(sel.bg))
+        .when(!on, |d| d.hover(move |s| s.bg(hover)))
+        .child(h_flex().flex_none().size(px(36.)).rounded(px(11.)).justify_center().bg(tile_bg).child(icon(glyph, tile_ink, 18.)))
+        .child(div().flex_none().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(name_ink).child(name.to_string()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_right()
+                .text_size(px(14.))
+                .font_features(tabular())
+                .text_color(p.faint)
+                .children(value),
+        )
+        .when(!danger, |d| d.child(icon(IconName::ChevronRight, p.faint, 16.)))
 }
 
 impl VzApp {
-    /// The page itself; `sync` is the Cloud sync card's body.
+    /// The page: the title, then the list; on wide windows the open row's
+    /// `pane` beside it (`.st-split`: the list 320 to 384px, 28px apart).
     pub(crate) fn settings_page_next(
         &mut self,
         p: &Palette,
         panels: &[SettingsPanel],
-        sync: AnyElement,
-        w: Width,
+        selected: Option<SettingsPanel>,
+        pane: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let header = page_head(p, t("Settings", "Configuración"), None, Vec::new());
+        let list = self.settings_list(p, panels, selected, cx);
+        let body = match pane {
+            Some(pane) => h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(28.))
+                .child(div().flex_none().w(px(352.)).child(list))
+                .child(div().flex_1().min_w_0().child(pane))
+                .into_any_element(),
+            None => list.into_any_element(),
+        };
+        v_flex().w_full().gap(px(14.)).child(header).child(body).into_any_element()
+    }
+
+    /// The grouped list (`SettingsList`), Sign out last while signed in.
+    fn settings_list(&self, p: &Palette, panels: &[SettingsPanel], selected: Option<SettingsPanel>, cx: &mut Context<Self>) -> Div {
+        let mut list = v_flex().min_w_0();
+        for (i, (label, rows)) in groups(panels).into_iter().enumerate() {
+            let rows = rows.into_iter().map(|r| self.list_row(p, r, selected, cx)).collect();
+            list = list.child(group_label(p, label, i == 0)).child(group_card(p, rows));
+        }
+        if self.cloud.is_some() {
+            let out = st_row(p, "settings-sign-out".into(), IconName::LogOut, t("Sign out", "Cerrar sesión"), None, false, true)
+                .on_click(cx.listener(|this, _, w, cx| this.sign_out(w, cx)));
+            list = list.child(div().mt(px(18.)).child(group_card(p, vec![out])));
+        }
+        list
+    }
+
+    fn list_row(&self, p: &Palette, row: Row, selected: Option<SettingsPanel>, cx: &mut Context<Self>) -> Stateful<Div> {
+        match row {
+            Row::Page(which) => st_row(
+                p,
+                SharedString::from(format!("settings-cat-{which:?}")),
+                which.icon(),
+                which.title(),
+                self.row_value(which),
+                selected == Some(which),
+                false,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_panel = Some(which);
+                this.settings_page = None;
+                cx.notify();
+            })),
+            Row::Help => st_row(p, "set-help".into(), IconName::Info, t("How Acervus works", "Cómo funciona Acervus"), None, false, false)
+                .on_click(cx.listener(|this, _, w, cx| this.open_help(w, cx))),
+            Row::Tour => st_row(p, "set-tour".into(), IconName::Compass, t("Replay the tour", "Repetir el recorrido"), None, false, false)
+                .on_click(cx.listener(|this, _, w, cx| {
+                    this.settings_panel = None;
+                    this.navigate(Route::Overview, w, cx);
+                    this.start_tour(w, cx);
+                })),
+        }
+    }
+
+    /// What a row shows on its right (the web's `values`), when there is
+    /// something short to say.
+    fn row_value(&self, which: SettingsPanel) -> Option<String> {
+        let s = self.settings();
+        let mode = match s.theme {
+            ThemePref::System => t("Auto", "Auto"),
+            ThemePref::Light => t("Light", "Claro"),
+            ThemePref::Dark => t("Dark", "Oscuro"),
+        };
+        match which {
+            SettingsPanel::Account => {
+                let (name, email) = self.who();
+                Some(if name.is_empty() { email } else { name }).filter(|v| !v.is_empty())
+            }
+            SettingsPanel::Business => Some(self.business_name()).filter(|v| !v.is_empty()),
+            // Only for those who may change it (the web's `business` access).
+            SettingsPanel::Receipts if self.can(crate::sync::wire::Need::Settings) => Some(
+                if s.receipt_after_payment { t("After each payment", "Tras cada pago") } else { t("When you ask", "Cuando lo pidas") }
+                    .to_string(),
+            ),
+            SettingsPanel::Lending => Some(s.default_rate.percent_label()),
+            SettingsPanel::Appearance => Some(format!("{} · {mode}", s.color_theme.name())),
+            SettingsPanel::Formats => Some(crate::i18n::get().label().to_string()),
+            SettingsPanel::About => Some(env!("CARGO_PKG_VERSION").to_string()),
+            _ => None,
+        }
+    }
+
+    /// The open row's page beside the list (`SettingsPane`): its name and
+    /// line on top (Back on a page inside it), then its settings on a card.
+    /// Appearance is its own card already.
+    pub(crate) fn settings_pane(
+        &self,
+        p: &Palette,
+        which: SettingsPanel,
+        page: Option<SharedString>,
+        body: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hover = p.hover;
-        let sign_out = h_flex()
-            .id("set-sign-out")
-            .flex_none()
-            .h(px(40.))
-            .px(px(16.))
-            .gap(px(8.))
-            .rounded(px(10.))
-            .cursor_pointer()
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.text)
-            .hover(move |s| s.bg(hover))
-            .text_size(px(14.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.text)
-            .child(icon(IconName::LogOut, p.text, 16.))
-            .child(t("Sign out", "Cerrar sesión"))
-            .on_click(cx.listener(|this, _, w, cx| this.sign_out(w, cx)))
-            .into_any_element();
-        let header = page_head(p, t("Settings", "Configuración"), None, if self.cloud.is_some() { vec![sign_out] } else { Vec::new() });
-
-        v_flex()
-            .w_full()
-            .gap(px(14.))
-            .child(header)
-            .child(self.appearance_card(p, cx))
-            .child(
-                card().child(card_title(p, t("Cloud sync", "Sincronización en la nube"))).child(
-                    v_flex()
-                        .gap(px(12.))
-                        .px(px(20.))
-                        .pt(px(12.))
-                        .pb(px(20.))
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(p.muted)
-                                .child(t("Your business on this PC and the phone app", "Tu negocio en esta PC y en la app del teléfono")),
-                        )
-                        .child(sync),
-                ),
-            )
-            .child(group_label(p, t("Preferences and configuration", "Preferencias y configuración")))
-            .child(self.category_rows(p, panels, w, cx))
-            .child(group_label(p, t("Help", "Ayuda")))
-            .child(self.help_rows(p, w, cx))
-            .into_any_element()
+        let back = page.is_some().then(|| {
+            h_flex()
+                .id("settings-pane-back")
+                .flex_none()
+                .size(px(40.))
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(crate::ui::web_icon::web_icon("back", p.text, 18.))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.settings_back(cx);
+                }))
+        });
+        let line = page.is_none().then(|| which.summary());
+        let title: SharedString = page.unwrap_or_else(|| which.title().into());
+        let head = h_flex().items_start().gap(px(10.)).mt(px(2.)).mb(px(4.)).children(back).child(
+            v_flex()
+                .min_w_0()
+                .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
+                .children(line.map(|l| div().mt(px(2.)).text_size(px(14.5)).text_color(p.muted).child(l))),
+        );
+        let body = if which == SettingsPanel::Appearance { body } else { card().p(px(20.)).child(body).into_any_element() };
+        v_flex().min_w_0().gap(px(12.)).child(head).child(body).into_any_element()
     }
 
-    /// The Appearance card (`AppearanceCard`): Dark mode, Theme (Auto
-    /// follows Windows), then Windows' chart range and capital line (S-1).
-    fn appearance_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn appearance_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
         let (theme, range, line, colors) = (s.theme, s.chart_range, s.show_interest_line, s.color_theme);
         let dark = p.dark;
@@ -251,40 +406,8 @@ impl VzApp {
             .into_any_element()
     }
 
-    /// Help (the web's two rows): how the app works, and the tour again.
-    fn help_rows(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> Div {
-        let tile = |glyph: IconName| {
-            h_flex().flex_none().size(px(36.)).rounded(px(10.)).justify_center().bg(p.neutral_tint).child(icon(glyph, p.muted, 17.))
-        };
-        let help = ListRow::new("set-help")
-            .boxed(true)
-            .leading(tile(IconName::Info))
-            .title(t("How Acervus works", "Cómo funciona Acervus"))
-            .subtitle(t("Loan types, the cards, late fees, receipts", "Tipos de préstamo, las tarjetas, mora, recibos"))
-            .trailing(icon(IconName::ChevronRight, p.muted, 16.))
-            .on_click(cx.listener(|this, _, w, cx| this.open_help(w, cx)));
-        let tour = ListRow::new("set-tour")
-            .boxed(true)
-            .leading(tile(IconName::ChevronRight))
-            .title(t("Replay the tour", "Repetir el recorrido"))
-            .subtitle(t("A one-minute look at the essentials", "Un vistazo de un minuto a lo esencial"))
-            .trailing(icon(IconName::ChevronRight, p.muted, 16.))
-            .on_click(cx.listener(|this, _, w, cx| {
-                this.settings_panel = None;
-                this.navigate(Route::Overview, w, cx);
-                this.start_tour(w, cx);
-            }));
-        let cell = |r: ListRow| div().flex_1().flex_basis(px(0.)).min_w_0().child(r);
-        if w >= Width::Medium {
-            v_flex().child(h_flex().items_stretch().gap(px(12.)).child(cell(help)).child(cell(tour)))
-        } else {
-            v_flex().gap(px(12.)).child(help).child(tour)
-        }
-    }
-
-    /// Settings › Account (the web's "This device"): who is signed in, Edit
-    /// profile and Sign out, then Delete my account (moved here from the
-    /// Cloud sync card, S-2).
+    /// The Profile page: the name, email and role with the photo, Edit
+    /// profile and Sign out, then Delete my account.
     pub(crate) fn account_panel_next(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let (name, email) = self.who();
         let shown = if name.is_empty() { email.clone() } else { name.clone() };
@@ -369,5 +492,38 @@ impl VzApp {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    fn names(panels: &[SettingsPanel]) -> Vec<(&'static str, usize)> {
+        groups(panels).into_iter().map(|(label, rows)| (label, rows.len())).collect()
+    }
+
+    #[test]
+    fn the_rows_fall_in_the_webs_four_groups() {
+        let all = groups(&PANELS);
+        let labels: Vec<_> = all.iter().map(|(l, _)| *l).collect();
+        assert_eq!(labels, ["Account", "Business", "Preferences", "Help and data"]);
+        // Every page shows once; Help and the tour lead elsewhere.
+        let pages: Vec<_> =
+            all.iter().flat_map(|(_, r)| r.iter()).filter_map(|r| if let Row::Page(x) = r { Some(*x) } else { None }).collect();
+        assert_eq!(pages.len(), PANELS.len());
+        assert!(PANELS.iter().all(|x| pages.contains(x)));
+    }
+
+    #[test]
+    fn rows_someone_may_not_see_leave_their_group_or_it_goes() {
+        let no_business: Vec<_> = PANELS
+            .into_iter()
+            .filter(|x| !matches!(x, SettingsPanel::Business | SettingsPanel::Receipts | SettingsPanel::Team | SettingsPanel::Lending))
+            .collect();
+        assert_eq!(names(&no_business), [("Account", 1), ("Preferences", 4), ("Help and data", 4)]);
+        let collector: Vec<_> = PANELS.into_iter().filter(|x| !matches!(x, SettingsPanel::Lending | SettingsPanel::Team)).collect();
+        assert_eq!(names(&collector)[1], ("Business", 2));
     }
 }
