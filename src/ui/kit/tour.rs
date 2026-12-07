@@ -1,15 +1,18 @@
-//! Tour: the welcome tour's overlay (2026-11-10; the web's src/ui/tour.tsx).
-//! A ring around what a step points at and a card beside it with the step's
-//! title and words, "Step 2 of 6" with dots, Back, Next and Skip tutorial.
-//! Nothing covers the app: only the card takes clicks.
+//! Tour: the quick look's overlay (2026-11-10; the web's src/ui/tour.tsx and
+//! src/first-run.css since Visual Evolution P1-10a). The page dims; what a
+//! step explains stays lit with a ring and a soft glow (GPUI has no blur: a
+//! shadow), a line draws from the card to it, and the card shows its group
+//! ("Your numbers"…) and the steps as linked groups of dots, with Back, Next
+//! and Skip tutorial under it. Nothing behind takes clicks while it shows.
 //!
 //! Elements a step can point at mark themselves with `tour_mark(key, …)`,
 //! which records where they were drawn into `TourTargets`; the overlay reads
-//! those places on the next frame.
+//! those places on the next frame (the card too, for the line).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,7 +20,6 @@ use gpui_kit::*;
 
 use super::{Button, Callback};
 use crate::i18n::t;
-use crate::tr;
 use crate::ui::theme::{Elevation, Typeset as _, elevation, palette, space, text};
 
 /// Where each marked element was drawn, by its key: the last frame's
@@ -58,18 +60,64 @@ pub fn tour_mark(key: &'static str, targets: &TourTargets) -> impl IntoElement {
 }
 
 /// One step: what it points at (the first key drawn), or nothing for a card
-/// in the middle.
+/// in the middle, and the part of the quick look it belongs to.
 pub struct TourStep {
     pub targets: &'static [&'static str],
     pub title: &'static str,
     pub text: &'static str,
+    pub group: Option<&'static str>,
 }
 
-/// The card's width, and the room kept around what it points at.
+/// A dot in the progress: a step already seen, this one, or one to come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dot {
+    Past,
+    On,
+    Next,
+}
+
+/// One group of the progress (the web's `chain`): its dots, and whether
+/// the step shown is in it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Link {
+    pub dots: Vec<Dot>,
+    pub current: bool,
+}
+
+/// The middle steps' groups as linked groups of dots, step `at` (counted
+/// from 0 among them) on.
+pub fn chain(groups: &[Option<&str>], at: usize) -> Vec<Link> {
+    let mut out: Vec<(Option<&str>, Link)> = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        let dot = match i.cmp(&at) {
+            std::cmp::Ordering::Less => Dot::Past,
+            std::cmp::Ordering::Equal => Dot::On,
+            std::cmp::Ordering::Greater => Dot::Next,
+        };
+        match out.last_mut() {
+            Some((label, link)) if label == g => link.dots.push(dot),
+            _ => out.push((*g, Link { dots: vec![dot], current: false })),
+        }
+        if i == at
+            && let Some((_, link)) = out.last_mut()
+        {
+            link.current = true;
+        }
+    }
+    out.into_iter().map(|(_, l)| l).collect()
+}
+
+/// The card's width, the room kept around what it points at, and the gap
+/// between them (the web's).
 const CARD_W: f32 = 340.;
-const PAD: f32 = 6.;
-/// About how tall a card is, to choose above or below its target.
+const PAD: f32 = 8.;
+const GAP: f32 = 34.;
+/// About how tall a card is, until it has been drawn once.
 const CARD_H: f32 = 190.;
+/// How long the line takes to draw.
+const DRAW: Duration = Duration::from_millis(420);
+/// The card marks itself under this key, for the line.
+const CARD_KEY: &str = "tour-card";
 
 /// Moves the tour to a step.
 type GoTo = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -84,6 +132,7 @@ pub struct Tour {
     on_finish: Callback,
     settled: bool,
     backward: bool,
+    since: Duration,
 }
 
 impl Tour {
@@ -95,7 +144,7 @@ impl Tour {
         on_skip: Callback,
         on_finish: Callback,
     ) -> Self {
-        Self { steps, at, targets, on_at: Rc::new(on_at), on_skip, on_finish, settled: true, backward: false }
+        Self { steps, at, targets, on_at: Rc::new(on_at), on_skip, on_finish, settled: true, backward: false, since: DRAW }
     }
 
     /// False for the first frames after the screen changed: what the steps
@@ -112,20 +161,118 @@ impl Tour {
         self
     }
 
+    /// How long this step has shown, so its line draws in.
+    pub fn since(mut self, since: Duration) -> Self {
+        self.since = since;
+        self
+    }
+
     /// Where step \`at\` points, if it points at something drawn.
     fn target(&self, at: usize) -> Option<Bounds<Pixels>> {
         self.steps.get(at)?.targets.iter().find_map(|k| self.targets.get(k))
     }
 }
 
+/// Where the card goes: beside what it explains when there is room, else
+/// under or over it; never over it (the web's).
+fn place(b: Bounds<Pixels>, ch: f32, vw: f32, vh: f32) -> (f32, f32) {
+    let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    let mid = (y + h / 2. - ch / 2.).clamp(12., (vh - ch - 12.).max(12.));
+    if vw >= 700. && x + w + GAP + CARD_W < vw - 12. {
+        return (x + w + GAP, mid);
+    }
+    if vw >= 700. && x - GAP - CARD_W > 12. {
+        return (x - GAP - CARD_W, mid);
+    }
+    let left = (x + w / 2. - CARD_W / 2.).clamp(12., (vw - CARD_W - 12.).max(12.));
+    let top = if y + h + GAP + ch < vh - 12. { y + h + GAP } else { (y - GAP - ch).max(12.) };
+    (left, top)
+}
+
+/// The line from the card's side nearest the target to the target's edge,
+/// as a soft curve: its start, two control points and its end.
+fn wire(c: Bounds<Pixels>, r: Bounds<Pixels>) -> Option<[Point<Pixels>; 4]> {
+    let (cl, ct, cw, ch) = (f32::from(c.origin.x), f32::from(c.origin.y), f32::from(c.size.width), f32::from(c.size.height));
+    let (rl, rt, rw, rh) = (f32::from(r.origin.x), f32::from(r.origin.y), f32::from(r.size.width), f32::from(r.size.height));
+    let (cr, cb, rr, rb) = (cl + cw, ct + ch, rl + rw, rt + rh);
+    let tx = (cl + cw / 2.).clamp(rl + 14., (rr - 14.).max(rl + 14.));
+    let ty = (ct + ch / 2.).clamp(rt + 14., (rb - 14.).max(rt + 14.));
+    let side_y = ty.clamp(ct + 24., (cb - 24.).max(ct + 24.));
+    let side_x = tx.clamp(cl + 24., (cr - 24.).max(cl + 24.));
+    let (s, e) = if cl > rr + 8. {
+        ((cl, side_y), (rr + PAD, ty))
+    } else if cr < rl - 8. {
+        ((cr, side_y), (rl - PAD, ty))
+    } else if ct > rb + 8. {
+        ((side_x, ct), (tx, rb + PAD))
+    } else if cb < rt - 8. {
+        ((side_x, cb), (tx, rt - PAD))
+    } else {
+        return None;
+    };
+    let sideways = (s.0 - e.0).abs() > (s.1 - e.1).abs();
+    let (mx, my) = ((s.0 + e.0) / 2., (s.1 + e.1) / 2.);
+    let (a, b) = if sideways { ((mx, s.1), (mx, e.1)) } else { ((s.0, my), (e.0, my)) };
+    let pt = |(x, y): (f32, f32)| point(px(x), px(y));
+    Some([pt(s), pt(a), pt(b), pt(e)])
+}
+
+/// The point at `t` along a cubic curve.
+fn along(c: &[Point<Pixels>; 4], t: f32) -> Point<Pixels> {
+    let u = 1. - t;
+    let mix = |f: fn(&Point<Pixels>) -> Pixels| {
+        px(u * u * u * f32::from(f(&c[0]))
+            + 3. * u * u * t * f32::from(f(&c[1]))
+            + 3. * u * t * t * f32::from(f(&c[2]))
+            + t * t * t * f32::from(f(&c[3])))
+    };
+    point(mix(|p| p.x), mix(|p| p.y))
+}
+
+/// A rounded rectangle as a closed sub-path (corners as cubic curves).
+fn rounded(b: &mut PathBuilder, r: Bounds<Pixels>, radius: f32) {
+    let (l, t) = (f32::from(r.origin.x), f32::from(r.origin.y));
+    let (rt, bt) = (l + f32::from(r.size.width), t + f32::from(r.size.height));
+    // Never more than half the shorter side, so the corners can't cross.
+    let radius = radius.min((rt - l).min(bt - t) / 2.).max(0.);
+    let k = radius * 0.4477; // 1 - 0.5523: how far the handles sit from the corner
+    let p = |x: f32, y: f32| point(px(x), px(y));
+    b.move_to(p(l + radius, t));
+    b.line_to(p(rt - radius, t));
+    b.cubic_bezier_to(p(rt, t + radius), p(rt - k, t), p(rt, t + k));
+    b.line_to(p(rt, bt - radius));
+    b.cubic_bezier_to(p(rt - radius, bt), p(rt, bt - k), p(rt - k, bt));
+    b.line_to(p(l + radius, bt));
+    b.cubic_bezier_to(p(l, bt - radius), p(l + k, bt), p(l, bt - k));
+    b.line_to(p(l, t + radius));
+    b.cubic_bezier_to(p(l + radius, t), p(l, t + k), p(l + k, t));
+    b.close();
+}
+
+/// `r` grown by `by` on every side.
+fn grown(r: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
+    Bounds::new(point(r.origin.x - px(by), r.origin.y - px(by)), size(r.size.width + px(by * 2.), r.size.height + px(by * 2.)))
+}
+
+/// The radius of the lit hole (the web's 22 with its 8 of room).
+const HOLE_R: f32 = 18.;
+
+/// A filled dot.
+fn dot(window: &mut Window, at: Point<Pixels>, r: f32, color: Hsla) {
+    window.paint_quad(fill(Bounds::centered_at(at, size(px(r * 2.), px(r * 2.))), color).corner_radii(px(r)));
+}
+
 impl RenderOnce for Tour {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
+        let calm = cx.reduce_motion();
+        // The web's ring is its accent, Ocean in Midnight: here `primary`.
+        let ink = p.primary().fill;
         let n = self.steps.len();
         let at = self.at.min(n.saturating_sub(1));
         let step = &self.steps[at];
         let last = at + 1 == n;
-        let counted = n.saturating_sub(2);
+        let middle = at > 0 && !last;
         let target = self.target(at);
         // A step that points at something not on this screen (hidden by
         // Arrange, say) moves on by itself.
@@ -137,41 +284,47 @@ impl RenderOnce for Tour {
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
 
-        let progress = (at > 0 && !last).then(|| {
-            h_flex()
-                .justify_between()
-                .gap(px(space::S))
+        // The steps as linked groups of dots (the web's `.tour-chain`).
+        let progress = middle.then(|| {
+            let groups: Vec<_> = self.steps[1..n - 1].iter().map(|s| s.group).collect();
+            let links = chain(&groups, at - 1);
+            let line = |past: bool| div().w(px(9.)).h(px(2.)).mx(px(3.)).rounded(px(1.)).bg(if past { ink.opacity(0.6) } else { p.border });
+            h_flex().children(links.iter().enumerate().map(|(i, l)| {
+                let past = i > 0 && links[i - 1].dots.iter().all(|d| *d == Dot::Past);
+                h_flex().when(i > 0, |d| d.child(line(past))).child(
+                    h_flex()
+                        .gap(px(3.))
+                        .px(px(4.))
+                        .py(px(3.))
+                        .rounded_full()
+                        .bg(if l.current { p.accent_tint } else { p.raised })
+                        .children(l.dots.iter().map(|d| {
+                            div().h(px(6.)).w(px(if *d == Dot::On { 15. } else { 6. })).rounded(px(3.)).bg(match d {
+                                Dot::On => ink,
+                                Dot::Past => ink.opacity(0.55),
+                                Dot::Next => p.border,
+                            })
+                        })),
+                )
+            }))
+        });
+        let skip_link = |id: &'static str, skip: Callback| {
+            div()
+                .id(id)
                 .typeset(text::CAPTION)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.faint)
-                .child(tr!("Step {at} of {counted}", "Paso {at} de {counted}"))
-                .child(h_flex().gap(px(4.)).children((1..=counted).map(|i| {
-                    div().h(px(6.)).w(px(if i == at { 16. } else { 6. })).rounded(px(3.)).bg(if i == at {
-                        p.text
-                    } else if i < at {
-                        p.faint
-                    } else {
-                        p.border
-                    })
-                })))
-        });
-        let (on_at, skip, finish) = (self.on_at.clone(), self.on_skip.clone(), self.on_finish.clone());
-        let back = self.on_at.clone();
+                .text_color(p.muted)
+                .cursor_pointer()
+                .hover(|s| s.text_color(p.text))
+                .child(t("Skip tutorial", "Saltar el recorrido"))
+                .on_click(move |_, w, cx| skip(w, cx))
+        };
+        let (on_at, finish, back) = (self.on_at.clone(), self.on_finish.clone(), self.on_at.clone());
         let acts = h_flex()
             .gap(px(space::S))
             .pt(px(space::M))
-            .when(!last, |d| {
-                d.child(
-                    div()
-                        .id("tour-skip")
-                        .typeset(text::CAPTION)
-                        .text_color(p.muted)
-                        .underline()
-                        .cursor_pointer()
-                        .child(t("Skip tutorial", "Saltar el recorrido"))
-                        .on_click(move |_, w, cx| skip(w, cx)),
-                )
-            })
+            .children(progress)
+            .when(at == 0, |d| d.child(skip_link("tour-skip", self.on_skip.clone())))
             .child(div().flex_1())
             .when(at > 1 && !last, |d| {
                 d.child(Button::new("tour-back").small().label(t("Back", "Atrás")).on_click(move |_, w, cx| back(at - 1, w, cx)))
@@ -185,57 +338,174 @@ impl RenderOnce for Tour {
                     .label(if at == 0 { t("Start", "Empezar") } else { t("Next", "Siguiente") })
                     .on_click(move |_, w, cx| on_at(at + 1, w, cx))
             });
+        let chip = step.group.filter(|_| middle).map(|g| {
+            div()
+                .flex_none()
+                .px(px(8.))
+                .py(px(1.))
+                .rounded_full()
+                .bg(p.accent_tint)
+                .text_color(p.accent_text)
+                .typeset(text::CAPTION)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(g)
+        });
         let card = v_flex()
             .id("tour-card")
             .absolute()
             .w(px(CARD_W))
             .p(px(space::L))
-            .gap(px(6.))
+            .gap(px(4.))
             .rounded(px(16.))
             .bg(p.surface)
             .border_1()
             .border_color(p.border)
             .shadow(elevation(&p, Elevation::Floating))
             .occlude()
-            .children(progress)
-            .child(div().typeset(text::HEADING).text_color(p.text).child(step.title))
+            .children(chip.map(|c| h_flex().child(c)))
+            .child(div().typeset(text::SHEET_TITLE).text_color(p.text).child(step.title))
             .child(div().typeset(text::BODY).text_color(p.muted).child(step.text))
-            .child(acts);
-        // Beside the target: under it when there is room, else above it.
+            .child(acts)
+            .when(middle, |d| d.child(h_flex().pt(px(6.)).child(skip_link("tour-skip-under", self.on_skip.clone()))))
+            .child(tour_mark(CARD_KEY, &self.targets));
+        let ch = self.targets.get(CARD_KEY).map_or(CARD_H, |b| f32::from(b.size.height));
         let card = match target {
             Some(b) => {
-                let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-                let left = (x + w / 2. - CARD_W / 2.).clamp(12., (vw - CARD_W - 12.).max(12.));
-                let card = card.left(px(left));
-                if y + h + 14. + CARD_H < vh { card.top(px(y + h + 14.)) } else { card.bottom(px((vh - y + 14.).max(12.))) }
+                let (left, top) = place(b, ch, vw, vh);
+                card.left(px(left)).top(px(top))
             }
-            None => card.left(px((vw - CARD_W) / 2.)).top(px((vh - CARD_H) / 2.)),
+            None => card.left(px((vw - CARD_W) / 2.)).top(px(((vh - ch) / 2.).max(12.))),
         };
-        let ring = target.map(|b| {
-            div()
-                .absolute()
-                .left(b.origin.x - px(PAD))
-                .top(b.origin.y - px(PAD))
-                .w(b.size.width + px(PAD * 2.))
-                .h(b.size.height + px(PAD * 2.))
-                .rounded(px(16.))
-                .border_2()
-                .border_color(p.text)
-                .with_animation(
-                    ElementId::NamedChild(std::sync::Arc::new(ElementId::Name("tour-ring".into())), at.to_string().into()),
-                    Animation::new(std::time::Duration::from_millis(2000)).repeat(),
-                    move |d, t| {
-                        let glow = 0.18 + 0.1 * (std::f32::consts::PI * 2. * t).sin();
-                        d.shadow(vec![BoxShadow {
-                            color: hsla(0., 0., if p.dark { 1. } else { 0. }, glow),
-                            offset: point(px(0.), px(0.)),
-                            blur_radius: px(22.),
-                            spread_radius: px(4.),
-                            inset: false,
-                        }])
-                    },
-                )
+        // The page steps back: around what is lit (a hole in the dim, then a
+        // soft glow and the ring; GPUI's shadows fill their box, so they
+        // are drawn), or all of it for a card in the middle.
+        let dim = p.tour_dim();
+        let lit = target.map(|b| {
+            let hole = grown(b, PAD);
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let mut veil = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::even_odd()));
+                    rounded(&mut veil, grown(bounds, 1.), 0.);
+                    rounded(&mut veil, hole, HOLE_R);
+                    if let Ok(path) = veil.build() {
+                        window.paint_path(path, dim);
+                    }
+                    // The glow: rings fading outwards.
+                    for k in 0..7 {
+                        let by = 4. + k as f32 * 2.5;
+                        let mut g = PathBuilder::stroke(px(2.5));
+                        rounded(&mut g, grown(hole, by), HOLE_R + by);
+                        if let Ok(path) = g.build() {
+                            window.paint_path(path, ink.opacity(0.22 * (1. - k as f32 / 7.)));
+                        }
+                    }
+                    let mut ring = PathBuilder::stroke(px(3.));
+                    rounded(&mut ring, grown(hole, 1.5), HOLE_R + 1.5);
+                    if let Ok(path) = ring.build() {
+                        window.paint_path(path, ink);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
         });
-        div().absolute().inset_0().children(ring).child(card)
+        // The line, once the card has been drawn where it is now.
+        let card_box = self.targets.get(CARD_KEY);
+        let reveal = if calm { 1. } else { (self.since.as_secs_f32() / DRAW.as_secs_f32()).clamp(0., 1.) };
+        let reveal = 1. - (1. - reveal).powi(3);
+        // Not on a step's first frame: the card's place is still the last step's.
+        let curve = target.zip(card_box).filter(|_| self.since > Duration::ZERO).and_then(|(r, c)| wire(c, r));
+        let line = curve.map(|c| {
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let mut b = PathBuilder::stroke(px(2.));
+                    b.move_to(c[0]);
+                    let steps = 32;
+                    for i in 1..=steps {
+                        let t = reveal * i as f32 / steps as f32;
+                        b.line_to(along(&c, t));
+                    }
+                    if let Ok(path) = b.build() {
+                        window.paint_path(path, ink);
+                    }
+                    dot(window, c[0], 3., ink);
+                    if reveal >= 1. {
+                        dot(window, c[3], 9., ink.opacity(0.4));
+                        dot(window, c[3], 4., ink);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        div()
+            .id("tour-layer")
+            .absolute()
+            .inset_0()
+            // Nothing behind takes clicks while the quick look shows (the web's
+            // `.tour-block`), but the page still scrolls under it, so a target
+            // below the fold can be reached; Skip and Escape always close it.
+            .block_mouse_except_scroll()
+            .when(target.is_none(), |d| d.bg(dim))
+            .children(lit)
+            .children(line)
+            .child(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_progress_links_steps_of_one_group() {
+        let g = [Some("numbers"), Some("numbers"), Some("doing"), Some("doing"), Some("doing"), Some("finding")];
+        let links = chain(&g, 2);
+        assert_eq!(links.len(), 3);
+        assert_eq!(links[0], Link { dots: vec![Dot::Past, Dot::Past], current: false });
+        assert_eq!(links[1], Link { dots: vec![Dot::On, Dot::Next, Dot::Next], current: true });
+        assert_eq!(links[2], Link { dots: vec![Dot::Next], current: false });
+    }
+
+    #[test]
+    fn no_groups_or_one_step_still_make_a_progress() {
+        assert!(chain(&[], 0).is_empty());
+        let links = chain(&[None, None], 1);
+        assert_eq!(links, vec![Link { dots: vec![Dot::Past, Dot::On], current: true }]);
+    }
+
+    #[test]
+    fn odd_sizes_never_panic_and_the_hole_keeps_its_corners_apart() {
+        // A target with no size, a window shorter than the card, the left side.
+        let zero = Bounds::new(point(px(50.), px(50.)), size(px(0.), px(0.)));
+        let _ = place(zero, 190., 1440., 100.);
+        let right_edge = Bounds::new(point(px(1300.), px(400.)), size(px(120.), px(40.)));
+        assert_eq!(place(right_edge, 190., 1440., 900.).0, 1300. - GAP - CARD_W);
+        // A card over its target draws no line.
+        let c = Bounds::new(point(px(40.), px(40.)), size(px(CARD_W), px(190.)));
+        assert!(wire(c, zero).is_none());
+        // A tiny hole: the radius shrinks to fit.
+        let mut b = PathBuilder::fill();
+        rounded(&mut b, grown(zero, PAD), HOLE_R);
+        assert!(b.build().is_ok());
+    }
+
+    #[test]
+    fn the_card_sits_beside_what_it_explains_and_never_over_it() {
+        let b = Bounds::new(point(px(100.), px(100.)), size(px(200.), px(80.)));
+        // Room on the right on a wide window.
+        assert_eq!(place(b, 190., 1440., 900.).0, 100. + 200. + GAP);
+        // A narrow window: under it.
+        let (_, top) = place(b, 190., 600., 900.);
+        assert_eq!(top, 180. + GAP);
+        // The line goes from the card's side to the target's edge.
+        let c = Bounds::new(point(px(334.), px(45.)), size(px(CARD_W), px(190.)));
+        let w = wire(c, b).unwrap();
+        assert_eq!((f32::from(w[0].x), f32::from(w[3].x)), (334., 300. + PAD));
+        assert_eq!(along(&w, 0.), w[0]);
+        assert_eq!(along(&w, 1.), w[3]);
     }
 }

@@ -817,8 +817,10 @@ impl VzApp {
         if n == 0 {
             return Card::new()
                 .flex_1()
+                .relative()
                 .child(head)
                 .child(Empty::new("check", t("Nothing is late today.", "Nada está atrasado hoy.")).into_any_element())
+                .child(tour_mark("today", &self.tour_targets))
                 .into_any_element();
         }
         let rows = late.iter().take(LATE_SHOWN).map(|&(loan, client, amount, days)| {
@@ -892,6 +894,8 @@ impl VzApp {
                     .child(div().flex_1())
                     .child(div().mx(px(20.)).pt(px(10.)).pb(px(16.)).text_size(px(12.5)).text_color(p.muted).child(sel(foot))),
             )
+            .relative()
+            .child(tour_mark("today", &self.tour_targets))
             .into_any_element()
     }
 

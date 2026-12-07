@@ -273,6 +273,24 @@ expense are saved here, offline, with nothing in the outbox; the demo
 helpers refuse a database not marked synthetic). Money marks only its
 entries: a new payment shows Pending on Payments, not on Money.
 
+Quick look (Visual Evolution P1-10a, the owner's pick 1A; the web's
+`src/first-run.css`): the tour (`kit::Tour`) dims the page
+(`Palette::tour_dim`, navy at 55% in every theme) with a rounded hole around
+what a step explains, a soft glow and a 3px ring in `Palette::primary`
+(Ocean in Midnight), all drawn as paths since GPUI's shadows fill their
+box; a line draws from the card's nearest side to it (420 ms, the card
+marks itself as `tour-card` so the line knows where it is); the card sits
+beside the target on windows 700 wide or more, else under or over it
+(kept inside the window, so it may cover part of a very tall target). Each
+middle step shows its group as a chip ("Your numbers", "Doing things", "Finding things", "Your work", "After you collect", `TourStep::group`)
+and the steps as linked groups of dots (`kit::tour::chain`, the web's), with
+Skip tutorial in the actions row on the welcome, under the card on the middle
+steps and none on the last. Nothing behind takes clicks while it shows, but
+the page still scrolls under the dim; Escape skips it on the Overview when no
+settings popup or dialog is open. "Needs attention today" on the Overview is
+a target again (`today`). With reduced motion the line is drawn at once. Debug start:
+`tour-<n>` (the tour at step n).
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,

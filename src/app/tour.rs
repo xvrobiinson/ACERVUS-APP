@@ -3,7 +3,8 @@
 //! someone who hasn't finished or skipped it, on the Overview after the
 //! splash; finished or skipped it stays away (kept with the account, so the
 //! web app knows too), and the account panel and Settings replay it.
-//! Leaving the Overview pauses it behind a "Resume tour" pill.
+//! Leaving the Overview (a keyboard shortcut; the quick look takes the
+//! clicks) pauses it behind a "Resume tour" pill.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,7 +31,14 @@ impl VzApp {
                 "A one-minute tour of the essentials. You can skip it now and replay it any time from your account menu.",
                 "Un recorrido de un minuto por lo esencial. Puedes saltarlo ahora y repetirlo cuando quieras desde el menú de tu cuenta.",
             ),
+            group: None,
         };
+        // The quick look's parts (the web's groups, P1-10a).
+        let numbers = Some(t("Your numbers", "Tus cifras"));
+        let doing = Some(t("Doing things", "Hacer cosas"));
+        let finding = Some(t("Finding things", "Encontrar cosas"));
+        let work = Some(t("Your work", "Tu trabajo"));
+        let after = Some(t("After you collect", "Después de cobrar"));
         let finish = TourStep {
             targets: &[],
             title: t("You're ready", "Todo listo"),
@@ -38,6 +46,7 @@ impl VzApp {
                 "That's the essentials. Start with the first steps on your Overview, and find this tour again in your account menu.",
                 "Eso es lo esencial. Empieza con los primeros pasos de tu Resumen, y encuentra este recorrido de nuevo en el menú de tu cuenta.",
             ),
+            group: None,
         };
         let search = TourStep {
             targets: &["right"],
@@ -46,6 +55,7 @@ impl VzApp {
                 "Find anyone by name, phone or loan number. Settings, Help and this tour are in your account menu.",
                 "Encuentra a cualquiera por nombre, teléfono o número de préstamo. Ajustes, Ayuda y este recorrido están en el menú de tu cuenta.",
             ),
+            group: finding,
         };
         match self.role() {
             Some(Role::Collector) => vec![
@@ -57,6 +67,7 @@ impl VzApp {
                         "The people assigned to you, with their loans and what each one owes.",
                         "Las personas asignadas a ti, con sus préstamos y lo que debe cada una.",
                     ),
+                    group: work,
                 },
                 TourStep {
                     targets: &["add"],
@@ -65,6 +76,7 @@ impl VzApp {
                         "Press + whenever a client pays you. Choose the loan, type the amount, done.",
                         "Presiona + cada vez que un cliente te pague. Elige el préstamo, escribe el monto y listo.",
                     ),
+                    group: work,
                 },
                 TourStep {
                     targets: &[],
@@ -73,6 +85,7 @@ impl VzApp {
                         "What you collect counts once the office confirms the money reached them. Until then the client's receipt says \u{201c}Pending confirmation\u{201d}.",
                         "Lo que cobras cuenta cuando la oficina confirma que el dinero le llegó. Hasta entonces el recibo del cliente dice \u{201c}Pendiente de confirmación\u{201d}.",
                     ),
+                    group: after,
                 },
                 TourStep {
                     targets: &["nav-payments"],
@@ -81,6 +94,7 @@ impl VzApp {
                         "Send a receipt or a reminder on WhatsApp from any payment or loan.",
                         "Envía un recibo o un recordatorio por WhatsApp desde cualquier pago o préstamo.",
                     ),
+                    group: after,
                 },
                 search,
                 finish,
@@ -91,9 +105,10 @@ impl VzApp {
                     targets: &["figures"],
                     title: t("The business at a glance", "El negocio de un vistazo"),
                     text: t(
-                        "What the business has, what is lent out and what is late. Point at the i on a card for what it means.",
-                        "Lo que tiene el negocio, lo prestado y lo atrasado. Pasa el puntero por la i de una tarjeta para ver qué significa.",
+                        "What the business has, what is lent out and what is late.",
+                        "Lo que tiene el negocio, lo prestado y lo atrasado.",
                     ),
+                    group: numbers,
                 },
                 TourStep {
                     targets: &["nav-portfolio"],
@@ -102,6 +117,7 @@ impl VzApp {
                         "How the money has grown, month by month, and where it is now.",
                         "Cómo ha crecido el dinero, mes a mes, y dónde está ahora.",
                     ),
+                    group: numbers,
                 },
                 search,
                 finish,
@@ -112,17 +128,19 @@ impl VzApp {
                     targets: &["figures"],
                     title: t("Your business at a glance", "Tu negocio de un vistazo"),
                     text: t(
-                        "What you have, what is lent out and what is late. Point at the i on any card for what it means.",
-                        "Lo que tienes, lo prestado y lo atrasado. Pasa el puntero por la i de cualquier tarjeta para ver qué significa.",
+                        "What you have, what is lent out and what is late. On a computer, point at a figure's name for what it means.",
+                        "Lo que tienes, lo prestado y lo atrasado. En una computadora, señala el nombre de una cifra para ver qué significa.",
                     ),
+                    group: numbers,
                 },
                 TourStep {
                     targets: &["today"],
                     title: t("Needs attention today", "Requiere atención hoy"),
                     text: t(
-                        "What to deal with today: late loans, payments to confirm and what falls due this week.",
-                        "Lo que hay que atender hoy: préstamos atrasados, pagos por confirmar y lo que vence esta semana.",
+                        "What to deal with today: the late loans, the longest overdue first.",
+                        "Lo que hay que atender hoy: los préstamos atrasados, el más atrasado primero.",
                     ),
+                    group: numbers,
                 },
                 TourStep {
                     targets: &["add"],
@@ -131,6 +149,7 @@ impl VzApp {
                         "The + button: a client, a loan, a payment, money in or out.",
                         "El botón +: un cliente, un préstamo, un pago, entradas o salidas de dinero.",
                     ),
+                    group: doing,
                 },
                 TourStep {
                     targets: &["nav-clients"],
@@ -139,6 +158,7 @@ impl VzApp {
                         "Each client has their loans; each loan its installments, payments and receipts.",
                         "Cada cliente tiene sus préstamos; cada préstamo sus cuotas, pagos y recibos.",
                     ),
+                    group: doing,
                 },
                 TourStep {
                     targets: &["nav-payments"],
@@ -147,6 +167,7 @@ impl VzApp {
                         "Record a payment in seconds, then send the receipt or a reminder on WhatsApp.",
                         "Registra un pago en segundos y luego envía el recibo o un recordatorio por WhatsApp.",
                     ),
+                    group: doing,
                 },
                 search,
                 finish,
@@ -166,7 +187,7 @@ impl VzApp {
     }
 
     /// Finished or skipped: kept here and with the account.
-    fn end_tour(&mut self, done: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn end_tour(&mut self, done: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.tour_at = None;
         let value = format!("{}:{TOUR_VERSION}", if done { "done" } else { "skipped" });
         self.update_settings(|s| s.tour = value.clone(), window, cx);
@@ -230,6 +251,14 @@ impl VzApp {
         window.request_animation_frame();
         let settled = self.tour_settle == 0;
         self.tour_settle = self.tour_settle.saturating_sub(1);
+        // A new step draws its line again.
+        let since = match self.tour_shown {
+            Some((shown, when)) if shown == at => when.elapsed(),
+            _ => {
+                self.tour_shown = Some((at, std::time::Instant::now()));
+                Duration::ZERO
+            }
+        };
         let me = cx.entity().downgrade();
         let (skip, finish) = (me.clone(), me.clone());
         Some(
@@ -255,6 +284,7 @@ impl VzApp {
             )
             .settled(settled)
             .backward(self.tour_back)
+            .since(since)
             .into_any_element(),
         )
     }

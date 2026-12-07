@@ -371,6 +371,12 @@ impl Palette {
         }
     }
 
+    /// The quick look's dim over the page (the web's `--tour-dim`, P1-10a):
+    /// deep navy at 55% in every theme, so the lit part stands out.
+    pub fn tour_dim(&self) -> Hsla {
+        Hsla { a: 0.55, ..hex(0x080E1A) }
+    }
+
     /// The drawers' glass in this theme.
     pub fn glass(&self) -> GlassColors {
         let see = |c: Hsla, a: f32| Hsla { a, ..c };

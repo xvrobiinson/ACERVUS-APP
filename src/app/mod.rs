@@ -240,6 +240,8 @@ pub struct VzApp {
     /// The tour's last move was Back.
     pub(crate) tour_back: bool,
     pub(crate) tour_offered: bool,
+    /// The step shown last and since when, so its line draws in.
+    pub(crate) tour_shown: Option<(usize, std::time::Instant)>,
     /// The signed-in person's name and photo (`app/profile.rs`).
     pub(crate) profile: profile::Profile,
     pub(crate) tour_targets: crate::ui::kit::TourTargets,
@@ -441,6 +443,7 @@ impl VzApp {
             tour_settle: 0,
             tour_back: false,
             tour_offered: false,
+            tour_shown: None,
             profile: Default::default(),
             tour_targets: Default::default(),
             prefs_known: false,
@@ -537,6 +540,11 @@ impl VzApp {
                         "history" => app.open_history(window, cx),
                         "money" => app.navigate(Route::Money, window, cx),
                         "tour" => app.start_tour(window, cx),
+                        // The quick look at one step (P1-10a captures).
+                        s if s.strip_prefix("tour-").is_some_and(|n| n.parse::<usize>().is_ok()) => {
+                            app.start_tour(window, cx);
+                            app.tour_at = s.strip_prefix("tour-").and_then(|n| n.parse().ok());
+                        }
                         "help" => app.open_help(window, cx),
                         // The Team section with made-up people (2026-11-11).
                         "team" => app.crew.demo = Some(team::demo_team()),
@@ -1604,11 +1612,19 @@ impl Render for VzApp {
             .on_action(cx.listener(Self::go_back))
             // Escape goes back from a page inside a settings popup, then
             // closes the popup.
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 if e.keystroke.key == "escape" && this.settings_panel.is_some() {
                     if !this.settings_back(cx) {
                         this.close_settings_panel(cx);
                     }
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "escape"
+                    && this.tour_at.is_some()
+                    && this.route == Route::Overview
+                    && !gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                {
+                    // Escape skips the quick look (the web's).
+                    this.end_tour(false, w, cx);
                     cx.stop_propagation();
                 }
             }))
