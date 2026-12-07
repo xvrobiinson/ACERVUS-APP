@@ -88,6 +88,7 @@ impl VzApp {
         } else {
             (p.raised, p.muted, t("No open loans", "Sin préstamos abiertos"))
         };
+        let archived = client.is_archived();
         let wa = (!client.is_archived() && client.phone.is_some() && self.can(Need::PaymentsRecord)).then(|| {
             super::next_parts::soft_button(&p, "cl-wa", None, "WhatsApp")
                 .on_click(cx.listener(move |this, _, w, cx| this.whatsapp_client(id, None, w, cx)))
@@ -491,9 +492,14 @@ impl VzApp {
                 v_flex().gap(px(16.)).child(a).child(b).into_any_element()
             }
         };
+        // The web's notice on an archived client's page (P1-8b).
+        let archived = archived.then(|| {
+            crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Offline, t("Archived client.", "Cliente archivado.")).glyph("alert")
+        });
         v_flex()
             .gap(px(16.))
             .child(back)
+            .children(archived)
             .child(hero)
             .child(figures)
             .child(row(loans_card.into_any_element(), chart_card.into_any_element()))

@@ -108,7 +108,7 @@ impl VzApp {
 
         let body: Vec<AnyElement> = if confirming {
             vec![self.confirm_card(cx).unwrap_or_else(|| {
-                Empty::new("check", t("Nothing is waiting for you.", "Nada espera tu confirmación.")).into_any_element()
+                Empty::new("check", t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.")).into_any_element()
             })]
         } else if !self.view().history {
             vec![card().child(super::collect::history_hidden()).into_any_element()]

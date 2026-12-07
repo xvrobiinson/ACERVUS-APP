@@ -449,6 +449,8 @@ impl VzApp {
                                     if covering { 0 } else { value },
                                     move |c| money.format(c),
                                 )
+                                // A new amount after a payment wipes in (P1-8b 4A).
+                                .wipe()
                                 .color(value_color)
                             }),
                     )

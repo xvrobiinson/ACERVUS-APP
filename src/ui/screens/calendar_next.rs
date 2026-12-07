@@ -68,14 +68,19 @@ impl VzApp {
                 .size(px(34.))
                 .justify_center()
                 .rounded_full()
-                .cursor_pointer()
+                .relative()
                 .hover(move |s| s.bg(hover))
                 .child(web_icon(glyph, p.text, 18.))
-                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.step_calendar(dir);
-                    cx.notify();
-                }))
+                // A 44px area to click around the 34px circle (P1-8b, 6A).
+                .child(
+                    crate::ui::kit::interact::reach(SharedString::from(format!("{id}-reach")), 34., 34.)
+                        .cursor_pointer()
+                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.step_calendar(dir);
+                            cx.notify();
+                        })),
+                )
         };
         let hover = p.hover;
         let today_button = h_flex()

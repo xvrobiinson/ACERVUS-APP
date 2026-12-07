@@ -169,6 +169,34 @@ impl VzApp {
     /// The bell: messages from the business, with a blue count of new ones.
     pub(crate) fn bell_button(&self, h: crate::ui::theme::HeroColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let unread = self.unread_messages();
+        // More unread than before: the bell swings for 0.8 s and its count
+        // pops (the web's `.bell.ring`; P1-8b 5A). Not at launch, not with
+        // reduced motion.
+        let rings = self.cloud.as_ref().map(|c| c.bell_rings).filter(|n| *n > 0 && !cx.reduce_motion());
+        let bell = icon(IconName::Bell, h.ink, 15.);
+        let bell = match rings {
+            Some(n) => bell
+                .with_animation(
+                    ElementId::NamedChild(std::sync::Arc::new("bell-swing".into()), n.to_string().into()),
+                    Animation::new(std::time::Duration::from_millis(800)),
+                    |i, t| i.rotate(radians(crate::ui::kit::motion::swing(t))),
+                )
+                .into_any_element(),
+            None => bell.into_any_element(),
+        };
+        let badge = |d: Div| -> AnyElement {
+            let b = d.child(Badge::new(unread, BadgeTone::Info));
+            match rings {
+                Some(n) => b
+                    .with_animation(
+                        ElementId::NamedChild(std::sync::Arc::new("bell-pop".into()), n.to_string().into()),
+                        crate::ui::kit::motion::arrival(std::time::Duration::from_millis(120)),
+                        |d, t| d.opacity(t.clamp(0.0, 1.0)).mt(px(4. * (1.0 - t))),
+                    )
+                    .into_any_element(),
+                None => b.into_any_element(),
+            }
+        };
         self.is_linked().then(|| {
             let tip =
                 if unread > 0 { tr!("Messages, {unread} new", "Mensajes, {unread} nuevos") } else { t("Messages", "Mensajes").to_string() };
@@ -187,9 +215,9 @@ impl VzApp {
                 .cursor_pointer()
                 .hover(|d| d.bg(h.glass_hover))
                 .relative()
-                .child(icon(IconName::Bell, h.ink, 15.))
+                .child(bell)
                 // New messages: a blue badge on the bell's corner.
-                .when(unread > 0, |d| d.child(div().absolute().top(px(-3.)).right(px(-3.)).child(Badge::new(unread, BadgeTone::Info))))
+                .when(unread > 0, |d| d.child(badge(div().absolute().top(px(-3.)).right(px(-3.)))))
                 // A 44px area to click around the 36px bell (P1-7, 6A).
                 .child(
                     crate::ui::kit::interact::reach("bell-head-reach", 36., 36.)

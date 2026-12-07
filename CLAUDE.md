@@ -218,6 +218,21 @@ is a Banner), words and buttons unchanged. Debug starts: `history`,
 `history-demo` (made-up changes), `history-skeleton` (still loading),
 `history-offline` (the page with no answer from the cloud); the last three
 only in the isolated demo.
+Motion and small matches (P1-8b, the owner's picks 3A–6A): the + crossfades
+into a × (each turning a quarter, no blur: `fab::swap_icon`) and its choices
+come up out of the button, the nearest first, 30 ms apart (`motion::arrival`;
+GPUI can't scale a box, so they rise and fade without growing). When an
+Overview figure changes after it first showed, the new amount is uncovered
+from the left over 640 ms (`kit::Wipe`, the web's `.mask-wipe`: clipped twice
+for a soft edge; `CountUp::wipe` on the six, `GlassFigure` on the four); the
+first showing still counts up. When the unread messages rise, the bell swings
+0.8 s and its count pops (`Cloud::bell_rings`; never for the first list after
+launch or a business switch). All of these are still with reduced motion.
+Small matches: the Calendar page's arrows take the 44 px reach; an archived
+client's page says "Archived client."; deleting a client says only clients
+without loans can be deleted and the deletion stays in the history; the
+Spanish Money tabs are Entradas/Salidas and Portfolio says "rendimiento";
+To confirm, empty, says "No payments waiting for confirmation.".
 
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
@@ -402,7 +417,8 @@ button's ink at rest on a picture or a card; approved 2026-10-30;
 `Saved` for a form's check, `.reach` for a 44 × 44 area, P1-7b),
 `Banner` (a notice in a `BannerTone`, `.icon`, `.glyph`, `.action`), `Empty`
 (an empty list's glyph and words, `.title`, `.action`), `Skeleton` +
-`SkeletonClock` (rows while a cloud page loads, P1-8a),
+`SkeletonClock` (rows while a cloud page loads, P1-8a), `Wipe` (a changed
+amount uncovered from the left, P1-8b),
 `Card` (+ `face` for its shaded fill), `Stat` (`.chip`), `GlassFigure`
 (the hero's figures: `.big`, `.row` with a `FigureTone`, `.action`,
 `.body` for other content, `.compact` for the six small cards), `Badge`

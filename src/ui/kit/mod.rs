@@ -35,6 +35,7 @@ mod stat_cards;
 mod status_avatar;
 mod toast;
 mod tour;
+mod wipe;
 
 pub use badge::{Badge, BadgeTone};
 pub use banner::{Banner, BannerTone};
@@ -63,6 +64,7 @@ pub use stat_cards::StatCards;
 pub use status_avatar::StatusAvatar;
 pub use toast::{Callback, Toast, ToastAction};
 pub use tour::{Tour, TourStep, TourTargets, tour_mark};
+pub use wipe::Wipe;
 
 use std::rc::Rc;
 

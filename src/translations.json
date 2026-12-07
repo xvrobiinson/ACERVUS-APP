@@ -2218,5 +2218,7 @@
 "No changes yet.":["Ainda no tin kambio.","Nog geen wijzigingen."],
 "The history needs a connection.":["E historia mester di konekshon.","De geschiedenis heeft een verbinding nodig."],
 "Try again":["Purba atrobe","Opnieuw proberen"],
-"The history could not be loaded. Try again in a moment.":["No por a karga e historia. Purba atrobe den un ratu.","De geschiedenis kon niet worden geladen. Probeer het zo opnieuw."]
+"The history could not be loaded. Try again in a moment.":["No por a karga e historia. Purba atrobe den un ratu.","De geschiedenis kon niet worden geladen. Probeer het zo opnieuw."],
+"Archived client.":["Kliente archivá.","Gearchiveerde klant."],
+"Only clients without loans can be deleted. The deletion is kept in the history.":["Solamente kliente sin fiansa por wordu kitá. E kitamentu ta keda den historia.","Alleen klanten zonder leningen kunnen worden verwijderd. De verwijdering blijft in de geschiedenis."]
 }

@@ -189,8 +189,8 @@ impl VzApp {
             .border_1()
             .border_color(p.border)
             .child(pill("mn-all", t("All", "Todo"), 0, cx))
-            .child(pill("mn-in", t("In", "Entra"), 1, cx))
-            .child(pill("mn-out", t("Out", "Sale"), 2, cx));
+            .child(pill("mn-in", t("In", "Entradas"), 1, cx))
+            .child(pill("mn-out", t("Out", "Salidas"), 2, cx));
 
         let moves: Vec<Move> = self
             .money_moves()
