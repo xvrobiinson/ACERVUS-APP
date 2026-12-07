@@ -61,8 +61,8 @@ impl ReasonKind {
                 "Se elimina el movimiento y tus saldos se recalculan sin él. Lo que era queda en el historial de cambios.",
             ),
             ReasonKind::DeleteClient(_) => t(
-                "The client is removed. What their details were is kept in the change history.",
-                "Se elimina el cliente. Sus datos quedan en el historial de cambios.",
+                "Only clients without loans can be deleted. The deletion is kept in the history.",
+                "Solo se pueden eliminar clientes sin préstamos. La eliminación queda en el historial.",
             ),
             ReasonKind::WaiveFee(..) => t(
                 "The late fee no longer counts and the loan's payments are worked out again. It stays in the list, marked as waived, and can be restored.",

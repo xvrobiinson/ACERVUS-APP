@@ -297,6 +297,11 @@ pub(crate) struct Cloud {
     waiting: Vec<Waiting>,
     /// The bell: this person's messages in the linked business.
     pub(crate) messages: Vec<crate::sync::wire::Message>,
+    /// The business's messages have arrived once since it opened: from then
+    /// on more unread ones ring the bell (never at launch; P1-8b 5A).
+    messages_known: bool,
+    /// How many times the bell rang; each ring plays its swing once.
+    pub(crate) bell_rings: u32,
     /// The Team section's list (`team:list`).
     pub(crate) team: Vec<crate::sync::wire::TeamMember>,
     /// Backups to Google Drive.
@@ -387,6 +392,8 @@ impl VzApp {
             update_required: None,
             waiting: Vec::new(),
             messages: Vec::new(),
+            messages_known: false,
+            bell_rings: 0,
             team: Vec::new(),
             drive: Default::default(),
             invites: None,
@@ -877,6 +884,8 @@ impl VzApp {
             c.linked = Some(business_id.to_string());
             c.last = None;
             c.messages.clear();
+            c.messages_known = false;
+            c.bell_rings = 0;
             c.team.clear();
             c.worker.open(business_id);
         }
@@ -944,6 +953,8 @@ impl VzApp {
             c.linked = None;
             c.last = None;
             c.messages.clear();
+            c.messages_known = false;
+            c.bell_rings = 0;
             c.team.clear();
         }
         let mut local = match self.local_books() {
@@ -1275,7 +1286,13 @@ impl VzApp {
                     }
                 }
             }
-            Event::Messages(list) => c.messages = list,
+            Event::Messages(list) => {
+                if rings(c.messages_known, &c.messages, &list) {
+                    c.bell_rings += 1;
+                }
+                c.messages_known = true;
+                c.messages = list;
+            }
             Event::Team(list) => c.team = list,
             Event::Downloaded { file, bytes } => {
                 if c.linked.is_some() {
@@ -1583,11 +1600,39 @@ impl VzApp {
     }
 }
 
+/// Whether a new list of messages rings the bell: more unread than before,
+/// once the business's messages have arrived at least once (never at launch
+/// or right after switching business).
+fn rings(known: bool, before: &[crate::sync::wire::Message], now: &[crate::sync::wire::Message]) -> bool {
+    let unread = |l: &[crate::sync::wire::Message]| l.iter().filter(|m| m.read_at.is_none()).count();
+    known && unread(now) > unread(before)
+}
+
 #[cfg(test)]
 mod tests {
     // The test macro's own name, and GPUI's crate name for `#[gpui::test]`.
     use ::gpui;
     use core::prelude::v1::test;
+
+    #[test]
+    fn more_unread_messages_ring_the_bell_but_not_the_first_list() {
+        let m = |read: bool| crate::sync::wire::Message {
+            id: String::new(),
+            kind: "collected".into(),
+            client_names: Vec::new(),
+            from_name: String::new(),
+            amount: None,
+            due_on: None,
+            reason: None,
+            pending_id: None,
+            created_at: 0,
+            read_at: read.then_some(1),
+        };
+        assert!(!super::rings(false, &[], &[m(false), m(false)]), "the first list never rings");
+        assert!(super::rings(true, &[m(false)], &[m(false), m(false)]));
+        assert!(!super::rings(true, &[m(false), m(false)], &[m(true), m(false)]), "fewer unread is quiet");
+        assert!(!super::rings(true, &[m(false)], &[m(false), m(true)]), "a read one arriving is quiet");
+    }
 
     use super::*;
     use crate::sync::change::Op;

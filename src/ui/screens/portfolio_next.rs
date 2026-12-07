@@ -174,7 +174,7 @@ impl VzApp {
                 .pb(px(18.))
                 .child(head(
                     &p,
-                    t("Where the return came from", "De dónde vino el retorno"),
+                    t("Where the return came from", "De dónde vino el rendimiento"),
                     Some(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
