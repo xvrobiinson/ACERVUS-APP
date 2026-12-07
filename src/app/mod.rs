@@ -222,8 +222,10 @@ pub struct VzApp {
     derived: derived::Derived,
     /// The Overview is being arranged (Customize).
     pub(crate) customizing: bool,
-    /// The account menu (top right) is open.
+    /// The profile panel is open (the face at the rail's foot).
     pub(crate) account_open: bool,
+    /// The profile panel's focus while it is open (Escape closes it).
+    pub(crate) account_focus: Option<FocusHandle>,
     /// The welcome tour's step while it runs (`app/tour.rs`), whether it was
     /// offered this session, where its targets were drawn, and whether the
     /// account's preferences have answered (so the offer knows).
@@ -429,6 +431,7 @@ impl VzApp {
             derived: Default::default(),
             customizing: false,
             account_open: false,
+            account_focus: None,
             tour_at: None,
             tour_settle: 0,
             tour_back: false,
@@ -581,7 +584,7 @@ impl VzApp {
                         "customize" => app.customizing = true,
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
-                        "account" => app.account_open = true,
+                        "account" => app.open_account(window, cx),
                         "brand" => app.brand_open = true,
                         "add" => app.add_open_at_start = true,
                         // The business welcome: no business yet with one invitation,

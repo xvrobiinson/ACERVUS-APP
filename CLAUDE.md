@@ -134,6 +134,23 @@ colours through `head_tools(h)`). The Overview's layout still stays on this
 PC; syncing it with the account waits until the web's `userPrefs.overview`
 is live.
 
+Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
+profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
+replaced the account menu) and the Team drawer (`app/team.rs`) are
+`kit::GlassDrawer`s: full height, the profile panel 560 wide from the rail,
+the Team drawer 470 from the right, in the drawers' glass
+(`Palette::glass`: the surface at 92%, since Windows can't blur behind it;
+the web is 76% with a blur), the inner edge fading into the page over 84px
+and the whole window faded towards the ground (62%) behind, rail included.
+The panel: who you are (Edit profile, Close); Sync with how the app is
+doing and each problem under it with its button (opens Settings › Data),
+Help, Reports (those who may); Businesses; This app (Back up database for
+those who could before, Take the tour, Sign out with the version); a bar with
+New business (online), light/dark (this PC's, System stays in Appearance) and
+Settings. Change history is the web's only (no business-wide page here). No
+soft light in the corner (GPUI has no radial gradient). Debug starts:
+`account`, `team-drawer-open`.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,
@@ -322,7 +339,8 @@ corner), `Logo` (the mark, `.edge` on dark backgrounds, `.colors` for
 another tile and ink),
 `StatCards` (`.lifting` lifts cards under the pointer, `.keys`, `.frame`,
 `.glide`), `ListRow` (`.muted`, `.boxed`, `.rise(i)`, `.fresh`), `Chip`
-(`.spinning`, `.done`), `CountUp`, `NameTip` (a name with a dotted underline that explains
+(`.spinning`, `.done`), `CountUp`, `GlassDrawer` (a full-height panel from one side in the
+drawers' glass, the window faded behind; `DrawerSide`), `NameTip` (a name with a dotted underline that explains
 itself on hover), `Glide` (slides a block to its new place
 while armed), `SavedCheck`, `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
@@ -405,7 +423,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
   `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
   that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the

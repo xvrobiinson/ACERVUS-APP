@@ -159,6 +159,23 @@ pub struct WelcomeCard {
     pub glass_seal: Option<(Hsla, Hsla, Hsla)>,
 }
 
+/// The drawers' glass (the web's `.pp-glass` and `.pp-scrim`, profile-panel.css;
+/// Visual Evolution P1-6). Windows can't blur what is behind a panel, so the
+/// tint is stronger than the web's 76% (the owner's pick 5A: 92%).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlassColors {
+    /// The panel: the surface, a little see-through.
+    pub tint: Hsla,
+    /// The same with nothing left, for the edge that fades into the page.
+    pub clear: Hsla,
+    /// Rules, row hover and the open row (the ink at 8%).
+    pub hair: Hsla,
+    /// The window behind fades towards the page's ground (62%).
+    pub fade: Hsla,
+    /// The profile panel's pill of round tools (the surface at 55%).
+    pub dock: Hsla,
+}
+
 /// The launch splash (the web's `#boot` in index.html, Visual Evolution
 /// P1-4b): its ground and wash, the ring and name's ink, and the light that
 /// sweeps across the name while the app is still loading.
@@ -354,6 +371,18 @@ impl Palette {
         }
     }
 
+    /// The drawers' glass in this theme.
+    pub fn glass(&self) -> GlassColors {
+        let see = |c: Hsla, a: f32| Hsla { a, ..c };
+        GlassColors {
+            tint: see(self.surface, 0.92),
+            clear: see(self.surface, 0.0),
+            hair: see(self.text, 0.08),
+            fade: see(self.ground, 0.62),
+            dock: see(self.surface, 0.55),
+        }
+    }
+
     pub fn head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
@@ -467,6 +496,33 @@ mod tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// `over` drawn on `under` (an opaque colour).
+    fn over(top: Hsla, under: Hsla) -> Hsla {
+        let (a, b) = (Rgba::from(top), Rgba::from(under));
+        let m = |x: f32, y: f32| x * a.a + y * (1. - a.a);
+        Rgba { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: 1. }.into()
+    }
+
+    /// The drawers' words read on their glass whatever shows through it
+    /// (pure black or white behind the faded window), in every theme.
+    #[test]
+    fn the_drawers_glass_reads_over_anything() {
+        for theme in [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite] {
+            for dark in [false, true] {
+                let p = Palette::web(theme, dark);
+                let g = p.glass();
+                for behind in [hex(0x000000), hex(0xFFFFFF)] {
+                    let ground = over(g.tint, over(g.fade, behind));
+                    for (what, ink) in [("text", p.text), ("muted", p.muted)] {
+                        let c = contrast(ink, ground);
+                        assert!(c >= 4.5, "{theme:?} dark={dark} {what} over {behind:?}: {c}");
+                    }
+                }
+                assert_eq!((g.tint.a, g.clear.a), (0.92, 0.0));
+            }
+        }
     }
 
     #[test]

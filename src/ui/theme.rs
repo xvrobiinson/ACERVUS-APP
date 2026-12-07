@@ -11,7 +11,7 @@ use crate::services::settings::{ColorTheme, ThemePref};
 mod frame;
 mod web;
 
-pub use frame::{BootColors, FabColors, HeadColors, PageColors, SettingsSelected, SideColors, WelcomeCard};
+pub use frame::{BootColors, FabColors, GlassColors, HeadColors, PageColors, SettingsSelected, SideColors, WelcomeCard};
 pub use web::PressColors;
 
 #[derive(Clone, Copy, Debug)]
@@ -545,6 +545,8 @@ pub mod text {
     pub const BODY_STRONG: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::MEDIUM);
     /// The web's reading size in a list (a message's words, `.list-row .title.wrap`).
     pub const READING: TextRole = role(font::TEXT, 15.0, 22.0, FontWeight::NORMAL);
+    /// The profile panel's large rows (the web's `.pp-big .pp-row`).
+    pub const ROW_BIG: TextRole = role(font::TEXT, 20.0, 26.0, FontWeight::MEDIUM);
     /// A form sheet's title (the native redesign; the web's `.sheet-head h2`).
     pub const SHEET_TITLE: TextRole = role(font::TEXT, 17.0, 24.0, FontWeight::SEMIBOLD);
     /// A form sheet's footer buttons (the web's `.btn`, 14px).

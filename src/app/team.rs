@@ -225,58 +225,37 @@ impl VzApp {
         cx.notify();
     }
 
-    /// The drawer from the right, over a scrim, at every width: the title
-    /// with who's online and Close, then the list's rows. Escape, the scrim
-    /// and Close shut it.
+    /// The drawer from the right in the drawers' glass, the window faded
+    /// behind it, at every width (Visual Evolution P1-6, the owner's 4A; the
+    /// web's team-drawer.css): the title with who's online and Close, then
+    /// the list's rows. Escape, the faded window and Close shut it.
     pub(crate) fn render_team_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::ui::kit::interact::scoped;
-        use crate::ui::theme::{Elevation, elevation, motion};
+        use crate::ui::kit::{DrawerSide, GlassDrawer};
         let focus = self.crew.drawer.clone()?;
         let list = self.team_list().unwrap_or_default();
         self.team_photos(&list, window, cx);
         let p = palette(cx);
-        // It floats: 16 from the window's top, right and bottom (owner, 2026-11-27).
-        const INSET: f32 = 16.;
-        let width = (f32::from(window.viewport_size().width) - 2. * INSET).min(400.);
+        let hover = p.glass().hair;
+        let width = f32::from(window.viewport_size().width).min(470.);
         // Closing gives the focus back to the app, so its shortcuts work again.
         let shut = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.crew.drawer = None;
             window.focus(&this.focus, cx);
             cx.notify();
         };
-        let rows = team_rows(self, &p, cx.entity().downgrade(), "drawer");
-        let hover = p.hover;
-        let id: ElementId = "team-drawer".into();
-        // Reduced motion: it is simply there.
-        let start = if cx.reduce_motion() { 1.0f32 } else { 0.0 };
-        let panel = v_flex()
-            .id(id.clone())
-            .occlude()
-            .absolute()
-            .top(px(INSET))
-            .bottom(px(INSET))
-            .right(px(INSET))
-            .rounded(px(24.))
-            .overflow_hidden()
-            .w(px(width))
-            .bg(p.surface)
-            .border_1()
-            .border_color(p.border)
-            .shadow(elevation(&p, Elevation::Floating))
-            .track_focus(&focus)
-            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-                if e.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    shut(this, w, cx);
-                }
-            }))
+        let app = cx.entity().downgrade();
+        let rows = team_rows(self, &p, app.clone(), "drawer");
+        let content = v_flex()
+            .relative()
+            .size_full()
             .child(
                 h_flex()
                     .justify_between()
                     .gap(px(8.))
                     .pt(px(18.))
                     .pb(px(8.))
-                    .pl(px(20.))
+                    // Clear of the edge that fades into the page.
+                    .pl(px(96.))
                     .pr(px(14.))
                     .child({
                         // The business's logo (its seal, as on the Overview) and
@@ -349,22 +328,24 @@ impl VzApp {
                             .on_click(cx.listener(move |this, _, w, cx| shut(this, w, cx))),
                     ),
             )
-            .child(v_flex().id("team-drawer-list").flex_1().min_h_0().overflow_y_scroll().px(px(10.)).pt(px(4.)).pb(px(16.)).children(rows))
-            .with_spring(scoped(&id, "slide"), SpringAnimation::new(motion::GLIDE).to(1.0f32).from(start), move |d, t| {
-                d.right(px(INSET - (width + 2. * INSET) * (1.0 - t.clamp(0.0, 1.0))))
-            });
-        let scrim = div()
-            .id("team-scrim")
-            .absolute()
-            .inset_0()
-            .bg(p.overlay)
-            // Clicks on the dimmed page close the drawer and reach nothing under it.
-            .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, w, cx| shut(this, w, cx)))
-            .with_spring(scoped(&id, "fade"), SpringAnimation::new(motion::GLIDE).to(1.0f32).from(start), |d, t| {
-                d.opacity(t.clamp(0.0, 1.0))
-            });
-        Some(deferred(div().absolute().inset_0().child(scrim).child(panel)).with_priority(2).into_any_element())
+            .child(
+                v_flex()
+                    .id("team-drawer-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .pl(px(86.))
+                    .pr(px(10.))
+                    .pt(px(4.))
+                    .pb(px(16.))
+                    .children(rows),
+            );
+        let drawer = GlassDrawer::new("team-drawer", DrawerSide::Right, width, move |w, cx| {
+            let _ = app.update(cx, |this, cx| shut(this, w, cx));
+        })
+        .focus(focus)
+        .child(content);
+        Some(drawer.into_any_element())
     }
 
     /// Opens Settings › Team on someone's page.
@@ -423,7 +404,7 @@ fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str
                 .p(px(10.))
                 .rounded(px(14.))
                 .cursor_pointer()
-                .when(!open, |d| d.hover(|d| d.bg(p.hover)))
+                .when(!open, |d| d.hover(|d| d.bg(p.glass().hair)))
                 .child(face(p, m, photo, if open { p.raised } else { p.surface }))
                 .child(
                     v_flex()
@@ -467,7 +448,7 @@ fn team_rows(a: &VzApp, p: &Palette, app: WeakEntity<VzApp>, place: &'static str
                 });
             v_flex()
                 .rounded(px(14.))
-                .when(open, |d| d.bg(p.raised))
+                .when(open, |d| d.bg(p.glass().hair))
                 .child(row)
                 .when(open, |d| d.child(person_actions(a, p, m, app.clone(), place)))
                 .into_any_element()

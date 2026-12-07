@@ -128,8 +128,11 @@ impl VzApp {
                 let mark = overview.then(|| tour_mark("add", &self.tour_targets));
                 div().absolute().right(px(20.)).bottom(px(22.)).child(f).children(mark)
             }))
-            // Drawn last so its tooltips and the account menu sit over the page.
+            // Drawn last so its tooltips sit over the page.
             .child(rail)
+            // The profile panel and the Team drawer over everything, the
+            // rail included (P1-6).
+            .children(self.render_profile_panel(window, cx))
             // The Team drawer over everything (V-2).
             .children(self.render_team_drawer(window, cx))
             .into_any_element()

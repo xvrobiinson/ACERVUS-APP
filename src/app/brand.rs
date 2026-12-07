@@ -57,7 +57,7 @@ impl VzApp {
     /// The web's business list (`BusinessItems` in src/ui/account.tsx): each
     /// business with its letters, the role, a check on the open one, then
     /// New business while online. `done` closes the menu it sits in.
-    pub(crate) fn business_items(&self, done: fn(&mut VzApp), cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn business_items(&self, done: fn(&mut VzApp), with_new: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(c) = &self.cloud else { return Vec::new() };
         let open = c.linked.clone();
         let mut items: Vec<AnyElement> = c
@@ -81,7 +81,8 @@ impl VzApp {
                     .into_any_element()
             })
             .collect();
-        if c.online {
+        // The profile panel has its own New business, in its bar.
+        if c.online && with_new {
             items.push(
                 MenuItem::new("biz-item-new", MenuLead::Icon("plus"), t("New business", "Nuevo negocio"))
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -118,7 +119,7 @@ impl VzApp {
         })
         .look(260., 14., 6.)
         .child(menu_heading(t("Switch business", "Cambiar de negocio"), cx))
-        .children(self.business_items(|this| this.brand_open = false, cx))
+        .children(self.business_items(|this| this.brand_open = false, true, cx))
         .children(settings)
     }
 }
