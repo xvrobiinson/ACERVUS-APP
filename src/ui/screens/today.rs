@@ -15,7 +15,8 @@ use crate::domain::money::Cents;
 use crate::i18n::t;
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{empty_state, icon, sel};
+use crate::ui::components::{icon, sel};
+use crate::ui::kit::Empty;
 use crate::ui::kit::{Button, Card};
 use crate::ui::theme::{Palette, Typeset as _, space, tabular, text};
 
@@ -121,16 +122,14 @@ impl VzApp {
             )))
             .child(div().typeset(text::HEADING).text_color(p.text).child(t("Needs attention today", "Requiere atención hoy")));
         let body = if items.is_empty() {
-            empty_state(
-                p,
-                IconName::CircleCheck,
-                t("All clear", "Todo en orden"),
+            Empty::new(
+                "check",
                 t(
                     "Nothing needs you today: no late loans and nothing due this week.",
                     "Nada requiere tu atención hoy: ningún préstamo atrasado y nada vence esta semana.",
                 ),
-                None,
             )
+            .title(t("All clear", "Todo en orden"))
             .into_any_element()
         } else {
             let rows = items.into_iter().enumerate().map(|(i, (go, strong, rest))| {
@@ -215,13 +214,11 @@ impl VzApp {
             .label(t("All loans", "Préstamos"))
             .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Loans, w, cx)));
         let body = if total == 0 {
-            empty_state(
-                p,
-                IconName::HandCoins,
-                t("No loans yet", "Aún no hay préstamos"),
+            Empty::new(
+                "loans",
                 t("Your loans show here by how they are being paid.", "Tus préstamos aparecen aquí según cómo se están pagando."),
-                None,
             )
+            .title(t("No loans yet", "Aún no hay préstamos"))
             .into_any_element()
         } else {
             let bar = crate::ui::kit::motion::fill_in(

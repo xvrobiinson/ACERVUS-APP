@@ -396,7 +396,16 @@ impl VzApp {
                 this.open_reports(w, cx);
             }))
         });
-        panel_rule(p).child(sync).children(trouble).child(help).children(reports)
+        // Change history: everyone but collectors, on a cloud business (1A).
+        let history = (self.is_linked() && self.role() != Some(crate::sync::wire::Role::Collector)).then(|| {
+            panel_row("acct-history", "history", t("Change history", "Historial de cambios"), true, p).on_click(cx.listener(
+                |this, _, w, cx| {
+                    this.account_open = false;
+                    this.open_history(w, cx);
+                },
+            ))
+        });
+        panel_rule(p).child(sync).children(trouble).child(help).children(history).children(reports)
     }
 
     /// This app's own things: Back up database (those who could before),

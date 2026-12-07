@@ -114,17 +114,8 @@ pub(crate) fn saved_answer(app: &WeakEntity<crate::app::VzApp>, cx: &App) -> cra
     }
 }
 
-pub fn error_banner(p: &Palette, error: &Option<String>) -> Option<Div> {
-    error.as_ref().map(|e| {
-        div()
-            .px(px(space::M))
-            .py(px(space::S))
-            .rounded(px(RADIUS_CONTROL))
-            .bg(p.negative_tint)
-            .typeset(text::BODY)
-            .text_color(p.negative)
-            .child(e.clone())
-    })
+pub fn error_banner(_p: &Palette, error: &Option<String>) -> Option<crate::ui::kit::Banner> {
+    error.as_ref().map(|e| crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Error, e.clone()))
 }
 
 /// An inset panel inside a dialog for previews (the schedule, how a

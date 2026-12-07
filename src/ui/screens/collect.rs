@@ -13,10 +13,11 @@ use crate::i18n::t;
 use crate::sync::change::Change;
 use crate::sync::wire::{Message, Need, Pending, Role, Snapshot, View};
 use crate::tr;
-use crate::ui::components::{Tone, avatar, empty_state, icon, pill, sel, tone_colors};
+use crate::ui::components::{Tone, avatar, pill, sel, tone_colors};
 use crate::ui::forms::reason::ReasonKind;
+use crate::ui::kit::Empty;
 use crate::ui::kit::{Button, Dropdown, DropdownItem};
-use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
+use crate::ui::theme::{Palette, Typeset as _, palette, space, tabular, text};
 
 /// A waiting payment with this PC's loan and client numbers. A loan or
 /// client deleted since has none: the payment still shows, as the collector
@@ -88,18 +89,9 @@ fn summary_line(p: &Palette, money: &crate::domain::money::MoneyFormat, open: &[
         .into_any_element()
 }
 
-/// The web's info banner (`.banner`): accent tint, its own ink.
-fn info_banner(p: &Palette, words: &'static str) -> AnyElement {
-    h_flex()
-        .items_start()
-        .gap(px(10.))
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(12.))
-        .bg(p.accent_tint)
-        .child(div().pt(px(2.)).child(crate::ui::web_icon::web_icon("info", p.accent_text, 15.)))
-        .child(div().flex_1().min_w_0().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.accent_text).child(words))
-        .into_any_element()
+/// The web's info banner (`.banner.info`).
+fn info_banner(words: &'static str) -> AnyElement {
+    crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Info, words).into_any_element()
 }
 
 /// The payments "Confirm all" confirms.
@@ -394,7 +386,7 @@ impl VzApp {
     /// ("holds" their total, Confirm all), then the ones decided lately. A
     /// collector sees their own collected payments instead.
     pub(crate) fn confirm_card(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use super::next_parts::{card, empty_line, head};
+        use super::next_parts::{card, head};
         let folding = self.folding_pending()?;
         let snap = self.cloud_copy()?;
         let p = palette(cx);
@@ -412,7 +404,6 @@ impl VzApp {
         let mut parts: Vec<AnyElement> = vec![
             summary_line(&p, &money, &open),
             info_banner(
-                &p,
                 // Someone who only looks (an accountant) is not told to confirm.
                 if snap.me.role.allows(Need::PaymentsConfirm) {
                     t(
@@ -430,11 +421,10 @@ impl VzApp {
         if waiting.is_empty() {
             parts.push(
                 card()
-                    .child(empty_line(
-                        &p,
-                        "check",
-                        t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.").into(),
-                    ))
+                    .child(
+                        Empty::new("check", t("No payments waiting for confirmation.", "No hay pagos esperando confirmación."))
+                            .into_any_element(),
+                    )
                     .into_any_element(),
             );
         }
@@ -446,13 +436,10 @@ impl VzApp {
         }
         // B3: a payment whose loan was deleted can only be rejected.
         if decide && waiting.iter().any(|r| !r.confirmable()) {
-            parts.push(info_banner(
-                &p,
-                t(
-                    "A payment whose loan was deleted can't be confirmed. Check it with the collector, then reject it with the reason.",
-                    "Un pago cuyo préstamo se eliminó no se puede confirmar. Revísalo con el cobrador y luego recházalo con el motivo.",
-                ),
-            ));
+            parts.push(info_banner(t(
+                "A payment whose loan was deleted can't be confirmed. Check it with the collector, then reject it with the reason.",
+                "Un pago cuyo préstamo se eliminó no se puede confirmar. Revísalo con el cobrador y luego recházalo con el motivo.",
+            )));
         }
         for (gi, who) in people.iter().enumerate() {
             let group: Vec<&Row> = waiting.iter().filter(|r| &r.pending.collected_by == who).collect();
@@ -490,7 +477,7 @@ impl VzApp {
     /// the office and what it decided lately. No Confirm or Reject: only the
     /// status, and the receipt of one that waits.
     fn my_confirm_view(&self, snap: &Snapshot, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        use super::next_parts::{card, empty_line, head};
+        use super::next_parts::{card, head};
         let money = self.settings().money();
         let mut waiting = rows(snap, |x| x.status == "waiting");
         waiting.sort_by_key(|r| r.pending.created_at);
@@ -498,7 +485,7 @@ impl VzApp {
         decided.sort_by_key(|r| std::cmp::Reverse(r.pending.decided_at.unwrap_or(0)));
         let open: Vec<&Row> = waiting.iter().collect();
         let list = if waiting.is_empty() {
-            empty_line(p, "check", t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.").into())
+            Empty::new("check", t("No payments waiting for confirmation.", "No hay pagos esperando confirmación.")).into_any_element()
         } else {
             let items: Vec<AnyElement> =
                 waiting.iter().enumerate().map(|(i, r)| self.pending_row(p, r, false, i == 0, cx).into_any_element()).collect();
@@ -506,13 +493,10 @@ impl VzApp {
         };
         let mut parts: Vec<AnyElement> = vec![
             summary_line(p, &money, &open),
-            info_banner(
-                p,
-                t(
-                    "They count once the office confirms the money reached them; until then the loan's balance doesn't change.",
-                    "Cuentan cuando la oficina confirme que el dinero le llegó; mientras tanto el saldo del préstamo no cambia.",
-                ),
-            ),
+            info_banner(t(
+                "They count once the office confirms the money reached them; until then the loan's balance doesn't change.",
+                "Cuentan cuando la oficina confirme que el dinero le llegó; mientras tanto el saldo del préstamo no cambia.",
+            )),
             card().child(head(p, t("My collected payments", "Mis cobros"), None)).child(list).into_any_element(),
         ];
         parts.extend(self.decided_card(p, &decided, cx));
@@ -546,18 +530,17 @@ impl VzApp {
     /// collector's latest six collected payments, waiting or decided, each
     /// opening its loan (one whose loan was deleted opens nothing).
     pub(crate) fn mine_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        use super::next_parts::{card, empty_line, head};
+        use super::next_parts::{card, head};
         let list = self.cloud_copy().map(|s| newest(rows(s, |_| true), 6)).unwrap_or_default();
         let body = if list.is_empty() {
-            empty_line(
-                p,
+            Empty::new(
                 "receipt",
                 t(
                     "Payments you collect show here until the office confirms them.",
                     "Los cobros que hagas aparecen aquí hasta que la oficina los confirme.",
-                )
-                .into(),
+                ),
             )
+            .into_any_element()
         } else {
             let hover = p.hover;
             let items: Vec<AnyElement> = list
@@ -608,7 +591,7 @@ impl VzApp {
     }
 
     /// Overview: payments that wait for someone, with the way to them.
-    pub(crate) fn pending_banner(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn pending_banner(&self, _p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let snap = self.cloud_copy()?;
         let waiting = rows(snap, |x| x.status == "waiting");
         if waiting.is_empty() {
@@ -635,17 +618,10 @@ impl VzApp {
                 "{n} pago(s) cobrado(s), {sum}, esperan que confirmes que el dinero te llegó."
             )
         };
-        let (bg, ink) = tone_colors(p, Tone::Warning);
         Some(
-            h_flex()
-                .gap(px(space::M))
-                .px(px(space::L))
-                .py(px(space::M))
-                .rounded(px(RADIUS_CONTROL))
-                .bg(bg)
-                .child(icon(IconName::Wallet, ink, 16.))
-                .child(div().flex_1().min_w_0().text_color(ink).font_features(tabular()).child(sel(line)))
-                .child(
+            crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Warn, div().font_features(tabular()).child(sel(line)))
+                .icon(IconName::Wallet)
+                .action(
                     Button::new("pending-review")
                         .small()
                         .label(if collector || looks { t("See them", "Verlos") } else { t("Review", "Revisar") })
@@ -673,15 +649,10 @@ impl VzApp {
 }
 
 /// Stands in for payment lists a collector's switches hide.
-pub(crate) fn history_hidden(p: &Palette) -> AnyElement {
-    empty_state(
-        p,
-        IconName::Receipt,
-        t("Payment history is hidden", "El historial de pagos está oculto"),
-        t("An admin chose not to show it to your account.", "Un administrador decidió no mostrarlo en tu cuenta."),
-        None,
-    )
-    .into_any_element()
+pub(crate) fn history_hidden() -> AnyElement {
+    Empty::new("receipt", t("An admin chose not to show it to your account.", "Un administrador decidió no mostrarlo en tu cuenta."))
+        .title(t("Payment history is hidden", "El historial de pagos está oculto"))
+        .into_any_element()
 }
 
 fn caption(p: &Palette, s: &str) -> Div {

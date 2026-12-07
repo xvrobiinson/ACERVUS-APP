@@ -11,8 +11,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::next_parts::{
-    Figure, card, count_chip, date_tile, emerald_button, empty_line, feed_row, figure_rows, head, paid_line, short_month, status_pill,
-    sub_line, two_columns,
+    Figure, card, count_chip, date_tile, emerald_button, feed_row, figure_rows, head, paid_line, short_month, status_pill, sub_line,
+    two_columns,
 };
 use crate::app::{Route, VzApp};
 use crate::domain::ledger::{ContractStatus, DisplayStatus};
@@ -20,6 +20,7 @@ use crate::i18n::t;
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::sel;
+use crate::ui::kit::Empty;
 use crate::ui::theme::{Elevation, Palette, elevation, font, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -384,7 +385,7 @@ impl VzApp {
                 .child(head(&p, h_flex().gap(px(8.)).child(t("Loans", "Préstamos")).child(count_chip(&p, loans.len())), new_loan))
                 .map(|d| {
                     if loan_rows.is_empty() {
-                        d.child(empty_line(&p, "loans", t("No loans yet.", "Aún no tiene préstamos.").into()))
+                        d.child(Empty::new("loans", t("No loans yet.", "Aún no tiene préstamos.")).into_any_element())
                     } else {
                         d.children(loan_rows)
                     }
@@ -394,7 +395,7 @@ impl VzApp {
 
         // Payments by month: six months and the next one due.
         // Payment history is hidden from some roles: then no chart either.
-        let chart = if view.history { self.client_bars(&p, &pays, next) } else { super::collect::history_hidden(&p) };
+        let chart = if view.history { self.client_bars(&p, &pays, next) } else { super::collect::history_hidden() };
         let total = money.format(st.paid);
         let chart_card = card().child(
             v_flex()
@@ -456,9 +457,9 @@ impl VzApp {
         });
         let pays_card = card().child(v_flex().child(head(&p, t("Payments", "Pagos"), all_link)).map(|d| {
             if !view.history {
-                d.child(super::collect::history_hidden(&p))
+                d.child(super::collect::history_hidden())
             } else if shown.is_empty() {
-                d.child(empty_line(&p, "receipt", t("No payments yet.", "Aún no hay pagos.").into()))
+                d.child(Empty::new("receipt", t("No payments yet.", "Aún no hay pagos.")).into_any_element())
             } else {
                 d.child(v_flex().px(px(12.)).pt(px(4.)).pb(px(14.)).gap(px(8.)).children(shown))
             }

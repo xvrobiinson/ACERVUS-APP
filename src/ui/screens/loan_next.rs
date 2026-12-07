@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::loans::reinvest_label;
-use super::next_parts::{card, empty_line, head};
+use super::next_parts::{card, head};
 use crate::app::links::CardLink;
 use crate::app::{Route, VzApp};
 use crate::domain::installments::{InstallmentStatus, PlanState};
@@ -23,6 +23,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{icon, pill_in, sel, status_color};
 use crate::ui::forms::reason::ReasonKind;
+use crate::ui::kit::Empty;
 use crate::ui::theme::{Elevation, Palette, elevation, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -33,7 +34,7 @@ impl VzApp {
     pub(crate) fn render_loan_next(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let (Some(loan), Some(book)) = (self.snap.loan(id).cloned(), self.snap.book_loan(id).cloned()) else {
-            return empty_line(&p, "loans", t("This loan no longer exists.", "Este préstamo ya no existe.").into());
+            return Empty::new("loans", t("This loan no longer exists.", "Este préstamo ya no existe.")).into_any_element();
         };
         let width = self.content_width(window);
         let money = self.settings().money();
@@ -456,7 +457,7 @@ impl VzApp {
                         "Interest is charged once a period on the capital still owed. Payments cover the oldest period first.",
                         "El interés se cobra una vez por período sobre el capital que se debe. Los pagos cubren primero el período más antiguo.",
                     )))
-                    .when(states.is_empty(), |d| d.child(empty_line(p, "calendar", t("No interest charged yet.", "Aún no se ha cobrado interés.").into())))
+                    .when(states.is_empty(), |d| d.child(Empty::new("calendar", t("No interest charged yet.", "Aún no se ha cobrado interés.")).into_any_element()))
                     .when(!states.is_empty(), |d| {
                         d.child(div().id("periods-wide").overflow_x_scroll().child(v_flex().min_w(px(560.)).child(heads).child(
                             div().id("periods-scroll").max_h(px(480.)).overflow_y_scroll().track_scroll(&self.schedule_scroll).children(rows),
@@ -562,8 +563,10 @@ impl VzApp {
                     .children(waiting)
                     .children(rows)
                     // Hidden history says so; it never claims there are none.
-                    .when(!view.history, |d| d.child(super::collect::history_hidden(p)))
-                    .when(view.history && empty, |d| d.child(empty_line(p, "receipt", t("No payments yet.", "Aún no hay pagos.").into()))),
+                    .when(!view.history, |d| d.child(super::collect::history_hidden()))
+                    .when(view.history && empty, |d| {
+                        d.child(Empty::new("receipt", t("No payments yet.", "Aún no hay pagos.")).into_any_element())
+                    }),
             )
             .into_any_element()
     }

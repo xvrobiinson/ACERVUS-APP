@@ -32,7 +32,7 @@ use crate::ui::components::{icon, kv, num};
 use crate::ui::kit::Saved;
 use crate::ui::kit::{Button, PickRow, Segmented, Stat};
 use crate::ui::pick_rows::client_row;
-use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, text};
+use crate::ui::theme::{Palette, Typeset as _, palette, space, text};
 
 /// Narrowest the terms column gets beside the preview; it widens to fit
 /// the payment-period control.
@@ -786,19 +786,13 @@ impl LoanForm {
                 }),
         )
         .when(self.terms_moved, |d| {
-            d.child(
-                div()
-                    .px(px(space::M))
-                    .py(px(space::S))
-                    .rounded(px(RADIUS_CONTROL))
-                    .bg(p.warning_tint)
-                    .text_color(p.warning)
-                    .typeset(text::CAPTION)
-                    .child(t(
-                        "The terms changed after you edited the schedule. Your edits were kept; use the calculated schedule to start over.",
-                        "Los términos cambiaron después de editar el calendario. Se conservaron tus cambios; usa el calendario calculado para empezar de nuevo.",
-                    )),
-            )
+            d.child(crate::ui::kit::Banner::new(
+                crate::ui::kit::BannerTone::Warn,
+                t(
+                    "The terms changed after you edited the schedule. Your edits were kept; use the calculated schedule to start over.",
+                    "Los términos cambiaron después de editar el calendario. Se conservaron tus cambios; usa el calendario calculado para empezar de nuevo.",
+                ),
+            ))
         })
         .child(
             v_flex()

@@ -21,6 +21,7 @@ use crate::services::settings::{ColorTheme, MidnightNote};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, sel};
+use crate::ui::kit::Empty;
 use crate::ui::kit::interact::reach;
 use crate::ui::kit::{Card, Glide, tour_mark};
 use crate::ui::theme::{Elevation, Palette, Typeset as _, WelcomeCard, elevation, font, palette, tabular, text};
@@ -74,7 +75,7 @@ impl VzApp {
         v_flex()
             .gap(px(14.))
             .child(top)
-            .children(self.midnight_note(&p, window, cx))
+            .children(self.midnight_note(window, cx))
             .children(self.support_banner(&p, cx))
             .children(self.pending_banner(&p, cx))
             .child(figures)
@@ -88,7 +89,7 @@ impl VzApp {
     /// once the splash has opened and the tour's state is known (kept here,
     /// or the account has answered); shown while the theme is still Midnight.
     /// "Open Appearance" goes to Settings, where Appearance is the first card.
-    fn midnight_note(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn midnight_note(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tour_known = !self.settings().tour.is_empty() || self.prefs_known;
         if self.midnight_note_due.is_none() && !self.motion.covering && tour_known {
             let s = self.settings();
@@ -106,38 +107,32 @@ impl VzApp {
             this.midnight_note_due = Some(false);
             this.update_settings(|s| s.midnight_note = MidnightNote::Seen, w, cx);
         };
-        Some(
-            h_flex()
-                .gap(px(12.))
-                .px(px(16.))
-                .py(px(10.))
-                .rounded(px(14.))
-                .bg(p.accent_tint)
-                .child(crate::ui::components::icon(gpui_kit::assets::IconName::Info, p.accent_text, 16.))
-                .child(div().flex_1().min_w_0().text_size(px(13.5)).text_color(p.accent_text).child(t(
-                    "Acervus is now Midnight. You can switch back to Emerald in Settings › Appearance.",
-                    "Acervus ahora es Midnight. Puedes volver a Emerald en Ajustes › Apariencia.",
-                )))
-                .child(
-                    crate::ui::kit::Button::new("midnight-note-open")
-                        .small()
-                        .primary()
-                        .label(t("Open Appearance", "Abrir Apariencia"))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            close(this, w, cx);
-                            this.navigate(Route::Settings, w, cx);
-                        })),
-                )
-                .child(
-                    crate::ui::kit::Button::new("midnight-note-close")
-                        .small()
-                        .ghost()
-                        .icon(gpui_kit::assets::IconName::Close)
-                        .tooltip(t("Close", "Cerrar"))
-                        .on_click(cx.listener(move |this, _, w, cx| close(this, w, cx))),
-                )
-                .into_any_element(),
-        )
+        let words = t(
+            "Acervus is now Midnight. You can switch back to Emerald in Settings › Appearance.",
+            "Acervus ahora es Midnight. Puedes volver a Emerald en Ajustes › Apariencia.",
+        );
+        let buttons = h_flex()
+            .gap(px(8.))
+            .items_center()
+            .child(
+                crate::ui::kit::Button::new("midnight-note-open")
+                    .small()
+                    .primary()
+                    .label(t("Open Appearance", "Abrir Apariencia"))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        close(this, w, cx);
+                        this.navigate(Route::Settings, w, cx);
+                    })),
+            )
+            .child(
+                crate::ui::kit::Button::new("midnight-note-close")
+                    .small()
+                    .ghost()
+                    .icon(gpui_kit::assets::IconName::Close)
+                    .tooltip(t("Close", "Cerrar"))
+                    .on_click(cx.listener(move |this, _, w, cx| close(this, w, cx))),
+            );
+        Some(crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Info, words).action(buttons).into_any_element())
     }
 
     /// The blocks in the saved order, in rows of four columns as on the web
@@ -329,7 +324,7 @@ impl VzApp {
             return Card::new()
                 .flex_1()
                 .child(head)
-                .child(empty(p, "users", t("No clients yet.", "Aún no hay clientes.")))
+                .child(Empty::new("users", t("No clients yet.", "Aún no hay clientes.")).into_any_element())
                 .into_any_element();
         }
         let surface = p.surface;
@@ -823,7 +818,7 @@ impl VzApp {
             return Card::new()
                 .flex_1()
                 .child(head)
-                .child(empty(p, "check", t("Nothing is late today.", "Nada está atrasado hoy.")))
+                .child(Empty::new("check", t("Nothing is late today.", "Nada está atrasado hoy.")).into_any_element())
                 .into_any_element();
         }
         let rows = late.iter().take(LATE_SHOWN).map(|&(loan, client, amount, days)| {
@@ -963,7 +958,7 @@ impl VzApp {
             Vec::new()
         };
         if recent.is_empty() && expenses.is_empty() {
-            return empty(p, "receipt", t("No payments yet.", "Aún no hay pagos."));
+            return Empty::new("receipt", t("No payments yet.", "Aún no hay pagos.")).into_any_element();
         }
         let (from, to) = p.emerald_button();
         let pay_days: Vec<NaiveDate> = recent.iter().map(|x| x.paid_on).collect();
@@ -1112,12 +1107,12 @@ impl VzApp {
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let Some(snap) = self.cloud_copy() else {
-            return empty(p, "check", t("Nothing is waiting for you.", "Nada espera tu confirmación."));
+            return Empty::new("check", t("Nothing is waiting for you.", "Nada espera tu confirmación.")).into_any_element();
         };
         let all = snap.waiting().count();
         let waiting: Vec<_> = snap.waiting().take(FEED_SHOWN).collect();
         if waiting.is_empty() {
-            return empty(p, "check", t("Nothing is waiting for you.", "Nada espera tu confirmación."));
+            return Empty::new("check", t("Nothing is waiting for you.", "Nada espera tu confirmación.")).into_any_element();
         }
         let rows = waiting.into_iter().map(|w| {
             let when = ds.format_short(w.paid_on.0, self.today);
@@ -1220,19 +1215,6 @@ fn ghost_link(
         .hover(move |s| s.bg(hover))
         .child(label)
         .on_click(cx.listener(move |this, _, w, cx| go(this, w, cx)))
-        .into_any_element()
-}
-
-/// A card's quiet empty line with an icon.
-fn empty(p: &Palette, glyph: &'static str, words: &'static str) -> AnyElement {
-    v_flex()
-        .items_center()
-        .gap(px(8.))
-        .py(px(28.))
-        .text_size(px(13.5))
-        .text_color(p.muted)
-        .child(web_icon(glyph, p.muted, 22.))
-        .child(words)
         .into_any_element()
 }
 

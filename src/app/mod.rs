@@ -115,6 +115,8 @@ pub enum Route {
     /// The Money page (WD-4).
     Money,
     Settings,
+    /// Change history, read from the cloud (Visual Evolution P1-8a).
+    History,
 }
 
 impl Route {
@@ -168,6 +170,8 @@ pub struct VzApp {
     pub(crate) team_view: Option<Entity<crate::ui::screens::team::TeamView>>,
     /// The Team section (roadmap 58): the open row, teammates' photos.
     pub(crate) crew: team::Crew,
+    /// Change history's pages from the cloud.
+    pub(crate) changes: crate::ui::screens::history_next::ChangesPage,
     /// Whether Acervus support may see the books (Settings › Business, the Owner).
     pub(crate) support: support::Support,
     pub(crate) route: Route,
@@ -419,6 +423,7 @@ impl VzApp {
             schedule_scroll: ScrollHandle::new(),
             team_view: None,
             crew: Default::default(),
+            changes: Default::default(),
             support: Default::default(),
             chart_hover: None,
             load_error,
@@ -529,6 +534,7 @@ impl VzApp {
                         }
                         "payments" => app.navigate(Route::Payments, window, cx),
                         "calendar" => app.navigate(Route::Calendar, window, cx),
+                        "history" => app.open_history(window, cx),
                         "money" => app.navigate(Route::Money, window, cx),
                         "tour" => app.start_tour(window, cx),
                         "help" => app.open_help(window, cx),
@@ -593,7 +599,7 @@ impl VzApp {
                         "move-books" => app.open_move_books(window, cx),
                         "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
                         | "restore" | "restore-key" | "update" | "bell-demo" | "bell-empty" | "confirm-demo" | "collector-demo"
-                        | "accountant-demo" => {
+                        | "accountant-demo" | "history-demo" | "history-skeleton" | "history-offline" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -711,6 +717,7 @@ impl VzApp {
                                     "confirm-demo" => Some(Role::Admin),
                                     "collector-demo" => Some(Role::Collector),
                                     "accountant-demo" => Some(Role::Accountant),
+                                    "history-demo" | "history-skeleton" | "history-offline" => Some(Role::Admin),
                                     _ => None,
                                 };
                                 if let Some(role) = seen_as.filter(|_| demo::active()) {
@@ -720,6 +727,13 @@ impl VzApp {
                                     if start == "confirm-demo" {
                                         app.show_confirm_tab = true;
                                         app.navigate(Route::Payments, window, cx);
+                                    }
+                                    if matches!(start, "history-demo" | "history-skeleton") {
+                                        app.open_history_demo(start == "history-skeleton", window, cx);
+                                    }
+                                    // The page as it is offline.
+                                    if start == "history-offline" {
+                                        app.open_history(window, cx);
                                     }
                                 }
                             }
@@ -1507,6 +1521,11 @@ impl Render for VzApp {
             Route::Loan(id) => self.render_loan_next(id, window, cx),
             Route::Payments => self.render_payments_next(window, cx),
             Route::Calendar => self.render_calendar_next(window, cx),
+            // Not for collectors (the cloud refuses them the whole history).
+            Route::History if self.is_linked() && self.role() != Some(crate::sync::wire::Role::Collector) => {
+                self.render_history_next(window, cx)
+            }
+            Route::History => self.render_overview_next(window, cx),
             Route::Analytics if self.can(Need::Books) => self.render_portfolio_next(window, cx),
             Route::Money if self.can(Need::Books) => self.render_money_next(window, cx),
             // Portfolio and Money without the books: the Overview.
@@ -1518,12 +1537,10 @@ impl Render for VzApp {
             }
         };
         let banner = self.load_error.clone().map(|e| {
-            div()
-                .px(px(space::XXL))
-                .py(px(space::M))
-                .bg(p.negative_tint)
-                .text_color(p.negative)
-                .child(crate::ui::components::sel(tr!("Your data could not be loaded: {e}", "No se pudieron cargar tus datos: {e}")))
+            div().px(px(space::XXL)).py(px(space::M)).child(crate::ui::kit::Banner::new(
+                crate::ui::kit::BannerTone::Error,
+                crate::ui::components::sel(tr!("Your data could not be loaded: {e}", "No se pudieron cargar tus datos: {e}")),
+            ))
         });
         div()
             .id("vz-root")

@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::next_parts::{cell, emerald_button, empty_line, face, num, page_head, tab, table_card, table_head, table_line, tabs_pill};
+use super::next_parts::{cell, emerald_button, face, num, page_head, tab, table_card, table_head, table_line, tabs_pill};
 use crate::app::{LoanFilter, Route, VzApp};
 use crate::domain::ledger::{ContractStatus, Delinquency, DisplayStatus};
 use crate::domain::portfolio::LoanBook;
@@ -22,6 +22,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{pill_in, sel, status_color};
 use crate::ui::forms::filter::FilterPage;
+use crate::ui::kit::Empty;
 use crate::ui::theme::{Palette, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -178,7 +179,7 @@ impl VzApp {
             .children(new_loan);
 
         let body = if lines.is_empty() {
-            empty_line(&p, "loans", t("No loans here.", "No hay préstamos aquí.").into())
+            Empty::new("loans", t("No loans here.", "No hay préstamos aquí.")).into_any_element()
         } else {
             let head = table_head(&p)
                 .text_size(px(12.))

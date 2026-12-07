@@ -490,6 +490,12 @@ impl Store {
         crate::sync::replica::local(&self.conn, entity, remote_id)
     }
 
+    /// Every record of a kind in a linked database with its cloud id: (cloud
+    /// id, local id). Change history names records by these.
+    pub fn cloud_ids(&self, entity: crate::sync::replica::Entity) -> Result<Vec<(String, i64)>> {
+        crate::sync::replica::all(&self.conn, entity)
+    }
+
     /// The changes waiting to be sent to the cloud, oldest first.
     pub fn outbox_waiting(&self) -> Result<Vec<Queued>> {
         outbox::waiting(&self.conn)

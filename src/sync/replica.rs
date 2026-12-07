@@ -108,6 +108,13 @@ pub fn remote(conn: &Connection, entity: Entity, local_id: i64, seq: i64) -> Res
     .map_err(Into::into)
 }
 
+/// Every record of a kind with its cloud id: (cloud id, local id).
+pub fn all(conn: &Connection, entity: Entity) -> Result<Vec<(String, i64)>> {
+    let mut q = conn.prepare("SELECT remote_id, local_id FROM remote_ids WHERE entity = ?1 AND seq = 0")?;
+    let rows = q.query_map([entity.key()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
 /// The local id of a cloud record.
 pub fn local(conn: &Connection, entity: Entity, remote_id: &str) -> Result<Option<i64>> {
     conn.query_row("SELECT local_id FROM remote_ids WHERE entity = ?1 AND remote_id = ?2", params![entity.key(), remote_id], |r| r.get(0))

@@ -12,13 +12,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::calendar::{CalendarView, month_name};
-use super::next_parts::{card, empty_line, face, head, page_head, short_month, tab, tabs_pill, two_columns};
+use super::next_parts::{card, face, head, page_head, short_month, tab, tabs_pill, two_columns};
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::services::calendar::{self, CalendarDay, DueState};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{Tone, pill, sel};
+use crate::ui::kit::Empty;
 use crate::ui::theme::{Palette, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -331,11 +332,16 @@ impl VzApp {
         let Some(x) = day else {
             return card()
                 .child(top)
-                .child(div().pb(px(12.)).child(empty_line(
-                    p,
-                    "calendar",
-                    t("Nothing falls due and nothing was received this day.", "Nada vence y no se recibió nada este día.").to_string(),
-                )))
+                .child(
+                    div().pb(px(12.)).child(
+                        Empty::new(
+                            "calendar",
+                            t("Nothing falls due and nothing was received this day.", "Nada vence y no se recibió nada este día.")
+                                .to_string(),
+                        )
+                        .into_any_element(),
+                    ),
+                )
                 .into_any_element();
         };
         let record = self.can(Need::PaymentsRecord);

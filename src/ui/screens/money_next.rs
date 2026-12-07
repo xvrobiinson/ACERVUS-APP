@@ -8,13 +8,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::next_parts::{card, emerald_button, empty_line, page_head, soft_button};
+use super::next_parts::{card, emerald_button, page_head, soft_button};
 use crate::app::{Route, VzApp};
 use crate::domain::portfolio::{CapitalKind, EntryKind};
 use crate::i18n::t;
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::sel;
+use crate::ui::kit::Empty;
 use crate::ui::theme::{Elevation, elevation, font, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -260,7 +261,7 @@ impl VzApp {
             })
             .collect();
         let list = if rows.is_empty() {
-            empty_line(&p, "wallet", t("No money movements yet.", "Aún no hay movimientos.").into())
+            Empty::new("wallet", t("No money movements yet.", "Aún no hay movimientos.")).into_any_element()
         } else {
             v_flex().px(px(12.)).pt(px(6.)).pb(px(12.)).children(rows).into_any_element()
         };

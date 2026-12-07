@@ -136,20 +136,6 @@ pub fn progress_bar(p: &Palette, ratio: f32, color: Hsla) -> Div {
     div().w_full().h(px(6.)).rounded_full().bg(p.neutral_tint).child(div().h_full().rounded_full().bg(color).w(relative(ratio)))
 }
 
-/// An empty block keeps its frame: icon, one sentence, optional action.
-pub fn empty_state(p: &Palette, icon_name: IconName, title: &str, body: &str, action: Option<AnyElement>) -> Div {
-    v_flex()
-        .items_center()
-        .justify_center()
-        .gap(px(space::S))
-        .py(px(40.))
-        .px(px(space::XL))
-        .child(h_flex().size(px(40.)).rounded_full().bg(p.neutral_tint).justify_center().child(icon(icon_name, p.muted, 18.)))
-        .child(div().pt(px(4.)).typeset(text::HEADING).font_weight(FontWeight::MEDIUM).text_color(p.text).child(title.to_string()))
-        .child(div().max_w(px(380.)).text_center().text_color(p.muted).child(body.to_string()))
-        .children(action.map(|a| div().pt(px(space::S)).child(a)))
-}
-
 /// Table header cell / row helpers. Columns are given fixed or flex widths
 /// by the caller; numbers are right-aligned.
 pub fn th(p: &Palette, label: &str) -> Div {

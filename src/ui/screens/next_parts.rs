@@ -206,19 +206,6 @@ pub(crate) fn status_pill(bg: Hsla, ink: Hsla, words: &str) -> Div {
         .child(words.to_string())
 }
 
-/// A quiet empty line with an icon.
-pub(crate) fn empty_line(p: &Palette, glyph: &'static str, words: String) -> AnyElement {
-    v_flex()
-        .items_center()
-        .gap(px(8.))
-        .py(px(28.))
-        .text_size(px(13.5))
-        .text_color(p.muted)
-        .child(web_icon(glyph, p.muted, 22.))
-        .child(words)
-        .into_any_element()
-}
-
 /// The dark pill button (`.cl-btn.dark`): white words on the brand (Ocean in Midnight).
 pub(crate) fn emerald_button(p: &Palette, id: impl Into<ElementId>, icon: Option<&'static str>, label: &str, small: bool) -> Stateful<Div> {
     let (from, to) = p.pill_button();

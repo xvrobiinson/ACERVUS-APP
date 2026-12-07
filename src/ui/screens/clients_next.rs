@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::clients::{ClientColumn, ClientStats};
-use super::next_parts::{cell, emerald_button, empty_line, face, num, page_head, table_card, table_head, table_line};
+use super::next_parts::{cell, emerald_button, face, num, page_head, table_card, table_head, table_line};
 use crate::app::{Route, VzApp};
 use crate::database::repositories::clients::Client;
 use crate::domain::ledger::ContractStatus;
@@ -23,6 +23,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::sel;
 use crate::ui::forms::filter::FilterPage;
+use crate::ui::kit::Empty;
 use crate::ui::kit::SortHeader;
 use crate::ui::lists::{self, Key};
 use crate::ui::theme::palette;
@@ -112,23 +113,22 @@ impl VzApp {
 
         let body = if self.snap.clients.is_empty() {
             // The first client: the old list's welcome, with its button.
-            crate::ui::components::empty_state(
-                &p,
-                gpui_kit::assets::IconName::Users,
-                t("No clients yet", "Aún no hay clientes"),
+            Empty::new(
+                "users",
                 t(
                     "Add the people you lend to. Each client keeps their loans, payments and notes together.",
                     "Agrega a las personas a quienes prestas. Cada cliente guarda juntos sus préstamos, pagos y notas.",
                 ),
-                self.can(Need::ClientsAdd).then(|| {
-                    emerald_button(&p, "cl-next-first", None, t("Add your first client", "Agrega tu primer cliente"), false)
-                        .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
-                        .into_any_element()
-                }),
             )
+            .title(t("No clients yet", "Aún no hay clientes"))
+            .action(self.can(Need::ClientsAdd).then(|| {
+                emerald_button(&p, "cl-next-first", None, t("Add your first client", "Agrega tu primer cliente"), false)
+                    .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
+                    .into_any_element()
+            }))
             .into_any_element()
         } else if rows.is_empty() {
-            empty_line(&p, "users", t("No client matches.", "Ningún cliente coincide.").into())
+            Empty::new("users", t("No client matches.", "Ningún cliente coincide.")).into_any_element()
         } else {
             let sort = self.client_sort;
             let sorter = |id: &'static str, label: &'static str, col: ClientColumn, cx: &mut Context<Self>| {

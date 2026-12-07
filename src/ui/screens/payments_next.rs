@@ -10,13 +10,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::next_parts::{card, empty_line, feed_row, head, page_head, paid_line, sub_line, tab as next_tab, tabs_pill};
+use super::next_parts::{card, feed_row, head, page_head, paid_line, sub_line, tab as next_tab, tabs_pill};
 use crate::app::{Route, VzApp};
 use crate::i18n::{count, t};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::sel;
 use crate::ui::forms::filter::FilterPage;
+use crate::ui::kit::Empty;
 use crate::ui::theme::{palette, tabular};
 use crate::ui::web_icon::web_icon;
 
@@ -106,16 +107,15 @@ impl VzApp {
             .children(tabs);
 
         let body: Vec<AnyElement> = if confirming {
-            vec![
-                self.confirm_card(cx)
-                    .unwrap_or_else(|| empty_line(&p, "check", t("Nothing is waiting for you.", "Nada espera tu confirmación.").into())),
-            ]
+            vec![self.confirm_card(cx).unwrap_or_else(|| {
+                Empty::new("check", t("Nothing is waiting for you.", "Nada espera tu confirmación.")).into_any_element()
+            })]
         } else if !self.view().history {
-            vec![card().child(super::collect::history_hidden(&p)).into_any_element()]
+            vec![card().child(super::collect::history_hidden()).into_any_element()]
         } else if rows.is_empty() {
             let words =
                 if q.is_empty() { t("No payments yet.", "Aún no hay pagos.") } else { t("No payments match.", "Ningún pago coincide.") };
-            vec![card().child(empty_line(&p, "receipt", words.into())).into_any_element()]
+            vec![card().child(Empty::new("receipt", words).into_any_element()).into_any_element()]
         } else {
             // One card per day, newest first.
             let mut days: Vec<(chrono::NaiveDate, Vec<&crate::database::repositories::payments::Payment>)> = Vec::new();

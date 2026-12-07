@@ -144,10 +144,10 @@ the web is 76% with a blur), the inner edge fading into the page over 84px
 and the whole window faded towards the ground (62%) behind, rail included.
 The panel: who you are (Edit profile, Close); Sync with how the app is
 doing and each problem under it with its button (opens Settings › Data),
-Help, Reports (those who may); Businesses; This app (Back up database for
+Help, Change history (not collectors), Reports (those who may); Businesses; This app (Back up database for
 those who could before, Take the tour, Sign out with the version); a bar with
 New business (online), light/dark (this PC's, System stays in Appearance) and
-Settings. Change history is the web's only (no business-wide page here). No
+Settings. Change history has its own page since P1-8a (below). No
 soft light in the corner (GPUI has no radial gradient). Debug starts:
 `account`, `team-drawer-open`.
 
@@ -195,6 +195,29 @@ row sized to its content counts such a child as nothing wide), and
 Enter and Space, the area takes the pointer). Used on the
 Overview calendar's arrows (now 12 apart, so their areas don't overlap), the
 interest-period button, and search, Team and the bell.
+
+Lists and screens (Visual Evolution P1-8a, 2026-12-07, the owner's picks
+1A 2A): Change history (`Route::History`, `ui/screens/history_next.rs`; the
+web's `history.tsx`) opens from the profile panel for everyone but
+collectors, on a cloud business. It reads the cloud's `data:changes` 40 at a
+time with Load more (the change log on this PC has no "who"), names records
+from the books on this PC by their cloud ids (`Store::cloud_ids`) and the
+team from `businesses:members`, and writes each change in plain words with
+`ui::history_text` (a port of the web's `history-text.ts`; the app's own late
+fee updates on a loan fold into one row). Created / Changed / Deleted, old →
+new, date · who, the reason. While the first page loads, `kit::Skeleton`
+rows show (only past 300 ms, then at least 400 ms: `SkeletonClock`); offline
+or unreachable, "The history needs a connection." (an unreachable read gets
+Try again); a refusal says so with Try again; none yet, "No changes yet.".
+Opened offline, it reads once the app is back online. The one-off empty and
+notice blocks are gone: `kit::Empty` (the web's `.empty`: a faded glyph, an
+optional title, the words, an optional action) and `kit::Banner` with the
+web's five tones (`BannerTone`: Offline, Warn, Error, Info, Ok; an icon,
+the words, an optional action) on every screen and form (`forms::error_banner`
+is a Banner), words and buttons unchanged. Debug starts: `history`,
+`history-demo` (made-up changes), `history-skeleton` (still loading),
+`history-offline` (the page with no answer from the cloud); the last three
+only in the isolated demo.
 
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
@@ -377,6 +400,9 @@ in its own colors, `.wide` for a full-width button, `.rest_ink` for a
 button's ink at rest on a picture or a card; approved 2026-10-30;
 `.palette` for the signed-out screens' colors, 2026-11-25; `.saved` with
 `Saved` for a form's check, `.reach` for a 44 × 44 area, P1-7b),
+`Banner` (a notice in a `BannerTone`, `.icon`, `.glyph`, `.action`), `Empty`
+(an empty list's glyph and words, `.title`, `.action`), `Skeleton` +
+`SkeletonClock` (rows while a cloud page loads, P1-8a),
 `Card` (+ `face` for its shaded fill), `Stat` (`.chip`), `GlassFigure`
 (the hero's figures: `.big`, `.row` with a `FigureTone`, `.action`,
 `.body` for other content, `.compact` for the six small cards), `Badge`

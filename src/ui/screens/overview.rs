@@ -25,7 +25,8 @@ use crate::services::overview_layout::{Block, Figure};
 use crate::services::settings::ChartRange;
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{avatar, empty_state, icon, kbd, kv, sel};
+use crate::ui::components::{avatar, icon, kbd, kv, sel};
+use crate::ui::kit::Empty;
 use crate::ui::kit::{
     Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, FigureTone, GlassFigure, Glide, ListRow, NameTip, Segmented, Stat, StatCards,
 };
@@ -1054,16 +1055,14 @@ impl VzApp {
         };
 
         let body = if points.is_empty() {
-            empty_state(
-                p,
-                IconName::ChartLine,
-                t("No history yet", "Aún no hay historial"),
+            Empty::new(
+                "chart",
                 t(
                     "Portfolio value is charted from your capital, loans and payments as soon as you record them.",
                     "El valor de la cartera se grafica con tu capital, préstamos y pagos en cuanto los registres.",
                 ),
-                None,
             )
+            .title(t("No history yet", "Aún no hay historial"))
             .into_any_element()
         } else {
             v_flex()
@@ -1247,16 +1246,16 @@ impl VzApp {
         });
         let body = if recent.is_empty() {
             Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::Receipt,
-                    t("No payments yet", "Aún no hay pagos"),
-                    t(
-                        "Payments you record show here with their split between interest and capital.",
-                        "Los pagos que registres aparecen aquí con su división entre interés y capital.",
-                    ),
-                    None,
-                ))
+                .child(
+                    Empty::new(
+                        "receipt",
+                        t(
+                            "Payments you record show here with their split between interest and capital.",
+                            "Los pagos que registres aparecen aquí con su división entre interés y capital.",
+                        ),
+                    )
+                    .title(t("No payments yet", "Aún no hay pagos")),
+                )
                 .into_any_element()
         } else {
             v_flex().gap(px(space::S)).children(rows).into_any_element()
@@ -1349,22 +1348,17 @@ impl VzApp {
                 .trailing(action)
                 .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(id), w, cx)))
         });
-        let body = if all.is_empty() {
-            Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::MessageCircle,
-                    t("No reminders today", "Sin recordatorios hoy"),
-                    t(
+        let body =
+            if all.is_empty() {
+                Card::new()
+                .child(Empty::new("bell", t(
                         "Clients with an installment due tomorrow or today, or who are late, appear here to remind on WhatsApp.",
                         "Aquí aparecen los clientes con una cuota que vence mañana u hoy, o atrasados, para recordarles por WhatsApp.",
-                    ),
-                    None,
-                ))
+                    )).title(t("No reminders today", "Sin recordatorios hoy")))
                 .into_any_element()
-        } else {
-            v_flex().gap(px(space::S)).children(rows).into_any_element()
-        };
+            } else {
+                v_flex().gap(px(space::S)).children(rows).into_any_element()
+            };
         section(p, t("WhatsApp reminders", "Recordatorios por WhatsApp"), (left > 0).then(|| left.to_string()), div(), body)
             .into_any_element()
     }
@@ -1437,20 +1431,23 @@ impl VzApp {
         });
         let body = if count == 0 {
             Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::CircleCheck,
-                    t("Everything is current", "Todo al día"),
-                    if self.snap.book.loans.is_empty() {
-                        t("Loans that are overdue or due soon will appear here.", "Aquí aparecerán los préstamos atrasados o por vencer.")
-                    } else {
-                        t(
-                            "No loan is overdue or due in the next few days.",
-                            "Ningún préstamo está atrasado ni por vencer en los próximos días.",
-                        )
-                    },
-                    None,
-                ))
+                .child(
+                    Empty::new(
+                        "check",
+                        if self.snap.book.loans.is_empty() {
+                            t(
+                                "Loans that are overdue or due soon will appear here.",
+                                "Aquí aparecerán los préstamos atrasados o por vencer.",
+                            )
+                        } else {
+                            t(
+                                "No loan is overdue or due in the next few days.",
+                                "Ningún préstamo está atrasado ni por vencer en los próximos días.",
+                            )
+                        },
+                    )
+                    .title(t("Everything is current", "Todo al día")),
+                )
                 .into_any_element()
         } else {
             v_flex().gap(px(space::S)).children(rows).into_any_element()

@@ -14,8 +14,9 @@ use crate::domain::money::Cents;
 use crate::i18n::{count, t};
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{Tone, avatar, empty_state, kv, pill, pill_in, sel, status_color, table_header, table_row, th};
+use crate::ui::components::{Tone, avatar, kv, pill, pill_in, sel, status_color, table_header, table_row, th};
 use crate::ui::forms::reason::ReasonKind;
+use crate::ui::kit::Empty;
 use crate::ui::kit::{Button, Card, Dropdown, DropdownItem, ListRow, Stat, StatCards};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, Width, palette, space, tabular, text};
 
@@ -248,19 +249,18 @@ impl VzApp {
                 .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(lid), w, cx)))
         });
         let loans_card = Card::new().overflow_hidden().title(t("Loans", "Préstamos")).child(if loans.is_empty() {
-            empty_state(
-                &p,
-                IconName::HandCoins,
-                t("No loans yet", "Aún no hay préstamos"),
+            Empty::new(
+                "loans",
                 t("Create a loan to track its interest and payments here.", "Crea un préstamo para seguir aquí sus intereses y pagos."),
-                (!archived && self.can(Need::Loans)).then(|| {
-                    Button::new("cl-empty-loan")
-                        .primary()
-                        .label(t("New loan", "Nuevo préstamo"))
-                        .on_click(cx.listener(move |this, _, w, cx| this.open_loan_form(Some(id), w, cx)))
-                        .into_any_element()
-                }),
             )
+            .title(t("No loans yet", "Aún no hay préstamos"))
+            .action((!archived && self.can(Need::Loans)).then(|| {
+                Button::new("cl-empty-loan")
+                    .primary()
+                    .label(t("New loan", "Nuevo préstamo"))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_loan_form(Some(id), w, cx)))
+                    .into_any_element()
+            }))
             .into_any_element()
         } else {
             v_flex()
@@ -312,18 +312,16 @@ impl VzApp {
                 )
         });
         let timeline_card = Card::new().overflow_hidden().title(t("Payment history", "Historial de pagos")).child(if !view.history {
-            super::collect::history_hidden(&p)
+            super::collect::history_hidden()
         } else if pays.is_empty() {
-            empty_state(
-                &p,
-                IconName::Receipt,
-                t("No payments yet", "Aún no hay pagos"),
+            Empty::new(
+                "receipt",
                 t(
                     "Payments from this client appear here, newest first.",
                     "Los pagos de este cliente aparecen aquí, del más reciente al más antiguo.",
                 ),
-                None,
             )
+            .title(t("No payments yet", "Aún no hay pagos"))
             .into_any_element()
         } else {
             v_flex()
