@@ -175,14 +175,20 @@ impl VzApp {
         self.motion.glide_until = Some(Instant::now() + GLIDE_WINDOW);
     }
 
-    /// Notes the sync's state; after sending ends with nothing left, shows
-    /// "Up to date" for a moment.
-    pub(crate) fn note_sync(&mut self, sending: bool, synced: bool, cx: &mut Context<Self>) {
-        if self.motion.sync_was_sending && !sending && synced {
+    /// Notes the sync's state; once the changes that waited are gone and the
+    /// cloud accepted at least one of them for this business, shows "Up to
+    /// date" for a moment. Changes that only left (a switch, Undo of an unsent
+    /// one) never say they reached the server (P1-9a review).
+    pub(crate) fn note_sync(&mut self, waiting: bool, synced: bool, cx: &mut Context<Self>) {
+        let accepted = self.cloud.as_ref().is_some_and(|c| c.accepted_here);
+        if self.motion.sync_was_sending && !waiting && synced && accepted {
             self.motion.up_to_date_until = Some(Instant::now() + UP_TO_DATE);
             self.later(UP_TO_DATE, cx, |_| {});
         }
-        self.motion.sync_was_sending = sending;
+        if !waiting && let Some(c) = &mut self.cloud {
+            c.accepted_here = false;
+        }
+        self.motion.sync_was_sending = waiting;
     }
 
     /// Runs `f` after `wait`, then redraws.

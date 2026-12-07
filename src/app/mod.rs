@@ -599,7 +599,8 @@ impl VzApp {
                         "move-books" => app.open_move_books(window, cx),
                         "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
                         | "restore" | "restore-key" | "update" | "bell-demo" | "bell-empty" | "confirm-demo" | "collector-demo"
-                        | "accountant-demo" | "history-demo" | "history-skeleton" | "history-offline" => {
+                        | "accountant-demo" | "history-demo" | "history-skeleton" | "history-offline" | "sync-offline" | "sync-sending"
+                        | "sync-review" | "sync-done" | "about-download" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -699,6 +700,31 @@ impl VzApp {
                                         ],
                                     });
                                     app.open_update(window, cx);
+                                }
+                                // The sync banner's states and Settings › About
+                                // downloading (P1-9a), with made-up changes
+                                // waiting in the isolated demo's own books.
+                                if start.starts_with("sync-") && demo::active() {
+                                    demo_waiting(&mut app.store, start == "sync-review");
+                                    if let Some(c) = &mut app.cloud {
+                                        c.online = start != "sync-offline";
+                                    }
+                                }
+                                if start == "sync-done" && demo::active() {
+                                    let _ = app.store.demo_outbox(Vec::new(), false);
+                                    // Held long enough to be seen.
+                                    app.motion.up_to_date_until = Some(std::time::Instant::now() + Duration::from_secs(120));
+                                }
+                                if start == "about-download" {
+                                    app.updates.available = Some(crate::sync::update::Release {
+                                        version: "0.18.0".into(),
+                                        sha256: None,
+                                        notes_en: Vec::new(),
+                                        notes_es: Vec::new(),
+                                    });
+                                    app.updates.download = Some(Some(0.42));
+                                    app.navigate(Route::Settings, window, cx);
+                                    app.settings_panel = Some(crate::ui::screens::settings::SettingsPanel::About);
                                 }
                                 // The bell's window with made-up messages (or none).
                                 if start == "bell-demo" {
@@ -1612,6 +1638,17 @@ impl Render for VzApp {
             .child(self.privacy_watcher())
             .children(self.render_privacy(cx))
             .children(self.motion.splash.as_ref().map(|r| r.element(&self.motion.rail_mark)))
+    }
+}
+
+/// Two made-up changes waiting in the isolated demo's books (a new client
+/// and an expense), the first refused when `refused` (P1-9a captures).
+fn demo_waiting(store: &mut crate::services::Store, refused: bool) {
+    use crate::sync::change::Op;
+    let client = Op { mutation: "clients:create", args: serde_json::json!({ "fullName": "Ana Morales" }) };
+    let entry = Op { mutation: "money:addEntry", args: serde_json::json!({ "description": "Fuel", "amount": 150_000 }) };
+    if let Err(e) = store.demo_outbox(vec![client, entry], refused) {
+        log::warn!("demo changes not made: {e:#}");
     }
 }
 

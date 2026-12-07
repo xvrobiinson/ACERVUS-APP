@@ -533,7 +533,7 @@ impl VzApp {
     }
 
     /// Settings › Data and backups, where cloud sync is.
-    fn open_sync_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_sync_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.account_open = false;
         self.navigate(Route::Settings, window, cx);
         self.settings_panel = Some(crate::ui::screens::settings::SettingsPanel::Data);

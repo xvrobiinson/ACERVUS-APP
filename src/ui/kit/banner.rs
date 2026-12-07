@@ -47,6 +47,9 @@ impl BannerTone {
     }
 }
 
+/// One turn of a spinning icon (the web's 900 ms).
+const SPIN: std::time::Duration = std::time::Duration::from_millis(900);
+
 #[derive(Clone, Copy)]
 enum Mark {
     Kit(IconName),
@@ -59,12 +62,13 @@ pub struct Banner {
     mark: Mark,
     words: AnyElement,
     action: Option<AnyElement>,
+    spinning: bool,
 }
 
 impl Banner {
     /// `words` in `tone`, with the tone's own icon.
     pub fn new(tone: BannerTone, words: impl IntoElement) -> Self {
-        Self { tone, mark: tone.mark(), words: words.into_any_element(), action: None }
+        Self { tone, mark: tone.mark(), words: words.into_any_element(), action: None, spinning: false }
     }
 
     /// Another icon from the kit's set.
@@ -76,6 +80,13 @@ impl Banner {
     /// Another of the web's line icons (`web_icon`).
     pub fn glyph(mut self, name: &'static str) -> Self {
         self.mark = Mark::Web(name);
+        self
+    }
+
+    /// Turns the icon while something is under way (the web's
+    /// `.banner.syncing`); still with reduced motion. A kit icon only.
+    pub fn spinning(mut self, spinning: bool) -> Self {
+        self.spinning = spinning;
         self
     }
 
@@ -91,6 +102,9 @@ impl RenderOnce for Banner {
         let p = palette(cx);
         let (fill, ink) = self.tone.colors(&p);
         let mark = match self.mark {
+            Mark::Kit(i) if self.spinning && !cx.reduce_motion() => icon(i, ink, 18.)
+                .with_animation("banner-spin", Animation::new(SPIN).repeat(), |el, t| el.transform(Transformation::rotate(percentage(t))))
+                .into_any_element(),
             Mark::Kit(i) => icon(i, ink, 18.).into_any_element(),
             Mark::Web(g) => web_icon(g, ink, 18.).into_any_element(),
         };

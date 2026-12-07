@@ -78,9 +78,16 @@ impl VzApp {
             crate::window_frame::tint_title_bar(window, tint.0, tint.1);
             self.title_tint = Some(tint);
         }
-        if let Some(status) = self.sync_status() {
+        let status = self.sync_status();
+        if status.is_none() {
+            // Signed out: nothing waits any more.
+            self.motion.sync_was_sending = false;
+        }
+        if let Some(status) = status {
             use crate::app::SyncStatus;
-            self.note_sync(matches!(status, SyncStatus::Sending(_)), status == SyncStatus::Synced, cx);
+            // Waiting counts offline too, so coming back online with the
+            // changes sent at once still says "up to date" (P1-9a 1A).
+            self.note_sync(status.waiting(), status == SyncStatus::Synced, cx);
         }
         let viewport = f32::from(window.viewport_size().width);
         let pad = hpad(viewport);
@@ -89,6 +96,7 @@ impl VzApp {
             let h = palette(cx).hero();
             h_flex().absolute().top(px(PAGE_TOP)).right(px(pad)).gap(px(8.)).children(self.head_tools(h, window, cx)).into_any_element()
         });
+        let sync = self.sync_banner(cx);
         let covering = self.motion.covering;
         let section = self.route.section();
         let screen = crate::ui::kit::motion::rise(content, SharedString::from(format!("screen-{:?}", self.route)), Duration::ZERO);
@@ -111,6 +119,7 @@ impl VzApp {
                     .children(
                         banner.map(|b| div().when(!overview, |d| d.mr(px(TOOLS_ROOM + 12.))).rounded(px(12.)).overflow_hidden().child(b)),
                     )
+                    .children(sync.map(|b| div().when(!overview, |d| d.mr(px(TOOLS_ROOM + 12.))).child(b)))
                     .when(!covering, |d| d.child(screen))
                     .children(tools),
             );

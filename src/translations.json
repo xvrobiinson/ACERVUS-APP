@@ -2220,5 +2220,19 @@
 "Try again":["Purba atrobe","Opnieuw proberen"],
 "The history could not be loaded. Try again in a moment.":["No por a karga e historia. Purba atrobe den un ratu.","De geschiedenis kon niet worden geladen. Probeer het zo opnieuw."],
 "Archived client.":["Kliente archivá.","Gearchiveerde klant."],
-"Only clients without loans can be deleted. The deletion is kept in the history.":["Solamente kliente sin fiansa por wordu kitá. E kitamentu ta keda den historia.","Alleen klanten zonder leningen kunnen worden verwijderd. De verwijdering blijft in de geschiedenis."]
+"Only clients without loans can be deleted. The deletion is kept in the history.":["Solamente kliente sin fiansa por wordu kitá. E kitamentu ta keda den historia.","Alleen klanten zonder leningen kunnen worden verwijderd. De verwijdering blijft in de geschiedenis."],
+"Connected. Last sync {when}.":["Konektá. Último sinkronisashon {when}.","Verbonden. Laatste synchronisatie {when}."],
+"Discard this change?":["Bòta e kambio aki?","Deze wijziging weggooien?"],
+"Needs your review":["Mester bo revishon","Moet je controleren"],
+"Offline.":["Sin konekshon.","Offline."],
+"Sending…":["Mandando…","Versturen…"],
+"Syncing {n} change(s)…":["Sinkronisando {n} kambio…","{n} wijziging(en) synchroniseren…"],
+"Up to date. Your changes reached the server.":["Al dia. Bo kambionan a yega na e server.","Bijgewerkt. Je wijzigingen staan op de server."],
+"View":["Wak","Bekijken"],
+"Waiting to sync":["Warda pa sinkronisá","Wacht op synchronisatie"],
+"{n} change(s) will sync when you're back online.":["{n} kambio lo sinkronisá ora bo ta konektá atrobe.","{n} wijziging(en) worden gesynchroniseerd zodra je weer online bent."],
+"It will not be sent to the server, and it can't be brought back.":["E lo no wordu mandá pa e server, i no por trese'é bèk.","Dit wordt niet naar de server gestuurd en kan niet worden teruggehaald."],
+"Showing the copy saved on this PC.":["Mustrando e kopia wardá riba e PC aki.","De op deze pc bewaarde kopie wordt getoond."],
+"{n} change(s) need your review before they can be saved.":["{n} kambio mester di bo revishon promé ku por warda nan.","{n} wijziging(en) moet je controleren voordat ze kunnen worden opgeslagen."],
+"The installer is open. Close Acervus to finish the update.":["E instaladó ta habrí. Sera Acervus pa kaba e aktualisashon.","Het installatieprogramma is geopend. Sluit Acervus om de update af te ronden."]
 }

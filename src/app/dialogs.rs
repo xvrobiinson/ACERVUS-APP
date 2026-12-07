@@ -1093,9 +1093,13 @@ impl VzApp {
     /// The "Update available" window.
     pub(crate) fn open_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(release) = self.updates.available.clone() else { return };
+        // A new try starts clean; a download under way keeps its bar.
+        if self.updates.download.is_none() {
+            self.updates.download_error = None;
+        }
         let endpoints = self.cloud.as_ref().map_or_else(crate::sync::auth::Endpoints::production, |c| c.endpoints.clone());
         let app = cx.entity().downgrade();
-        let form = cx.new(|_| crate::ui::forms::update::UpdateForm::new(app, release, endpoints));
+        let form = cx.new(|cx| crate::ui::forms::update::UpdateForm::new(app, release, endpoints, cx));
         window.open_dialog(cx, move |dialog, _, cx| {
             let p = palette(cx);
             crate::ui::forms::sheet::frame(

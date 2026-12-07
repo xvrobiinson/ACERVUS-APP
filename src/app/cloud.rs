@@ -302,6 +302,12 @@ pub(crate) struct Cloud {
     messages_known: bool,
     /// How many times the bell rang; each ring plays its swing once.
     pub(crate) bell_rings: u32,
+    /// When the linked business's copy last came from the cloud (Settings ›
+    /// Data's "Last sync", P1-9a 3A).
+    pub(crate) synced_at: Option<chrono::DateTime<chrono::Local>>,
+    /// The cloud accepted a change for the linked business while changes
+    /// waited: only then does the banner say they reached the server.
+    pub(crate) accepted_here: bool,
     /// The Team section's list (`team:list`).
     pub(crate) team: Vec<crate::sync::wire::TeamMember>,
     /// Backups to Google Drive.
@@ -342,6 +348,13 @@ pub enum SyncStatus {
     /// Changes the cloud refused or may not have received.
     NeedsReview(usize),
     UpdateRequired,
+}
+
+impl SyncStatus {
+    /// Changes wait to be sent, going now or kept while offline.
+    pub(crate) fn waiting(self) -> bool {
+        matches!(self, SyncStatus::Sending(n) | SyncStatus::Offline(n) if n > 0)
+    }
 }
 
 impl VzApp {
@@ -394,6 +407,8 @@ impl VzApp {
             messages: Vec::new(),
             messages_known: false,
             bell_rings: 0,
+            synced_at: None,
+            accepted_here: false,
             team: Vec::new(),
             drive: Default::default(),
             invites: None,
@@ -886,6 +901,8 @@ impl VzApp {
             c.messages.clear();
             c.messages_known = false;
             c.bell_rings = 0;
+            c.synced_at = None;
+            c.accepted_here = false;
             c.team.clear();
             c.worker.open(business_id);
         }
@@ -955,6 +972,8 @@ impl VzApp {
             c.messages.clear();
             c.messages_known = false;
             c.bell_rings = 0;
+            c.synced_at = None;
+            c.accepted_here = false;
             c.team.clear();
         }
         let mut local = match self.local_books() {
@@ -1277,6 +1296,7 @@ impl VzApp {
                     return;
                 }
                 c.last = Some(snap);
+                c.synced_at = Some(chrono::Local::now());
                 self.apply_last(window, cx);
                 let Some(c) = &self.cloud else { return };
                 if let Some(snap) = &c.last {
@@ -1473,6 +1493,9 @@ impl VzApp {
         };
         match &outcome {
             Outcome::Accepted(result) => {
+                if here && let Some(c) = &mut self.cloud {
+                    c.accepted_here = true;
+                }
                 if here && result["photoNotSaved"] == true {
                     self.notify_error(
                         t(
@@ -1588,6 +1611,25 @@ impl VzApp {
         }
         self.apply_last(window, cx);
         self.pump(window, cx);
+    }
+
+    /// Discard asks first (the web's, P1-9a 3A): a refused payment or client
+    /// would otherwise be gone at one click.
+    pub(crate) fn ask_discard(&mut self, op_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (app, op_id) = (cx.entity().downgrade(), op_id.to_string());
+        let act: super::dialogs::ConfirmAct = std::rc::Rc::new(move |window, cx| {
+            let _ = app.update(cx, |app, cx| app.discard_refused(&op_id, window, cx));
+        });
+        super::dialogs::open_confirm(
+            window,
+            cx,
+            t("Discard this change?", "¿Descartar este cambio?"),
+            t("It will not be sent to the server, and it can't be brought back.", "No se enviará al servidor y no se podrá recuperar.")
+                .to_string(),
+            t("Discard", "Descartar"),
+            true,
+            act,
+        );
     }
 
     /// Drops a refused change for good.

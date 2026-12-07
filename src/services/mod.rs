@@ -532,6 +532,26 @@ impl Store {
         outbox::drop_unsent(&self.conn, op_id)
     }
 
+    /// Debug starts in the isolated demo only (P1-9a captures): the outbox
+    /// becomes `ops`, the first refused when `refuse_first`.
+    pub fn demo_outbox(&mut self, ops: Vec<crate::sync::change::Op>, refuse_first: bool) -> Result<()> {
+        // Never on a release build, where no debug start runs.
+        if !cfg!(debug_assertions) {
+            anyhow::bail!("demo only");
+        }
+        self.conn.execute("DELETE FROM outbox", [])?;
+        for op in ops {
+            outbox::push(&self.conn, op)?;
+        }
+        if refuse_first {
+            self.conn.execute(
+                "UPDATE outbox SET refused_at = '2026-12-07 14:00', error = '{\"code\":\"stale\"}' WHERE id = (SELECT MIN(id) FROM outbox)",
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
     /// The cloud business this database follows, if it is linked.
     pub fn cloud_link(&self) -> Result<Option<crate::sync::replica::Link>> {
         crate::sync::replica::link(&self.conn)

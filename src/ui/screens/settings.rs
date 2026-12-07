@@ -1285,6 +1285,14 @@ impl VzApp {
                 };
                 div().text_color(color).child(line)
             })
+            // "Update now" downloading, from here or the update window (P1-9a 4A).
+            .children(self.updates.download.map(|done| {
+                v_flex()
+                    .gap(px(4.))
+                    .children(done.map(|f| crate::ui::forms::update::progress_bar(&p, f)))
+                    .child(div().typeset(text::CAPTION).text_color(p.muted).child(crate::ui::forms::update::downloading_label(done)))
+            }))
+            .children(self.updates.download_error.clone().map(|e| div().text_color(p.negative).child(e)))
             .child(
                 h_flex()
                     .flex_wrap()

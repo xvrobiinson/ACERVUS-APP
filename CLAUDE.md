@@ -233,6 +233,30 @@ client's page says "Archived client."; deleting a client says only clients
 without loans can be deleted and the deletion stays in the history; the
 Spanish Money tabs are Entradas/Salidas and Portfolio says "rendimiento";
 To confirm, empty, says "No payments waiting for confirmation.".
+Sync and updates (P1-9a, the owner's picks 1A 3A 4A): only what is shown
+changed; sending, retrying and refusing stay as they were. A banner over
+every page says how sync stands (the web's `StatusBanner`,
+`sync_banner`/`banner_says` in `ui/screens/sync.rs`): offline (with what
+waits; a hairline, since its grey is the page's ground), "Syncing n
+change(s)…" with a turning icon (`Banner::spinning`) and View, "Up to date.
+Your changes reached the server." for 2 s once nothing waits and the cloud
+accepted one of them for this business (`SyncStatus::waiting`, offline ones
+included; `Cloud::accepted_here`, so a switch or Undo of an unsent change
+never says it), or changes to review with Review; nothing while all is well, before a business is chosen or
+when the version is too old (the profile panel says that). Settings › Data
+says when the copy last came ("Connected. Last sync …",
+`Cloud::synced_at`), lists "Needs your review" and "Waiting to sync" (each
+change with what it is and Pending, or Sending… while online), and Discard
+asks first (`ask_discard`). The update download lives in the app
+(`Updates::download`/`download_error`), so Settings › About shows the same
+bar and closing the update window loses nothing; only one runs. The app
+closes for the installer only while the update window is open, as before;
+closed, a form may hold unsaved work, so it says the installer is open and
+leaves closing to the person. The review banner says "need your review"
+without the web's "made offline": on Windows refused changes aren't only
+offline ones. Debug starts (isolated demo): `sync-offline`, `sync-sending`,
+`sync-review`, `sync-done` (made-up waiting changes, `Store::demo_outbox`)
+and `about-download`.
 
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
@@ -418,7 +442,7 @@ button's ink at rest on a picture or a card; approved 2026-10-30;
 `Banner` (a notice in a `BannerTone`, `.icon`, `.glyph`, `.action`), `Empty`
 (an empty list's glyph and words, `.title`, `.action`), `Skeleton` +
 `SkeletonClock` (rows while a cloud page loads, P1-8a), `Wipe` (a changed
-amount uncovered from the left, P1-8b),
+amount uncovered from the left, P1-8b), `Banner::spinning` (P1-9a),
 `Card` (+ `face` for its shaded fill), `Stat` (`.chip`), `GlassFigure`
 (the hero's figures: `.big`, `.row` with a `FigureTone`, `.action`,
 `.body` for other content, `.compact` for the six small cards), `Badge`

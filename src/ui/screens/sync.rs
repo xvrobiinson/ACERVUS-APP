@@ -12,7 +12,8 @@ use crate::app::{SyncStatus, VzApp};
 use crate::i18n::t;
 use crate::sync::wire::Role;
 use crate::tr;
-use crate::ui::kit::{Button, ListRow};
+use crate::ui::components::{Tone, pill};
+use crate::ui::kit::{Banner, BannerTone, Button, ListRow};
 use crate::ui::screens::icon;
 use crate::ui::theme::{Palette, Typeset as _, space, text};
 
@@ -104,6 +105,90 @@ impl VzApp {
         })
     }
 
+    /// The sync banner over every page (the web's `StatusBanner`, P1-9a 1A):
+    /// offline, sending, "up to date" for a moment once the last change is
+    /// accepted, or changes to review; nothing while all is well.
+    pub(crate) fn sync_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let done = self.motion.up_to_date_until.is_some_and(|until| std::time::Instant::now() < until);
+        let view = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            Button::new(id).small().ghost().label(label).on_click(cx.listener(|this, _, w, cx| this.open_sync_settings(w, cx)))
+        };
+        let (key, banner) = match banner_says(self.sync_status()?, done)? {
+            Says::Offline(n) => {
+                let more = if n == 0 {
+                    t("Showing the copy saved on this PC.", "Mostrando la copia guardada en esta PC.").to_string()
+                } else {
+                    tr!("{n} change(s) will sync when you're back online.", "{n} cambio(s) se sincronizarán al volver la conexión.")
+                };
+                ("offline", Banner::new(BannerTone::Offline, format!("{} {more}", t("Offline.", "Sin conexión."))))
+            }
+            Says::Sending(n) => (
+                "sending",
+                Banner::new(BannerTone::Info, tr!("Syncing {n} change(s)…", "Sincronizando {n} cambio(s)…"))
+                    .icon(IconName::RefreshCw)
+                    .spinning(true)
+                    .action(view("sync-banner-view", t("View", "Ver"), cx)),
+            ),
+            Says::Review(n) => (
+                "review",
+                Banner::new(
+                    BannerTone::Warn,
+                    tr!(
+                        "{n} change(s) need your review before they can be saved.",
+                        "{n} cambio(s) necesitan tu revisión antes de guardarse."
+                    ),
+                )
+                .action(view("sync-banner-review", t("Review", "Revisar"), cx)),
+            ),
+            Says::Done => (
+                "done",
+                Banner::new(BannerTone::Ok, t("Up to date. Your changes reached the server.", "Al día. Tus cambios llegaron al servidor.")),
+            ),
+        };
+        // The offline grey is the page's own ground here: a hairline keeps it
+        // a banner (a Windows difference; the web's sits the same way).
+        let p = crate::ui::theme::palette(cx);
+        let banner = div()
+            .rounded(px(crate::ui::theme::RADIUS_CONTROL))
+            .when(key == "offline", |d| d.border_1().border_color(p.border))
+            .child(banner);
+        Some(if cx.reduce_motion() {
+            banner.into_any_element()
+        } else {
+            crate::ui::kit::motion::rise(banner, SharedString::from(format!("sync-banner-{key}")), std::time::Duration::ZERO)
+        })
+    }
+
+    /// The changes still waiting to be sent, each with what it is and whether
+    /// it is going now (Settings › Data, the web's "Waiting to sync").
+    fn waiting_rows(&self, p: &Palette, online: bool) -> Vec<AnyElement> {
+        let money = self.settings().money();
+        let waiting = self.store.outbox_waiting().unwrap_or_default();
+        waiting
+            .into_iter()
+            .map(|q| {
+                let a = &q.op.args;
+                let name = ["fullName", "description"].iter().find_map(|k| a[*k].as_str().filter(|s| !s.trim().is_empty()));
+                let amount = a["amount"].as_i64().map(|c| money.format(c));
+                let line = match (name, amount) {
+                    (Some(n), Some(m)) => Some(format!("{n} · {m}")),
+                    (Some(n), None) => Some(n.to_string()),
+                    (None, m) => m,
+                };
+                let state = if online {
+                    pill(p, t("Sending…", "Enviando…"), Tone::Accent)
+                } else {
+                    pill(p, t("Pending", "Pendiente"), Tone::Warning)
+                };
+                ListRow::new(SharedString::from(format!("sync-waiting-{}", q.op_id)))
+                    .title(change_label(q.op.mutation))
+                    .when_some(line, |row, l| row.subtitle(l))
+                    .trailing(state)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     /// The body of the "Cloud sync" page in Settings (option B, 2026-11-10,
     /// the owner's pick): a band that says how sync stands and who is signed
     /// in, the changes to review, then Businesses and Google Drive backups as
@@ -144,6 +229,10 @@ impl VzApp {
                 "Choose the business to show on this PC. Its books come from the cloud and stay in step with the phone app.",
                 "Elige el negocio que se verá en esta PC. Sus registros vienen de la nube y se mantienen al día con la app del teléfono.",
             ).to_string()),
+            Some(SyncStatus::Synced) => cloud.synced_at.map(|at| {
+                let when = sync_moment(at);
+                tr!("Connected. Last sync {when}.", "Conectado. Última sincronización {when}.")
+            }),
             _ => None,
         };
         let body =
@@ -179,7 +268,7 @@ impl VzApp {
                         Button::new(SharedString::from(format!("sync-discard-{}", r.op_id)))
                             .danger_ghost()
                             .label(t("Discard", "Descartar"))
-                            .on_click(cx.listener(move |this, _, w, cx| this.discard_refused(&discard, w, cx))),
+                            .on_click(cx.listener(move |this, _, w, cx| this.ask_discard(&discard, w, cx))),
                     )
                     .into_any_element()
             })
@@ -191,9 +280,16 @@ impl VzApp {
             .gap(px(space::M))
             .when(choosing, |d| d.child(self.business_list(p, cx)))
             .child(self.drive_settings(p, cx));
-        body.children(
-            (!review.is_empty()).then(|| v_flex().mx(px(-space::XL)).children(crate::ui::kit::motion::rise_rows("refused-in", review))),
-        )
+        let waiting = self.waiting_rows(p, self.cloud.as_ref().is_some_and(|c| c.online));
+        let heading = |s: &'static str| div().pt(px(space::S)).typeset(text::LABEL).text_color(p.text).child(s);
+        body.when(!review.is_empty(), |b| {
+            b.child(heading(t("Needs your review", "Necesita tu revisión")))
+                .child(v_flex().mx(px(-space::XL)).children(crate::ui::kit::motion::rise_rows("refused-in", review)))
+        })
+        .when(!waiting.is_empty(), |b| {
+            b.child(heading(t("Waiting to sync", "Esperando sincronizar")))
+                .child(v_flex().mx(px(-space::XL)).children(crate::ui::kit::motion::rise_rows("waiting-in", waiting)))
+        })
         .child(cards)
         .into_any_element()
     }
@@ -494,5 +590,71 @@ impl VzApp {
                 "Sin iniciar sesión, la app trabaja solo con los registros de esta PC y no usa internet.",
             )))
             .into_any_element()
+    }
+}
+
+/// What the sync banner says (P1-9a 1A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Says {
+    Offline(usize),
+    Sending(usize),
+    Review(usize),
+    /// The last waiting change was just accepted.
+    Done,
+}
+
+/// The banner for `status`; `done` while "up to date" shows. Nothing while
+/// all is well, before a business is chosen, or when the version is too old
+/// (the profile panel says that one).
+pub(crate) fn banner_says(status: SyncStatus, done: bool) -> Option<Says> {
+    match status {
+        SyncStatus::Offline(n) => Some(Says::Offline(n)),
+        SyncStatus::Sending(n) => Some(Says::Sending(n)),
+        SyncStatus::NeedsReview(n) => Some(Says::Review(n)),
+        SyncStatus::Synced if done => Some(Says::Done),
+        _ => None,
+    }
+}
+
+/// When the copy last came: the time today ("3:40 PM", "15:40"), else the
+/// date and time, as the history writes them.
+fn sync_moment(at: chrono::DateTime<chrono::Local>) -> String {
+    use crate::i18n::{self, Lang};
+    let lang = i18n::get();
+    let time = match lang {
+        Lang::En => at.format("%-I:%M %p").to_string(),
+        _ => at.format("%H:%M").to_string(),
+    };
+    if at.date_naive() == chrono::Local::now().date_naive() {
+        time
+    } else {
+        format!("{}, {time}", crate::utils::dates::DateStyle::Medium.format_in(at.date_naive(), lang))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_banner_speaks_only_when_there_is_something_to_say() {
+        assert_eq!(banner_says(SyncStatus::Synced, false), None, "quiet when all is well");
+        assert_eq!(banner_says(SyncStatus::Synced, true), Some(Says::Done));
+        assert_eq!(banner_says(SyncStatus::Offline(0), false), Some(Says::Offline(0)));
+        assert_eq!(banner_says(SyncStatus::Offline(2), true), Some(Says::Offline(2)), "offline wins over a fading done");
+        assert_eq!(banner_says(SyncStatus::Sending(3), false), Some(Says::Sending(3)));
+        assert_eq!(banner_says(SyncStatus::NeedsReview(1), false), Some(Says::Review(1)));
+        assert_eq!(banner_says(SyncStatus::NotLinked, true), None);
+        assert_eq!(banner_says(SyncStatus::UpdateRequired, false), None);
+    }
+
+    #[test]
+    fn waiting_counts_changes_kept_offline() {
+        assert!(SyncStatus::Sending(1).waiting());
+        assert!(SyncStatus::Offline(2).waiting());
+        assert!(!SyncStatus::Offline(0).waiting());
+        assert!(!SyncStatus::Synced.waiting());
+        assert!(!SyncStatus::NeedsReview(1).waiting());
     }
 }
