@@ -9,7 +9,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
-use super::{field, footer, value};
+use super::sheet::{self, field, footer};
+use super::value;
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::sync::encrypted::RecoveryCode;
@@ -80,7 +81,13 @@ impl Render for BackupKeyForm {
                 "This backup is encrypted with a recovery key this PC doesn't have. Enter that key to restore it.",
                 "Esta copia está cifrada con una clave de recuperación que esta PC no tiene. Escribe esa clave para restaurarla.",
             )))
-            .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, self.error.clone()))
+            .child(field(
+                &p,
+                t("Recovery key", "Clave de recuperación"),
+                sheet::tall(Input::new(&self.typed), &p),
+                None,
+                self.error.clone(),
+            ))
             .child(footer(&p, t("Continue", "Continuar"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))))
     }
 }

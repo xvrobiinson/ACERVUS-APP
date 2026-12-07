@@ -18,10 +18,14 @@ use crate::i18n::t;
 use crate::services::{Record, Snapshot};
 use crate::sync::change::Change;
 use crate::tr;
+use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::theme::{Typeset as _, palette, space, text};
 
 pub struct EntryForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     pub kind: EntryKind,
@@ -91,6 +95,7 @@ impl EntryForm {
             }));
         }
         Self {
+            done: None,
             app,
             snap,
             kind,
@@ -150,6 +155,9 @@ impl EntryForm {
     /// dialog's Confirm action (Enter) and to the primary button. Whatever
     /// was typed stays when something is wrong.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         if self.saved {
             return;
         }
@@ -184,25 +192,29 @@ impl EntryForm {
         match result {
             Ok(Ok(())) => {
                 self.saved = true;
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    let m = app.settings().money().format(amount);
-                    let msg = match (editing, kind) {
-                        (Some(_), _) => t("Changes saved", "Cambios guardados").to_string(),
-                        (None, EntryKind::Transfer) => {
-                            let to = account.other().label();
-                            tr!("{m} moved to {to}", "{m} movido a {to}")
-                        }
-                        (None, EntryKind::Income) => {
-                            let into = account.label();
-                            tr!("Income of {m} recorded into {into}", "Ingreso de {m} registrado en {into}")
-                        }
-                        (None, _) => {
-                            let from = account.label();
-                            tr!("Expense of {m} recorded from {from}", "Gasto de {m} registrado de {from}")
-                        }
-                    };
-                    app.notify_success(msg, window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        let m = app.settings().money().format(amount);
+                        let msg = match (editing, kind) {
+                            (Some(_), _) => t("Changes saved", "Cambios guardados").to_string(),
+                            (None, EntryKind::Transfer) => {
+                                let to = account.other().label();
+                                tr!("{m} moved to {to}", "{m} movido a {to}")
+                            }
+                            (None, EntryKind::Income) => {
+                                let into = account.label();
+                                tr!("Income of {m} recorded into {into}", "Ingreso de {m} registrado en {into}")
+                            }
+                            (None, _) => {
+                                let from = account.label();
+                                tr!("Expense of {m} recorded from {from}", "Gasto de {m} registrado de {from}")
+                            }
+                        };
+                        app.notify_success(msg, window, cx);
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -358,7 +370,7 @@ impl Render for EntryForm {
                     None,
                 ))
             })
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -367,7 +379,7 @@ impl Render for EntryForm {
                     (None, _) => t("Record expense", "Registrar gasto"),
                 },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
     }

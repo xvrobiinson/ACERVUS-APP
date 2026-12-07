@@ -29,6 +29,7 @@ use crate::sync::change::Change;
 use crate::sync::change::LoanChoices;
 use crate::tr;
 use crate::ui::components::{icon, kv, num};
+use crate::ui::kit::Saved;
 use crate::ui::kit::{Button, PickRow, Segmented, Stat};
 use crate::ui::pick_rows::client_row;
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, text};
@@ -93,6 +94,9 @@ impl SearchableListItem for Choice {
 }
 
 pub struct LoanForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     client: Entity<SelectState<Vec<Choice>>>,
@@ -315,6 +319,7 @@ impl LoanForm {
             }));
         }
         let mut form = Self {
+            done: None,
             app,
             snap: snap.clone(),
             client,
@@ -515,6 +520,10 @@ impl LoanForm {
     /// Saves; `add_capital` > 0 adds that much capital on the loan's date in
     /// the same save ("Lend and add capital", 0.15).
     fn submit_with(&mut self, add_capital: Cents, window: &mut Window, cx: &mut Context<Self>) {
+        // Saved and holding: "Lend and add capital" comes here too (P1-7b).
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let parsed = self.parse(cx);
         let (Some(client_id), Some(terms), None) = (self.client_id, parsed.terms, parsed.start_err) else {
@@ -558,23 +567,27 @@ impl LoanForm {
         });
         match result {
             Ok(Ok(id)) => {
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    if editing.is_some() {
-                        app.notify_success(
-                            t("Loan updated. Its payments were worked out again.", "Préstamo actualizado. Sus pagos se recalcularon."),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    let name = app.snap.client_name(client_id).to_string();
-                    let amount = app.settings().money().format(terms.principal);
-                    app.notify_success(tr!("Loan of {amount} to {name} created", "Préstamo de {amount} a {name} creado"), window, cx);
-                    app.open_saved(Route::Loan(id), window, cx);
-                    if print {
-                        app.loan_receipt_after_save(id, window, cx);
-                    }
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        if editing.is_some() {
+                            app.notify_success(
+                                t("Loan updated. Its payments were worked out again.", "Préstamo actualizado. Sus pagos se recalcularon."),
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
+                        let name = app.snap.client_name(client_id).to_string();
+                        let amount = app.settings().money().format(terms.principal);
+                        app.notify_success(tr!("Loan of {amount} to {name} created", "Préstamo de {amount} a {name} creado"), window, cx);
+                        app.open_saved(Route::Loan(id), window, cx);
+                        if print {
+                            app.loan_receipt_after_save(id, window, cx);
+                        }
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -1120,11 +1133,11 @@ impl Render for LoanForm {
             .child(div().when(side_by_side, |d| d.flex_1()).child(self.preview(&p, parsed.terms.as_ref(), window, cx)))
             // The footer ends the review column, so it stays in sight beside
             // the terms (in the sheet look its rule runs to the right edge).
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Create loan", "Crear préstamo") },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ));
 
@@ -1181,6 +1194,13 @@ mod tests {
         })
     }
 
+    /// Past the Save button's "Saved" (P1-7b), when the form closes by itself.
+    fn hold_over(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Saved::pause(false) + std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+
     /// How many dialogs are open, found by closing them one by one.
     fn close_all(cx: &mut VisualTestContext) -> usize {
         let mut n = 0;
@@ -1218,7 +1238,7 @@ mod tests {
             })
         });
         cx.update(|window, cx| client.update(cx, |f, cx| f.submit(window, cx)));
-        cx.run_until_parked();
+        hold_over(cx);
         let all = clients(&app, cx);
         assert_eq!(all.iter().filter(|(_, n)| n == "Bruno Díaz").count(), 1);
         let bruno = all.iter().find(|(_, n)| n == "Bruno Díaz").unwrap().0;
@@ -1230,10 +1250,43 @@ mod tests {
 
         // The loan is created for the new client.
         cx.update(|window, cx| form.update(cx, |f, cx| f.submit(window, cx)));
-        cx.run_until_parked();
+        hold_over(cx);
         let loans: Vec<_> = cx.update(|_, cx| app.read(cx).snap.loans.iter().map(|l| (l.client_id, l.terms.principal)).collect());
         assert_eq!(loans, vec![(bruno, 250_000)]);
         assert_eq!(close_all(cx), 0, "both forms closed");
+    }
+
+    /// Saved and holding (P1-7b): neither Save nor "Lend and add capital"
+    /// saves again, and the form closes by itself after the hold.
+    #[gpui::test]
+    fn a_held_loan_form_lends_and_adds_capital_once(cx: &mut TestAppContext) {
+        let (app, form, cx) = loan_form(cx);
+        let ana = clients(&app, cx)[0].0;
+        // 150,000 asked with 100,000 there: 50,000 short.
+        cx.update(|window, cx| {
+            form.update(cx, |f, cx| {
+                f.client_added(ana, window, cx);
+                f.principal.update(cx, |s, cx| s.set_value("150000", window, cx));
+            })
+        });
+        let short = 5_000_000;
+        cx.update(|window, cx| {
+            form.update(cx, |f, cx| {
+                f.submit_with(short, window, cx);
+                assert!(f.done.is_some(), "saved: {:?}", f.error);
+                f.submit_with(short, window, cx);
+                f.submit(window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the form holds");
+        hold_over(cx);
+        let (loans, capital) = cx.update(|_, cx| {
+            let s = &app.read(cx).snap;
+            (s.loans.len(), s.capital.len())
+        });
+        assert_eq!((loans, capital), (1, 2), "one loan, one capital added to the first");
+        assert_eq!(close_all(cx), 0, "the form closed by itself");
     }
 
     #[gpui::test]

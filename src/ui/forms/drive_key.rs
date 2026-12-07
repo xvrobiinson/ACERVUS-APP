@@ -17,7 +17,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{field, field_row, footer, footer_with, grow_field, panel};
+use super::sheet::{self, field, footer, footer_with};
+use super::{field_row, grow_field, panel};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::sync::encrypted::{CodeError, RecoveryCode};
@@ -526,8 +527,8 @@ impl Render for DriveKeyForm {
                 )))
                 .child(
                     field_row()
-                        .child(grow_field(field(&p, &tr!("Group {a}", "Grupo {a}"), Input::new(&self.first), None, None)))
-                        .child(grow_field(field(&p, &tr!("Group {b}", "Grupo {b}"), Input::new(&self.second), None, None))),
+                        .child(grow_field(field(&p, &tr!("Group {a}", "Grupo {a}"), sheet::tall(Input::new(&self.first), &p), None, None)))
+                        .child(grow_field(field(&p, &tr!("Group {b}", "Grupo {b}"), sheet::tall(Input::new(&self.second), &p), None, None))),
                 )
                 .children(
                     self.checking
@@ -559,7 +560,7 @@ impl Render for DriveKeyForm {
                     )
                     .to_string(),
                 ))
-                .child(field(&p, t("Current recovery key", "Clave de recuperación actual"), Input::new(&self.typed), None, error))
+                .child(field(&p, t("Current recovery key", "Clave de recuperación actual"), sheet::tall(Input::new(&self.typed), &p), None, error))
                 .child(footer(&p, t("Continue", "Continuar"), true, false, submit)),
             Step::Enter if self.from != Some(Source::Drive) => body
                 .child(say(
@@ -576,7 +577,7 @@ impl Render for DriveKeyForm {
                     }
                     .to_string(),
                 ))
-                .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, error))
+                .child(field(&p, t("Recovery key", "Clave de recuperación"), sheet::tall(Input::new(&self.typed), &p), None, error))
                 .children(
                     self.checking
                         .then(|| say(t("Checking this key with the cloud…", "Comprobando esta clave con la nube…").to_string())),
@@ -590,7 +591,7 @@ impl Render for DriveKeyForm {
                     )
                     .to_string(),
                 ))
-                .child(field(&p, t("Recovery key", "Clave de recuperación"), Input::new(&self.typed), None, error))
+                .child(field(&p, t("Recovery key", "Clave de recuperación"), sheet::tall(Input::new(&self.typed), &p), None, error))
                 .children(self.checking.then(|| {
                     say(t("Opening a backup in Google Drive with this key…", "Abriendo una copia en Google Drive con esta clave…").to_string())
                 }))

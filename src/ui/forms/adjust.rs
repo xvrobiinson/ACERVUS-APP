@@ -17,9 +17,13 @@ use crate::i18n::t;
 use crate::services::Snapshot;
 use crate::sync::change::Change;
 use crate::tr;
+use crate::ui::kit::Saved;
 use crate::ui::theme::{Typeset as _, palette, space, text};
 
 pub struct AdjustForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     pub capital: Entity<InputState>,
@@ -49,7 +53,7 @@ impl AdjustForm {
                 }
             }));
         }
-        Self { app, snap, capital, interest, date, reason, error: None, show_errors: false, _subs: subs }
+        Self { app, snap, capital, interest, date, reason, done: None, error: None, show_errors: false, _subs: subs }
     }
 
     fn targets(&self, cx: &App) -> (Result<Cents, String>, Result<Cents, String>) {
@@ -60,6 +64,9 @@ impl AdjustForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let ((Ok(capital), Ok(interest)), Some(date)) = (self.targets(cx), picked_date(&self.date, cx)) else {
             cx.notify();
@@ -76,9 +83,13 @@ impl AdjustForm {
             });
         match result {
             Ok(Ok(())) => {
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    app.notify_success(t("Balances adjusted", "Saldos ajustados"), window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        app.notify_success(t("Balances adjusted", "Saldos ajustados"), window, cx);
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -136,11 +147,11 @@ impl Render for AdjustForm {
             )
             .child(div().w(px(DATE_WIDTH)).child(sheet::field(&p, t("As of", "Al día"), self.date.clone(), None, date_err)))
             .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, reason_err))
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 t("Save adjustment", "Guardar ajuste"),
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
     }

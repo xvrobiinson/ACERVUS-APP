@@ -190,8 +190,13 @@ impl VzApp {
                 .child(icon(IconName::Bell, h.ink, 15.))
                 // New messages: a blue badge on the bell's corner.
                 .when(unread > 0, |d| d.child(div().absolute().top(px(-3.)).right(px(-3.)).child(Badge::new(unread, BadgeTone::Info))))
-                .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(|this, _, w, cx| this.open_messages(w, cx)))
+                // A 44px area to click around the 36px bell (P1-7, 6A).
+                .child(
+                    crate::ui::kit::interact::reach("bell-head-reach", 36., 36.)
+                        .cursor_pointer()
+                        .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                        .on_click(cx.listener(|this, _, w, cx| this.open_messages(w, cx))),
+                )
                 .into_any_element()
         })
     }

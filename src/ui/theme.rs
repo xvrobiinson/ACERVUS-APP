@@ -73,7 +73,6 @@ pub struct Palette {
     pub shadow_gain: f32,
     /// Hairline of light along the top edge of raised surfaces.
     pub highlight: Hsla,
-    pub overlay: Hsla,
     /// The launch splash (kit::Splash).
     pub splash: SplashColors,
     /// A soft two-color wash under the signed-out screens (from, to); none
@@ -305,7 +304,6 @@ impl Palette {
             shadow_ink: hex(0x0F1A2E),
             shadow_gain: 1.0,
             highlight: hexa(0xFFFFFF, 0.0),
-            overlay: hexa(0x0B1020, 0.32),
             splash: SplashColors::light(),
             wash: None,
             web_cards: false,
@@ -363,7 +361,6 @@ impl Palette {
             shadow_ink: hex(0x000000),
             shadow_gain: 4.0,
             highlight: hexa(0xFFFFFF, 0.045),
-            overlay: hexa(0x000000, 0.5),
             splash: SplashColors::dark(),
             wash: None,
             web_cards: false,
@@ -852,7 +849,9 @@ pub fn apply(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
         c.list_hover = p.hover;
         c.list_active = p.active;
         c.list_active_border = p.active;
-        c.overlay = p.overlay;
+        // Behind every sheet the page fades towards its own colour, as behind
+        // the drawers (P1-7b, pick 4A; the web dims and blurs, GPUI can't blur).
+        c.overlay = p.glass().fade;
         c.scrollbar = gpui_kit::transparent_black();
         c.window_border = p.border;
         c.link = p.accent_text;

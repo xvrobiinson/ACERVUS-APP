@@ -269,9 +269,17 @@ impl VzApp {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|d| d.bg(h.glass_hover))
+                .relative()
                 .child(icon(IconName::Search, h.ink, 17.))
-                .tooltip(|w, cx| Tooltip::new(t("Search clients & loans  Ctrl+F", "Buscar clientes y préstamos  Ctrl+F")).build(w, cx))
-                .on_click(cx.listener(|this, _, w, cx| this.open_search(w, cx)))
+                // A 44px area to click around the 40px circle (P1-7, 6A).
+                .child(
+                    crate::ui::kit::interact::reach("hero-search-reach", 40., 40.)
+                        .cursor_pointer()
+                        .tooltip(|w, cx| {
+                            Tooltip::new(t("Search clients & loans  Ctrl+F", "Buscar clientes y préstamos  Ctrl+F")).build(w, cx)
+                        })
+                        .on_click(cx.listener(|this, _, w, cx| this.open_search(w, cx))),
+                )
                 .into_any_element();
         }
         let query = self.global_search.read(cx).value().to_string();

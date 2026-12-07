@@ -1588,11 +1588,6 @@ impl Render for VzApp {
             })
             // Over everything, the open settings popup.
             .children(settings_popup)
-            .children(
-                self.motion
-                    .saved
-                    .map(|(n, _)| crate::ui::kit::SavedCheck::new(("saved-check", n as u64), t("Payment saved", "Pago guardado"))),
-            )
             // Messages over everything, dialogs included; they take no clicks.
             .children(self.render_tour(window, cx).map(|t| deferred(t).with_priority(3)))
             .child(deferred(self.render_toasts()).with_priority(2))

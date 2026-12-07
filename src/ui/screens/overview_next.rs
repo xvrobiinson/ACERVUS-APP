@@ -21,6 +21,7 @@ use crate::services::settings::{ColorTheme, MidnightNote};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, sel};
+use crate::ui::kit::interact::reach;
 use crate::ui::kit::{Card, Glide, tour_mark};
 use crate::ui::theme::{Elevation, Palette, Typeset as _, WelcomeCard, elevation, font, palette, tabular, text};
 use crate::ui::web_icon::web_icon;
@@ -676,13 +677,17 @@ impl VzApp {
                 .cursor_pointer()
                 .bg(p.raised)
                 .hover(|s| s.bg(p.hover))
+                .relative()
                 .child(web_icon(glyph, p.text, 15.))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    offset.update(cx, |o, cx| {
-                        *o += step;
-                        cx.notify();
-                    });
-                }))
+                // A 44px area to click around the 32px circle (P1-7, 6A).
+                .child(reach(SharedString::from(format!("{id}-reach")), 32., 32.).cursor_pointer().on_click(cx.listener(
+                    move |_, _, _, cx| {
+                        offset.update(cx, |o, cx| {
+                            *o += step;
+                            cx.notify();
+                        });
+                    },
+                )))
         };
         let head = h_flex()
             .gap(px(10.))
@@ -697,8 +702,8 @@ impl VzApp {
                     .child(title),
             )
             .child(div().flex_1())
-            .child(nav("ov-week-prev", "left", -1, cx))
-            .child(nav("ov-week-next", "right", 1, cx));
+            // 12 apart, so their areas to click meet without overlapping.
+            .child(h_flex().gap(px(12.)).child(nav("ov-week-prev", "left", -1, cx)).child(nav("ov-week-next", "right", 1, cx)));
         let (on_fill, on_num, on_day, on_dot) = p.week_today();
         let cells = days.iter().map(|d| {
             let on = *d == today;

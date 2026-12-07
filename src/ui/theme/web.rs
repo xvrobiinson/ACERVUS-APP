@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn the_web_palettes_keep_the_values_the_web_has_no_twin_for() {
         for (web, clean) in [(Palette::light(), Palette::clean_light()), (Palette::dark(), Palette::clean_dark())] {
-            assert_eq!([web.overlay, web.shadow], [clean.overlay, clean.shadow]);
+            assert_eq!(web.shadow, clean.shadow);
             assert_eq!(web.shadow_gain, clean.shadow_gain);
         }
         // The dark card's hairline is its edge, so no inset highlight is added.

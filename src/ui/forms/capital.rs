@@ -15,10 +15,14 @@ use crate::i18n::t;
 use crate::services::{Record, Snapshot};
 use crate::sync::change::Change;
 use crate::tr;
+use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::theme::{palette, space};
 
 pub struct CapitalForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     pub kind: CapitalKind,
@@ -74,7 +78,21 @@ impl CapitalForm {
                 }
             }));
         }
-        Self { app, snap, kind, editing, amount, date, notes, reason, error: None, show_errors: false, on_saved: None, _subs: subs }
+        Self {
+            app,
+            snap,
+            kind,
+            editing,
+            amount,
+            date,
+            notes,
+            reason,
+            done: None,
+            error: None,
+            show_errors: false,
+            on_saved: None,
+            _subs: subs,
+        }
     }
 
     /// A new entry that starts with `amount` on `on` (what a loan is short
@@ -98,6 +116,9 @@ impl CapitalForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let (Ok(amount), Some(date)) = (parse_money(&value(&self.amount, cx)), picked_date(&self.date, cx)) else {
             cx.notify();
@@ -121,22 +142,26 @@ impl CapitalForm {
         });
         match result {
             Ok(Ok(())) => {
-                window.close_dialog(cx);
-                if let Some(f) = self.on_saved.clone() {
-                    f(window, cx);
-                }
-                let _ = self.app.update(cx, |app, cx| {
-                    let m = app.settings().money().format(amount);
-                    let msg = match (editing, kind) {
-                        (Some(_), _) => t("Capital entry updated", "Movimiento de capital actualizado").to_string(),
-                        (None, CapitalKind::Contribution) => {
-                            tr!("{m} added to your lending capital", "{m} agregado a tu capital de préstamos")
-                        }
-                        (None, CapitalKind::Withdrawal) => {
-                            tr!("{m} withdrawn from your lending capital", "{m} retirado de tu capital de préstamos")
-                        }
-                    };
-                    app.notify_success(msg, window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    if let Some(f) = this.on_saved.clone() {
+                        f(window, cx);
+                    }
+                    let _ = this.app.update(cx, |app, cx| {
+                        let m = app.settings().money().format(amount);
+                        let msg = match (editing, kind) {
+                            (Some(_), _) => t("Capital entry updated", "Movimiento de capital actualizado").to_string(),
+                            (None, CapitalKind::Contribution) => {
+                                tr!("{m} added to your lending capital", "{m} agregado a tu capital de préstamos")
+                            }
+                            (None, CapitalKind::Withdrawal) => {
+                                tr!("{m} withdrawn from your lending capital", "{m} retirado de tu capital de préstamos")
+                            }
+                        };
+                        app.notify_success(msg, window, cx);
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -213,7 +238,7 @@ impl Render for CapitalForm {
                     None,
                 ))
             })
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -221,7 +246,7 @@ impl Render for CapitalForm {
                     (None, CapitalKind::Withdrawal) => t("Withdraw", "Retirar"),
                 },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
     }

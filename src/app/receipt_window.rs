@@ -48,6 +48,7 @@ impl VzApp {
         };
         let app = cx.entity();
         window.open_dialog(cx, move |dialog, window, cx| {
+            let dialog = dialog.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
             let p = palette(cx);
             let body = app.update(cx, |app, cx| app.receipt_window(&kind, window, cx));
             crate::ui::forms::sheet::frame_open(dialog, title, 480., &p).child(body)

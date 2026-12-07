@@ -23,9 +23,6 @@ pub(crate) struct Motion {
     pub(crate) sync_was_sending: bool,
     /// "Up to date" shows until then, after sending finished.
     pub(crate) up_to_date_until: Option<Instant>,
-    /// The saved check, numbered so each one draws afresh.
-    pub(crate) saved: Option<(u32, Instant)>,
-    saved_count: u32,
     fresh: Vec<(Fresh, Instant)>,
     /// Blocks slide to their new places until then.
     glide_until: Option<Instant>,
@@ -165,18 +162,6 @@ impl VzApp {
             Some(run) => run.ready = step.ready,
             None => {}
         }
-    }
-
-    /// Draws the green check in the middle of the window for a moment.
-    pub(crate) fn show_saved_check(&mut self, cx: &mut Context<Self>) {
-        self.motion.saved_count += 1;
-        self.motion.saved = Some((self.motion.saved_count, Instant::now()));
-        let shown = self.motion.saved_count;
-        self.later(crate::ui::kit::SavedCheck::SHOWN, cx, move |app| {
-            if app.motion.saved.is_some_and(|(n, _)| n == shown) {
-                app.motion.saved = None;
-            }
-        });
     }
 
     /// Makes the row of a record just added glow.

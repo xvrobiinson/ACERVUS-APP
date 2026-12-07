@@ -11,7 +11,7 @@ use gpui_kit::component::{Sizable, WindowExt as _, h_flex};
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::ui::kit::{Button, ButtonSize, Segmented};
+use crate::ui::kit::{Button, ButtonSize, Saved, Segmented};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, RADIUS_SHEET, Typeset as _, text};
 use crate::ui::web_icon::web_icon;
 
@@ -133,7 +133,31 @@ pub fn footer(
     busy: bool,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    bar(p, div(), primary(primary_label, enabled, busy, on_primary))
+    bar(p, div(), primary(primary_label, enabled, busy, on_primary), true)
+}
+
+/// [`footer`] for the main forms, whose Save answers in place (U2): once
+/// `saved`, the button says so and Cancel rests until the form closes by
+/// itself ([`hold_then`]).
+pub fn save_footer(
+    p: &Palette,
+    primary_label: &str,
+    enabled: bool,
+    saved: Option<Saved>,
+    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    bar(p, div(), primary(primary_label, enabled, false, on_primary).saved(saved), saved.is_none())
+}
+
+/// After a save kept by a main form: let its button show it for
+/// [`Saved::pause`], then `then` (closing the form and what follows it).
+pub fn hold_then<T: 'static>(window: &mut Window, cx: &mut Context<T>, then: impl FnOnce(&mut T, &mut Window, &mut Context<T>) + 'static) {
+    let wait = Saved::pause(cx.reduce_motion());
+    cx.spawn_in(window, async move |this, cx| {
+        cx.background_executor().timer(wait).await;
+        let _ = this.update_in(cx, |form, window, cx| then(form, window, cx));
+    })
+    .detach();
 }
 
 /// [`footer`] with something on its left, such as "Restore".
@@ -145,7 +169,7 @@ pub fn footer_with(
     busy: bool,
     on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    bar(p, left, primary(primary_label, enabled, busy, on_primary))
+    bar(p, left, primary(primary_label, enabled, busy, on_primary), true)
 }
 
 /// Cancel and a red action that removes something, in the sheet's footer.
@@ -156,7 +180,7 @@ pub fn danger_footer(
     enabled: bool,
     on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
-    bar(p, div(), Button::new(id).danger().size(ButtonSize::Large).label(label.to_string()).disabled(!enabled).on_click(on_confirm))
+    bar(p, div(), Button::new(id).danger().size(ButtonSize::Large).label(label.to_string()).disabled(!enabled).on_click(on_confirm), true)
 }
 
 /// The main button at 44px.
@@ -164,9 +188,9 @@ fn primary(label: &str, enabled: bool, busy: bool, on_primary: impl Fn(&ClickEve
     Button::new("submit").primary().size(ButtonSize::Large).label(label.to_string()).loading(busy).disabled(!enabled).on_click(on_primary)
 }
 
-/// The footer's bar across the whole sheet: `left`, then Cancel and `action`
-/// at the right.
-fn bar(p: &Palette, left: impl IntoElement, action: Button) -> Div {
+/// The footer's bar across the whole sheet: `left`, then Cancel (resting
+/// unless `can_cancel`) and `action` at the right.
+fn bar(p: &Palette, left: impl IntoElement, action: Button, can_cancel: bool) -> Div {
     h_flex()
         .justify_between()
         .items_center()
@@ -184,6 +208,7 @@ fn bar(p: &Palette, left: impl IntoElement, action: Button) -> Div {
                     Button::new("cancel")
                         .size(ButtonSize::Large)
                         .label(t("Cancel", "Cancelar"))
+                        .disabled(!can_cancel)
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(action),

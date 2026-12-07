@@ -166,6 +166,36 @@ The collector menu lists No collector, you, then the others A–Z, each with
 their clients (`collector_people`, counted once per screen); the Clients
 filter lists the people in the same order.
 
+Sheets and saving (Visual Evolution P1-7b, 2026-12-07, the owner's picks
+3A–6A): the six money forms (client, loan, payment, capital, entry, adjust)
+confirm on their Save button: it turns into a check with "Saved" in the
+positive colour, or "Saved here" in the accent while the app is offline
+(`forms::saved_answer`, `kit::Saved`, `Button::saved`, `sheet::save_footer`),
+holds `Saved::pause` (about 1.2 s; the hold alone with reduced motion) and
+the form closes by itself (`sheet::hold_then`); the payment's Undo toast comes
+after. Saves here are instant, so there is no spinning phase. While it holds,
+the form takes no second save (the guard is in the loan's `submit_with`, so
+"Lend and add capital" too), no clicks or keys (`Changed::watch_held`, so
+nothing opens over it before `hold_then` closes the dialog on top), and
+Escape and Cancel wait (`dialogs::Held`, `Changed::ask_form`). If the window
+goes away during the hold, the save is kept and only its message and
+follow-ups are skipped. The payment's Undo takes its operation id at the
+save, not after the hold. The old centre "Payment saved" check (`SavedCheck`) is
+gone: the button says it. Every dialog rises in (`FadeSlide`, the receipt
+window too) over the window faded towards the page colour, as behind the
+drawers (the gpui theme's `overlay` is `Palette::glass().fade`; the
+Settings veil too); "grow from where you tapped" is a recorded Windows
+difference. The B3 dialogs (Drive key, Drive trash, Backup key) take the
+sheet look (`sheet::frame`, `sheet::tall` fields), words and behaviour
+unchanged. Small controls take clicks over a 44 × 44 area without changing
+how they look (the web's U8): `kit::interact::reach`, an invisible absolute
+layer that carries the click, tooltip and cursor (not negative margins: a
+row sized to its content counts such a child as nothing wide), and
+`Button::reach`/`Dropdown::reach` for icon-only buttons (the face keeps
+Enter and Space, the area takes the pointer). Used on the
+Overview calendar's arrows (now 12 apart, so their areas don't overlap), the
+interest-period button, and search, Team and the bell.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,
@@ -345,7 +375,8 @@ Kit contents: `Button` (Primary, Secondary, Ghost, Danger, DangerGhost;
 Mini/Small/Medium; `.loading`, `.selected`, `.suffix`, `.prefix` for a mark
 in its own colors, `.wide` for a full-width button, `.rest_ink` for a
 button's ink at rest on a picture or a card; approved 2026-10-30;
-`.palette` for the signed-out screens' colors, 2026-11-25),
+`.palette` for the signed-out screens' colors, 2026-11-25; `.saved` with
+`Saved` for a form's check, `.reach` for a 44 × 44 area, P1-7b),
 `Card` (+ `face` for its shaded fill), `Stat` (`.chip`), `GlassFigure`
 (the hero's figures: `.big`, `.row` with a `FigureTone`, `.action`,
 `.body` for other content, `.compact` for the six small cards), `Badge`
@@ -357,7 +388,7 @@ another tile and ink),
 (`.spinning`, `.done`), `CountUp`, `GlassDrawer` (a full-height panel from one side in the
 drawers' glass, the window faded behind; `DrawerSide`), `NameTip` (a name with a dotted underline that explains
 itself on hover), `Glide` (slides a block to its new place
-while armed), `SavedCheck`, `Splash` (the launch splash, also after signing
+while armed), `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
 it takes no clicks, so it never blocks a button), `kit::motion` (rise, shake, pop, swing), `Segmented` (`Segmented::pick`, cells
 fit their labels), `Dropdown` + `DropdownItem` (`.danger`, `.disabled`,

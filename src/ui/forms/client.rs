@@ -18,6 +18,7 @@ use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::icon;
 use crate::ui::kit::Button;
+use crate::ui::kit::Saved;
 use crate::ui::theme::{RADIUS_CONTROL, Typeset as _, palette, space, text};
 
 /// Side of the photo preview in the form.
@@ -28,6 +29,9 @@ const PREVIEW: f32 = 72.0;
 pub type OnCreated = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 pub struct ClientForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     editing: Option<i64>,
     pub name: Entity<InputState>,
@@ -98,6 +102,7 @@ impl ClientForm {
             }));
         }
         Self {
+            done: None,
             app,
             editing: e.map(|c| c.id),
             name,
@@ -210,6 +215,9 @@ impl ClientForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         if self.saved || self.reading_photo {
             return;
         }
@@ -236,22 +244,26 @@ impl ClientForm {
         match result {
             Ok(Ok(id)) => {
                 self.saved = true;
-                window.close_dialog(cx);
-                let name = input.full_name.trim().to_string();
-                let on_created = self.on_created.clone().filter(|_| editing.is_none());
-                let _ = self.app.update(cx, |app, cx| {
-                    app.notify_success(
-                        if editing.is_some() { tr!("Saved {name}", "{name} guardado") } else { tr!("Added {name}", "{name} agregado") },
-                        window,
-                        cx,
-                    );
-                    if editing.is_none() && on_created.is_none() {
-                        app.open_saved(Route::Client(id), window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let name = input.full_name.trim().to_string();
+                    let on_created = this.on_created.clone().filter(|_| editing.is_none());
+                    let _ = this.app.update(cx, |app, cx| {
+                        app.notify_success(
+                            if editing.is_some() { tr!("Saved {name}", "{name} guardado") } else { tr!("Added {name}", "{name} agregado") },
+                            window,
+                            cx,
+                        );
+                        if editing.is_none() && on_created.is_none() {
+                            app.open_saved(Route::Client(id), window, cx);
+                        }
+                    });
+                    if let Some(f) = on_created {
+                        f(id, window, cx);
                     }
                 });
-                if let Some(f) = on_created {
-                    f(id, window, cx);
-                }
             }
             Ok(Err(msg)) => {
                 self.error = Some(msg);
@@ -350,11 +362,11 @@ impl Render for ClientForm {
             )
             .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
             .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Add client", "Agregar cliente") },
                 !self.reading_photo,
-                self.saved,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
     }

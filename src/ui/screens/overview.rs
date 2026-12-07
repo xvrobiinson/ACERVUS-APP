@@ -240,6 +240,7 @@ impl VzApp {
             .icon(IconName::Calendar)
             .kind(crate::ui::kit::ButtonKind::Ghost)
             .small()
+            .reach()
             .tooltip(Self::period_name(period))
             .rest_ink(palette(cx).figure().mute)
             .items(Period::ALL.iter().map(|x| {
@@ -875,6 +876,7 @@ impl VzApp {
                     .icon(IconName::Calendar)
                     .kind(crate::ui::kit::ButtonKind::Ghost)
                     .small()
+                    .reach()
                     .align_end()
                     .tooltip(t("Choose the period", "Elegir el período"))
                     .items(Period::ALL.iter().map(|x| {

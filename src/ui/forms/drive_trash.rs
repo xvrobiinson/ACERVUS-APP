@@ -6,7 +6,7 @@ use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::danger_footer;
+use super::sheet::danger_footer;
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::tr;
@@ -59,6 +59,7 @@ impl Render for DriveTrashForm {
         let (n, checked) = (self.ids.len(), self.checked.clone());
         let say = |s: String| div().typeset(text::BODY).text_color(p.text).child(s);
         let footer = danger_footer(
+            &p,
             "drive-trash-plain",
             &tr!("Move {n} to Drive's trash", "Mover {n} a la papelera de Drive"),
             !self.sent,

@@ -30,12 +30,11 @@ use std::cell::Cell;
 
 use chrono::NaiveDate;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::ui::kit::Button;
 use crate::ui::theme::{Palette, RADIUS_CARD, RADIUS_CONTROL, Typeset as _, space, text};
 use date_field::DateField;
 
@@ -105,58 +104,14 @@ pub fn date_field(date: NaiveDate, window: &mut Window, cx: &mut App) -> Entity<
     cx.new(|cx| DateField::new(date, window, cx))
 }
 
-/// Cancel, then `primary`, at the right.
-fn actions(primary: Button) -> Div {
-    h_flex()
-        .justify_end()
-        .gap(px(space::S))
-        .child(Button::new("cancel").label(t("Cancel", "Cancelar")).on_click(|_, window, cx| window.close_dialog(cx)))
-        .child(primary)
-}
-
-/// Footer with Cancel and the primary action.
-pub fn footer(
-    p: &Palette,
-    primary_label: &str,
-    enabled: bool,
-    busy: bool,
-    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    footer_with(p, div(), primary_label, enabled, busy, on_primary)
-}
-
-/// `footer` with a secondary action on the left, such as "Restore".
-pub fn footer_with(
-    p: &Palette,
-    left: impl IntoElement,
-    primary_label: &str,
-    enabled: bool,
-    busy: bool,
-    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    h_flex()
-        .justify_between()
-        .items_center()
-        .gap(px(space::S))
-        .pt(px(space::XL))
-        .mt(px(space::S))
-        .border_t_1()
-        .border_color(p.rule)
-        .child(left)
-        .child(actions(
-            Button::new("submit").primary().label(primary_label.to_string()).loading(busy).disabled(!enabled).on_click(on_primary),
-        ))
-}
-
-/// Footer of a confirmation that destroys or removes something: Cancel and
-/// a danger button.
-pub fn danger_footer(
-    id: &'static str,
-    label: &str,
-    enabled: bool,
-    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    actions(Button::new(id).danger().label(label.to_string()).disabled(!enabled).on_click(on_confirm)).pt(px(space::S))
+/// How a main form's Save answers once kept (P1-7b): "Saved here" while
+/// this PC is offline and the change waits to be sent, else "Saved".
+pub(crate) fn saved_answer(app: &WeakEntity<crate::app::VzApp>, cx: &App) -> crate::ui::kit::Saved {
+    use crate::app::SyncStatus;
+    match app.upgrade().and_then(|a| a.read(cx).read_sync_status()) {
+        Some(SyncStatus::Offline(_)) => crate::ui::kit::Saved::Here,
+        _ => crate::ui::kit::Saved::Saved,
+    }
 }
 
 pub fn error_banner(p: &Palette, error: &Option<String>) -> Option<Div> {

@@ -22,6 +22,7 @@ use crate::services::{Snapshot, installment_state_before, loan_facts, payments_b
 use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::{Tone, kv, pill, th};
+use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::pick_rows::{Words, installment_row, loan_row};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
@@ -41,6 +42,9 @@ enum PayOption {
 pub(crate) const LAST_PAID_WITH: &str = "last_paid_with";
 
 pub struct PaymentForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     loan: Entity<SelectState<Vec<Choice>>>,
@@ -233,6 +237,7 @@ impl PaymentForm {
             }
         }));
         let mut form = Self {
+            done: None,
             app,
             snap,
             loan,
@@ -420,6 +425,9 @@ impl PaymentForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let (Some(loan_id), Some(date)) = (self.loan_id, picked_date(&self.date, cx)) else {
             cx.notify();
@@ -466,61 +474,69 @@ impl PaymentForm {
                         // Remember the choice for next time.
                         app.update_settings(|s| s.receipt_after_payment = print, window, cx);
                     }
-                    Ok((id, closed))
+                    // Undo's operation, taken now: another save during the
+                    // hold would be the app's last one by then (P1-7b).
+                    Ok((id, closed, app.last_op()))
                 }
                 Err(e) => Err(app.error_message(&e)),
             }
         });
         match result {
-            Ok(Ok((payment_id, closed))) => {
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    if editing.is_some() {
-                        app.notify_success(
-                            t(
-                                "Payment updated. The loan's payments were worked out again.",
-                                "Pago actualizado. Los pagos del préstamo se recalcularon.",
-                            ),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    let paid = app.settings().money().format(amount);
-                    let collector = app.role() == Some(crate::sync::wire::Role::Collector);
-                    let msg = if collector {
-                        tr!(
-                            "Collected {paid}. It counts once the office confirms it.",
-                            "Cobrado {paid}. Cuenta cuando la oficina lo confirme."
-                        )
-                    } else if closed {
-                        tr!("Payment of {paid} recorded. The loan is paid off.", "Pago de {paid} registrado. El préstamo quedó saldado.")
-                    } else {
-                        tr!("Payment of {paid} recorded", "Pago de {paid} registrado")
-                    };
-                    // Undo, by the change as sent to the cloud (its operation id).
-                    match app.last_op() {
-                        Some(op) => {
-                            let me = cx.entity().downgrade();
-                            let local = (!collector).then_some(payment_id);
-                            app.notify_with_action(
-                                msg,
-                                t("Undo", "Deshacer"),
-                                move |window, cx| {
-                                    let op = op.clone();
-                                    let _ = me.update(cx, |app, cx| app.undo_payment(op, local, window, cx));
-                                },
+            Ok(Ok((payment_id, closed, op))) => {
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        if editing.is_some() {
+                            app.notify_success(
+                                t(
+                                    "Payment updated. The loan's payments were worked out again.",
+                                    "Pago actualizado. Los pagos del préstamo se recalcularon.",
+                                ),
                                 window,
                                 cx,
                             );
+                            return;
                         }
-                        None => app.notify_success(msg, window, cx),
-                    }
-                    app.show_saved_check(cx);
-                    app.mark_fresh(crate::app::motion::Fresh::Payment(payment_id));
-                    if print {
-                        app.payment_receipt_after_save(payment_id, window, cx);
-                    }
+                        let paid = app.settings().money().format(amount);
+                        let collector = app.role() == Some(crate::sync::wire::Role::Collector);
+                        let msg = if collector {
+                            tr!(
+                                "Collected {paid}. It counts once the office confirms it.",
+                                "Cobrado {paid}. Cuenta cuando la oficina lo confirme."
+                            )
+                        } else if closed {
+                            tr!(
+                                "Payment of {paid} recorded. The loan is paid off.",
+                                "Pago de {paid} registrado. El préstamo quedó saldado."
+                            )
+                        } else {
+                            tr!("Payment of {paid} recorded", "Pago de {paid} registrado")
+                        };
+                        // Undo, by the change as sent to the cloud (its operation id).
+                        match op {
+                            Some(op) => {
+                                let me = cx.entity().downgrade();
+                                let local = (!collector).then_some(payment_id);
+                                app.notify_with_action(
+                                    msg,
+                                    t("Undo", "Deshacer"),
+                                    move |window, cx| {
+                                        let op = op.clone();
+                                        let _ = me.update(cx, |app, cx| app.undo_payment(op, local, window, cx));
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            None => app.notify_success(msg, window, cx),
+                        }
+                        app.mark_fresh(crate::app::motion::Fresh::Payment(payment_id));
+                        if print {
+                            app.payment_receipt_after_save(payment_id, window, cx);
+                        }
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -904,11 +920,11 @@ impl PaymentForm {
                 ))
             })
             .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
             .into_any_element()
@@ -1103,11 +1119,11 @@ impl Render for PaymentForm {
                 ))
             })
             .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(sheet::footer(
+            .child(sheet::save_footer(
                 &p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
             ))
             .into_any_element()

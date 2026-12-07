@@ -41,22 +41,88 @@ impl Changed {
             .child(form)
     }
 
-    /// The dialog's cancel check: closes at once when nothing was typed.
-    pub(crate) fn ask(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
-        self.ask_or(|_| false)
+    /// [`Self::watch`] for a main form: while its Save holds (P1-7b) the
+    /// form takes no clicks or keys, so nothing can open over it before it
+    /// closes itself (`hold_then` closes the dialog on top).
+    pub(crate) fn watch_held<F: Held + Render>(&self, form: &Entity<F>, cx: &App) -> Div {
+        let holding = form.read(cx).holding();
+        let still = form.downgrade();
+        let body = self.watch(form.clone()).relative().capture_key_down(move |_, _, cx| {
+            if still.upgrade().is_some_and(|f| f.read(cx).holding()) {
+                cx.stop_propagation();
+            }
+        });
+        if holding { body.child(div().absolute().inset_0().occlude()) } else { body }
     }
 
-    /// The same, where a choice in a picker counts as typing too (item 6):
-    /// `chose` says whether one was made.
-    pub(crate) fn ask_or(&self, chose: impl Fn(&App) -> bool + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
+    /// The dialog's cancel check: closes at once when nothing was typed.
+    pub(crate) fn ask(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
         let typed = self.0.clone();
         move |_, window, cx| {
-            if !typed.get() && !chose(cx) {
+            if !typed.get() {
                 return true;
             }
             ask_discard(window, cx);
             false
         }
+    }
+
+    /// The same for a main form ([`Held`]): a choice in a picker counts as
+    /// typing too (item 6), and while its Save shows "Saved" Escape and
+    /// Close wait, since the form closes by itself (P1-7b).
+    pub(crate) fn ask_form<F: Held + 'static>(&self, form: &Entity<F>) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
+        let (typed, form) = (self.0.clone(), form.clone());
+        move |_, window, cx| {
+            let f = form.read(cx);
+            if f.holding() {
+                return false;
+            }
+            if !typed.get() && !f.chose() {
+                return true;
+            }
+            ask_discard(window, cx);
+            false
+        }
+    }
+}
+
+/// What a main form's cancel check reads (see [`Changed::ask_form`]).
+pub(crate) trait Held {
+    /// Its save was kept and the button says so.
+    fn holding(&self) -> bool;
+    /// Something was chosen in a picker.
+    fn chose(&self) -> bool {
+        false
+    }
+}
+
+macro_rules! held_impl {
+    ($($t:ty),*) => {$(
+        impl Held for $t {
+            fn holding(&self) -> bool {
+                self.done.is_some()
+            }
+        }
+    )*};
+}
+
+held_impl!(ClientForm, CapitalForm, EntryForm, AdjustForm);
+
+impl Held for LoanForm {
+    fn holding(&self) -> bool {
+        self.done.is_some()
+    }
+    fn chose(&self) -> bool {
+        self.chose
+    }
+}
+
+impl Held for PaymentForm {
+    fn holding(&self) -> bool {
+        self.done.is_some()
+    }
+    fn chose(&self) -> bool {
+        self.chose
     }
 }
 
@@ -236,9 +302,9 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, title, 560., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(dialog_form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&dialog_form, cx), &p))
                 .on_ok(confirm(&dialog_form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_form(&dialog_form))
         });
         form
     }
@@ -279,9 +345,9 @@ impl VzApp {
             let p = palette(cx);
             let chose = dialog_form.clone();
             crate::ui::forms::sheet::frame_wide(dialog, title.clone(), 1120., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(dialog_form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&dialog_form, cx), &p))
                 .on_ok(confirm(&dialog_form))
-                .on_cancel(changed.ask_or(move |cx| chose.read(cx).chose))
+                .on_cancel(changed.ask_form(&chose))
         });
         form
     }
@@ -321,9 +387,9 @@ impl VzApp {
             let p = palette(cx);
             let chose = form.clone();
             crate::ui::forms::sheet::frame(dialog, title, 600., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask_or(move |cx| chose.read(cx).chose))
+                .on_cancel(changed.ask_form(&chose))
         });
         opened
     }
@@ -354,9 +420,9 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, t("Add capital", "Agregar capital"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_form(&form))
         });
     }
 
@@ -381,9 +447,9 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, title, 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_form(&form))
         });
     }
 
@@ -402,9 +468,9 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, title, 560., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_form(&form))
         });
     }
 
@@ -420,9 +486,9 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
             crate::ui::forms::sheet::frame(dialog, t("Adjust balances", "Ajustar saldos"), 600., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_form(&form))
         });
     }
 
@@ -798,7 +864,11 @@ impl VzApp {
             if let Some(handle) = form.read(cx).first_input().map(|i| i.focus_handle(cx)) {
                 focus_once(&first, &handle, window, cx);
             }
-            dialog.title(form.read(cx).title()).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
+            // The sheet look, like every other form (P1-7b, pick 5A).
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog, form.read(cx).title(), 520., &p)
+                .child(crate::ui::forms::sheet::body(form.clone(), &p))
+                .on_ok(confirm(&form))
         });
     }
 
@@ -822,8 +892,11 @@ impl VzApp {
         };
         let app = cx.entity().downgrade();
         let form = cx.new(|_| DriveTrashForm::new(app, ids, checked, kind));
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog.entrance(DialogEntrance::FadeSlide).title(title).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let p = palette(cx);
+            crate::ui::forms::sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 520., &p)
+                .child(crate::ui::forms::sheet::body(form.clone(), &p))
+                .on_ok(confirm(&form))
         });
     }
 
@@ -835,11 +908,10 @@ impl VzApp {
         window.open_dialog(cx, move |dialog, window, cx| {
             let handle = form.read(cx).typed.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            dialog
-                .entrance(DialogEntrance::FadeSlide)
-                .title(t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia"))
-                .w(px(520.))
-                .child(form.clone())
+            let p = palette(cx);
+            let title = t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia");
+            crate::ui::forms::sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 520., &p)
+                .child(crate::ui::forms::sheet::body(form.clone(), &p))
                 .on_ok(confirm(&form))
         });
     }
@@ -1190,7 +1262,7 @@ mod tests {
     }
 
     /// P1-7a: a choice in Record payment's pickers counts as typing, so
-    /// Escape then asks before throwing it away (`ask_or`).
+    /// Escape then asks before throwing it away (`ask_form`).
     #[gpui::test]
     fn a_payment_choice_keeps_the_form_open_until_discarded(cx: &mut TestAppContext) {
         let (app, cx) = test_app(cx, Store::in_memory());
@@ -1209,6 +1281,27 @@ mod tests {
             window.close_dialog(cx);
             window.close_dialog(cx);
         });
+    }
+
+    /// P1-7b (U2): a kept save shows on its button for a moment while the
+    /// form stays open; Escape waits (no question), then the form closes by
+    /// itself and the message follows.
+    #[gpui::test]
+    fn a_saved_form_holds_then_closes_by_itself(cx: &mut TestAppContext) {
+        let (app, cx) = test_app(cx, Store::in_memory());
+        cx.update(|window, cx| app.update(cx, |a, cx| a.open_capital_form(CapitalKind::Contribution, window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("5 0 0 enter");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the button shows Saved first");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        let said = |cx: &mut VisualTestContext| app.read_with(cx, |a, _| a.toasts.borrow().shown.len());
+        assert_eq!(said(cx), 0, "the message waits for the form to close");
+        cx.executor().advance_clock(crate::ui::kit::Saved::pause(false) + std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "closed by itself, with no question left open");
+        assert_eq!(said(cx), 1);
     }
 
     /// Q17: with no cloud business open, a cloud-linked backup is refused

@@ -211,8 +211,13 @@ impl VzApp {
                             .border_color(p.ground),
                     )
                 })
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(|this, _, w, cx| this.open_team_drawer(w, cx)))
+                // A 44px area to click around the 36px circle (P1-7, 6A).
+                .child(
+                    crate::ui::kit::interact::reach("team-head-reach", 36., 36.)
+                        .cursor_pointer()
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        .on_click(cx.listener(|this, _, w, cx| this.open_team_drawer(w, cx))),
+                )
                 .into_any_element(),
         )
     }

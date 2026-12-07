@@ -410,7 +410,7 @@ impl VzApp {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(p.overlay)
+            .bg(p.glass().fade)
             .flex()
             .justify_center()
             .items_start()
