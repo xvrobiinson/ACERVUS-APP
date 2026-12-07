@@ -553,6 +553,8 @@ impl VzApp {
                         | "settings-receipt-parts"
                         | "settings-lending"
                         | "settings-whatsapp"
+                        | "settings-appearance"
+                        | "settings-language"
                         | "settings-about"
                         | "settings-privacy"
                         | "settings-keyboard" => {
@@ -567,6 +569,7 @@ impl VzApp {
                                 "settings-lending" => (SettingsPanel::Lending, None),
                                 "settings-whatsapp" => (SettingsPanel::Receipts, None),
                                 "settings-appearance" => (SettingsPanel::Appearance, None),
+                                "settings-language" => (SettingsPanel::Language, None),
                                 "settings-about" => (SettingsPanel::About, None),
                                 "settings-privacy" => (SettingsPanel::Privacy, None),
                                 "settings-keyboard" => (SettingsPanel::Keyboard, None),

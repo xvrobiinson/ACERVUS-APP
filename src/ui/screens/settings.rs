@@ -10,8 +10,8 @@ use gpui_kit::*;
 use crate::app::{CompanyField, VzApp};
 use crate::domain::loans::{Frequency, RATE_PRESETS};
 use crate::domain::money::{NumberStyle, Rate};
-use crate::i18n::{Lang, t};
-use crate::services::settings::{PRIVACY_MINUTES, Paper, ReceiptFormat, ReceiptShow};
+use crate::i18n::t;
+use crate::services::settings::{Paper, ReceiptFormat, ReceiptShow};
 use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{icon, kbd, sel};
@@ -48,6 +48,8 @@ pub(crate) enum SettingsPanel {
     Team,
     /// Was the card on top of the page; a row like the web's since P1-3a.
     Appearance,
+    /// This PC's language, one tap each (the web's `LanguageCard`, P1-3b).
+    Language,
     Formats,
     Lending,
     Data,
@@ -65,7 +67,8 @@ impl SettingsPanel {
             Self::Receipts => t("Receipts and messages", "Recibos y mensajes"),
             Self::Team => t("Team", "Equipo"),
             Self::Appearance => t("Appearance", "Apariencia"),
-            Self::Formats => t("Language and formats", "Idioma y formatos"),
+            Self::Language => t("Language", "Idioma"),
+            Self::Formats => t("Currency and formats", "Moneda y formatos"),
             Self::Lending => t("Lending defaults", "Valores de préstamos"),
             Self::Data => t("Data and backups", "Datos y copias"),
             Self::Privacy => t("Privacy", "Privacidad"),
@@ -88,7 +91,8 @@ impl SettingsPanel {
             ),
             Self::Team => t("People, roles, invitations and what collectors see", "Personas, roles, invitaciones y qué ven los cobradores"),
             Self::Appearance => t("Color mode, color theme and charts", "Modo de color, tema de color y gráficos"),
-            Self::Formats => t("Language, currency, numbers and dates", "Idioma, moneda, números y fechas"),
+            Self::Language => t("The language of the app on this device", "El idioma de la app en este dispositivo"),
+            Self::Formats => t("Currency, numbers and dates", "Moneda, números y fechas"),
             Self::Lending => t("Rate, payments and late fees for new loans", "Tasa, pagos y mora para préstamos nuevos"),
             Self::Data => t("Backups, Google Drive, exports, diagnostics", "Copias, Google Drive, exportar, diagnóstico"),
             Self::Privacy => t("How your data is handled", "Cómo se manejan tus datos"),
@@ -106,7 +110,8 @@ impl SettingsPanel {
             Self::Receipts => IconName::ReceiptText,
             Self::Team => IconName::UserPlus,
             Self::Appearance => IconName::Moon,
-            Self::Formats => IconName::Globe,
+            Self::Language => IconName::Globe,
+            Self::Formats => IconName::Coins,
             Self::Lending => IconName::HandCoins,
             Self::Data => IconName::DatabaseBackup,
             Self::Privacy => IconName::ShieldCheck,
@@ -498,8 +503,6 @@ impl VzApp {
         let facts = self.settings_facts().clone();
         let backups = facts.backups.clone();
 
-        let lang_opts =
-            [(Lang::En, Lang::En.label()), (Lang::Es, Lang::Es.label()), (Lang::Pap, Lang::Pap.label()), (Lang::Nl, Lang::Nl.label())];
         let number_opts: Vec<(NumberStyle, &str)> =
             [NumberStyle::CommaDot, NumberStyle::DotComma, NumberStyle::SpaceComma].iter().map(|n| (*n, n.label())).collect();
         let date_labels: Vec<(DateStyle, String)> = DateStyle::ALL.iter().map(|d| (*d, d.format(today))).collect();
@@ -742,40 +745,32 @@ impl VzApp {
                 )
             }));
 
-        let general = entry_grid(&p)
+        // The business's formats: the Owner and Admins (the row is theirs only).
+        let general = entry_grid(&p).when(manage, |d| {
+            d.child(entry_row(
+                &p,
+                t("Currency", "Moneda"),
+                Some(t("Changes the symbol shown. Amounts are never converted.", "Cambia el símbolo. Los montos nunca se convierten.")),
+                field_box(&p).child(sheet::tall(Select::new(&self.currency_select), &p)),
+            ))
             .child(entry_row(
                 &p,
-                t("Language", "Idioma"),
-                Some(t("This PC's language for the app and receipts", "El idioma de esta PC para la app y los recibos")),
-                select("lang", &lang_opts, s.language, cx, |app, v, w, cx| app.update_settings(|s| s.language = v, w, cx)),
+                t("Number format", "Formato de números"),
+                None,
+                sheet::choice_inline(
+                    Segmented::pick("numfmt", number_opts.iter().copied(), s.number_style, cx, |app, v, w, cx| {
+                        app.update_settings(|s| s.number_style = v, w, cx)
+                    }),
+                    &p,
+                ),
             ))
-            // Language is this PC's; the formats are the business's.
-            .when(!manage, |d| d.child(admins_only().col_span_full()))
-            .when(manage, |d| {
-                d.child(entry_row(
-                    &p,
-                    t("Currency", "Moneda"),
-                    Some(t("Changes the symbol shown. Amounts are never converted.", "Cambia el símbolo. Los montos nunca se convierten.")),
-                    field_box(&p).child(sheet::tall(Select::new(&self.currency_select), &p)),
-                ))
-                .child(entry_row(
-                    &p,
-                    t("Number format", "Formato de números"),
-                    None,
-                    sheet::choice_inline(
-                        Segmented::pick("numfmt", number_opts.iter().copied(), s.number_style, cx, |app, v, w, cx| {
-                            app.update_settings(|s| s.number_style = v, w, cx)
-                        }),
-                        &p,
-                    ),
-                ))
-                .child(entry_row(
-                    &p,
-                    t("Date format", "Formato de fecha"),
-                    None,
-                    select("datefmt", &date_opts, s.date_style, cx, |app, v, w, cx| app.update_settings(|s| s.date_style = v, w, cx)),
-                ))
-            });
+            .child(entry_row(
+                &p,
+                t("Date format", "Formato de fecha"),
+                None,
+                select("datefmt", &date_opts, s.date_style, cx, |app, v, w, cx| app.update_settings(|s| s.date_style = v, w, cx)),
+            ))
+        });
 
         // WhatsApp messages: each as it reads now (sample figures), and Edit.
         let whatsapp = {
@@ -1374,24 +1369,9 @@ impl VzApp {
             )));
 
         let sync = self.sync_settings(&p, cx);
-        let privacy_opts = PRIVACY_MINUTES.map(|m| (m, if m == 0 { t("Off", "No").to_string() } else { format!("{m} min") }));
+        // How the data is handled; the privacy screen itself is in Appearance (the web's place, P1-3b).
         let privacy = v_flex()
             .gap(px(space::M))
-            // The privacy screen (V2 slice 5), this PC's own.
-            .child(row(
-                &p,
-                t("Privacy screen", "Pantalla de privacidad"),
-                Some(t(
-                    "Hides the app after this long without use, and when the window is minimized. Nothing is signed out.",
-                    "Oculta la app tras este tiempo sin uso y al minimizar la ventana. No se cierra la sesión.",
-                )),
-                sheet::choice_inline(
-                    Segmented::pick("privacy-minutes", privacy_opts, s.privacy_minutes, cx, |app, v, w, cx| {
-                        app.update_settings(|s| s.privacy_minutes = v, w, cx)
-                    }),
-                    &p,
-                ),
-            ))
             .child(
                 h_flex()
                     .gap(px(space::S))
@@ -1434,9 +1414,9 @@ impl VzApp {
         // The rows in the web's groups (P1-3a), with who sees which as before.
         let panels: Vec<SettingsPanel> = super::settings_next::PANELS
             .into_iter()
-            // Lending defaults are the business's: the Owner and Admins. Everyone keeps
-            // Regional formats for this PC's language.
-            .filter(|x| manage || *x != SettingsPanel::Lending)
+            // Lending defaults and the formats are the business's: the Owner and
+            // Admins. Everyone keeps this PC's language (its own page).
+            .filter(|x| manage || !matches!(x, SettingsPanel::Lending | SettingsPanel::Formats))
             // The team lives in the cloud: only for a business this PC follows.
             .filter(|x| *x != SettingsPanel::Team || (self.can(Need::TeamCollectors) && self.is_linked()))
             .collect();
@@ -1492,6 +1472,7 @@ impl VzApp {
                         .into_any_element(),
                 },
                 SettingsPanel::Appearance => appearance.unwrap_or_else(|| div().into_any_element()),
+                SettingsPanel::Language => self.language_card(&p, cx),
                 SettingsPanel::Formats => general.into_any_element(),
                 SettingsPanel::Lending => lending.into_any_element(),
                 // Cloud sync and Google Drive first, then the PC's copies and exports.

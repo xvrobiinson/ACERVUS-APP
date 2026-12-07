@@ -146,25 +146,6 @@ pub struct FabColors {
     pub glow: Hsla,
 }
 
-/// The Emerald theme switch in one state (theme-switch.css): off is light
-/// mode, on is dark mode.
-#[derive(Clone, Copy)]
-pub struct SwitchColors {
-    pub rim: Hsla,
-    pub rim_edge: Hsla,
-    pub rim_glow: Hsla,
-    pub rim_shade: Hsla,
-    pub track_from: Hsla,
-    pub track_to: Hsla,
-    pub track_edge: Hsla,
-    pub knob_from: Hsla,
-    pub knob_to: Hsla,
-    pub knob_edge: Hsla,
-    pub knob_glow: Hsla,
-    pub knob_shade: Hsla,
-    pub star: Hsla,
-}
-
 /// The redesigned pages' own colors (client-page.css, money-page.css,
 /// portfolio-page.css): fixed greens the web keeps outside its tokens.
 #[derive(Clone, Copy)]
@@ -237,44 +218,6 @@ impl Palette {
             flow_out: self.brand_ink(),
             gain: if d { hex(0xA3E9C9) } else { hex(0x1F6B52) },
             paid_back: hex(b.m1),
-        }
-    }
-
-    /// The switch showing `on` (dark mode chosen) or off.
-    pub fn emerald_switch(on: bool) -> SwitchColors {
-        let primary = hex(0x10B981);
-        if on {
-            SwitchColors {
-                rim: hex(0x161918),
-                rim_edge: hex(0x2C3230),
-                rim_glow: hexa(0x10B981, 0.30),
-                rim_shade: hexa(0x10B981, 0.12),
-                track_from: hex(0x0E3B2B),
-                track_to: hex(0x0C0C0C),
-                track_edge: hex(0x2F6F5A),
-                knob_from: hex(0x047857),
-                knob_to: primary,
-                knob_edge: primary,
-                knob_glow: primary,
-                knob_shade: hexa(0x000000, 0.22),
-                star: hex(0xE8F5EF),
-            }
-        } else {
-            SwitchColors {
-                rim: hex(0xF8F8F5),
-                rim_edge: hex(0xC0C0C0),
-                rim_glow: hexa(0x10B981, 0.14),
-                rim_shade: hexa(0x101814, 0.08),
-                track_from: hex(0xEEF1EF),
-                track_to: hex(0xEEF1EF),
-                track_edge: hex(0xD3D8D5),
-                knob_from: hex(0xFFFFFF),
-                knob_to: hex(0xE2E6E4),
-                knob_edge: hex(0xC9CFCC),
-                knob_glow: hexa(0x10B981, 0.75),
-                knob_shade: hexa(0x101814, 0.2),
-                star: hex(0x56625D),
-            }
         }
     }
 

@@ -15,23 +15,25 @@ use gpui_kit::*;
 
 use super::next_parts::{card, page_head, tab, tabs_pill};
 use super::settings::SettingsPanel;
-use crate::app::{Route, VzApp};
+use crate::app::VzApp;
+use crate::i18n::Lang;
 use crate::i18n::t;
-use crate::services::settings::{ChartRange, ColorTheme, ThemePref};
+use crate::services::settings::{ChartRange, ColorTheme, PRIVACY_MINUTES, ThemePref};
 use crate::ui::components::{icon, sel};
-use crate::ui::kit::{Button, ThemePill};
+use crate::ui::kit::Button;
 use crate::ui::screens::role_label;
 use crate::ui::theme::{Elevation, Palette, elevation, tabular};
 
 /// Every row that opens a page, in the list's order. Who sees which is
 /// decided in `render_settings`.
-pub(crate) const PANELS: [SettingsPanel; 11] = [
+pub(crate) const PANELS: [SettingsPanel; 12] = [
     SettingsPanel::Account,
     SettingsPanel::Business,
     SettingsPanel::Receipts,
     SettingsPanel::Team,
     SettingsPanel::Lending,
     SettingsPanel::Appearance,
+    SettingsPanel::Language,
     SettingsPanel::Formats,
     SettingsPanel::Privacy,
     SettingsPanel::Keyboard,
@@ -39,12 +41,12 @@ pub(crate) const PANELS: [SettingsPanel; 11] = [
     SettingsPanel::About,
 ];
 
-/// A row of the list: a page, or Help's two that lead elsewhere.
+/// A row of the list: a page, or Help, which opens How Acervus works (with
+/// Replay the tour in it).
 #[derive(Clone, Copy, PartialEq)]
 enum Row {
     Page(SettingsPanel),
     Help,
-    Tour,
 }
 
 /// The four groups (the web's `settings-rows.ts`), Windows' rows placed in
@@ -52,12 +54,12 @@ enum Row {
 fn groups(panels: &[SettingsPanel]) -> Vec<(&'static str, Vec<Row>)> {
     use SettingsPanel as S;
     let pages = |list: &[S]| list.iter().filter(|x| panels.contains(x)).map(|&x| Row::Page(x)).collect::<Vec<_>>();
-    let mut help = vec![Row::Help, Row::Tour];
+    let mut help = vec![Row::Help];
     help.extend(pages(&[S::Data, S::About]));
     vec![
         (t("Account", "Cuenta"), pages(&[S::Account])),
         (t("Business", "Negocio"), pages(&[S::Business, S::Receipts, S::Team, S::Lending])),
-        (t("Preferences", "Preferencias"), pages(&[S::Appearance, S::Formats, S::Privacy, S::Keyboard])),
+        (t("Preferences", "Preferencias"), pages(&[S::Appearance, S::Language, S::Formats, S::Privacy, S::Keyboard])),
         (t("Help and data", "Ayuda y datos"), help),
     ]
     .into_iter()
@@ -144,6 +146,15 @@ fn group_label(p: &Palette, words: &str, first: bool) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(words.to_uppercase())
+}
+
+/// A color mode's name, as the web says it.
+fn mode_name(v: ThemePref) -> &'static str {
+    match v {
+        ThemePref::Light => t("Light", "Claro"),
+        ThemePref::Dark => t("Dark", "Oscuro"),
+        ThemePref::System => t("System", "Sistema"),
+    }
 }
 
 /// A group's card (`.st-group`): the rows on the surface, a rule between
@@ -254,12 +265,6 @@ impl VzApp {
             })),
             Row::Help => st_row(p, "set-help".into(), IconName::Info, t("How Acervus works", "Cómo funciona Acervus"), None, false, false)
                 .on_click(cx.listener(|this, _, w, cx| this.open_help(w, cx))),
-            Row::Tour => st_row(p, "set-tour".into(), IconName::Compass, t("Replay the tour", "Repetir el recorrido"), None, false, false)
-                .on_click(cx.listener(|this, _, w, cx| {
-                    this.settings_panel = None;
-                    this.navigate(Route::Overview, w, cx);
-                    this.start_tour(w, cx);
-                })),
         }
     }
 
@@ -267,11 +272,7 @@ impl VzApp {
     /// something short to say.
     fn row_value(&self, which: SettingsPanel) -> Option<String> {
         let s = self.settings();
-        let mode = match s.theme {
-            ThemePref::System => t("Auto", "Auto"),
-            ThemePref::Light => t("Light", "Claro"),
-            ThemePref::Dark => t("Dark", "Oscuro"),
-        };
+        let mode = mode_name(s.theme);
         match which {
             SettingsPanel::Account => {
                 let (name, email) = self.who();
@@ -285,7 +286,8 @@ impl VzApp {
             ),
             SettingsPanel::Lending => Some(s.default_rate.percent_label()),
             SettingsPanel::Appearance => Some(format!("{} · {mode}", s.color_theme.name())),
-            SettingsPanel::Formats => Some(crate::i18n::get().label().to_string()),
+            SettingsPanel::Language => Some(s.language.label().to_string()),
+            SettingsPanel::Formats => Some(format!("{} · {}", s.currency_code, s.number_style.label())),
             SettingsPanel::About => Some(env!("CARGO_PKG_VERSION").to_string()),
             _ => None,
         }
@@ -293,7 +295,7 @@ impl VzApp {
 
     /// The open row's page beside the list (`SettingsPane`): its name and
     /// line on top (Back on a page inside it), then its settings on a card.
-    /// Appearance is its own card already.
+    /// Appearance and Language are their own cards already.
     pub(crate) fn settings_pane(
         &self,
         p: &Palette,
@@ -325,33 +327,34 @@ impl VzApp {
                 .child(div().text_size(px(24.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                 .children(line.map(|l| div().mt(px(2.)).text_size(px(14.5)).text_color(p.muted).child(l))),
         );
-        let body = if which == SettingsPanel::Appearance { body } else { card().p(px(20.)).child(body).into_any_element() };
+        let own_card = matches!(which, SettingsPanel::Appearance | SettingsPanel::Language);
+        let body = if own_card { body } else { card().p(px(20.)).child(body).into_any_element() };
         v_flex().min_w_0().gap(px(12.)).child(head).child(body).into_any_element()
     }
 
+    /// Appearance (the web's `AppearanceCard`, P1-3b): Color mode, Color
+    /// theme, the Privacy screen and Default look; then Windows' two chart
+    /// options under Charts.
     pub(crate) fn appearance_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
-        let (theme, range, line, colors) = (s.theme, s.chart_range, s.show_interest_line, s.color_theme);
-        let dark = p.dark;
-        let switch = ThemePill::new(
-            "set-dark",
-            dark,
-            if dark { t("Switch to light", "Cambiar a claro") } else { t("Switch to dark", "Cambiar a oscuro") },
-            cx.listener(move |this, _, w, cx| {
-                this.update_settings(|s| s.theme = if dark { ThemePref::Light } else { ThemePref::Dark }, w, cx)
-            }),
-        );
-        let pick = |id: &'static str, v: ThemePref, label: &str, cx: &mut Context<Self>| {
-            tab(p, id, label, None, theme == v).on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.theme = v, w, cx)))
+        let (theme, range, line, colors, minutes) = (s.theme, s.chart_range, s.show_interest_line, s.color_theme, s.privacy_minutes);
+        let pick = |id: &'static str, v: ThemePref, cx: &mut Context<Self>| {
+            tab(p, id, mode_name(v), None, theme == v)
+                .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.theme = v, w, cx)))
         };
-        let themes = tabs_pill(p)
-            .child(pick("set-theme-auto", ThemePref::System, t("Auto", "Auto"), cx))
-            .child(pick("set-theme-light", ThemePref::Light, t("Light", "Claro"), cx))
-            .child(pick("set-theme-dark", ThemePref::Dark, t("Dark", "Oscuro"), cx));
-        let palettes = h_flex().gap(px(8.)).children(
+        let modes = tabs_pill(p)
+            .child(pick("set-theme-light", ThemePref::Light, cx))
+            .child(pick("set-theme-dark", ThemePref::Dark, cx))
+            .child(pick("set-theme-auto", ThemePref::System, cx));
+        let palettes = h_flex().flex_wrap().justify_end().gap(px(8.)).children(
             ColorTheme::ALL
                 .map(|c| theme_option(p, c, c == colors).on_click(cx.listener(move |this, _, w, cx| this.set_color_theme(c, w, cx)))),
         );
+        let privacy = tabs_pill(p).children(PRIVACY_MINUTES.iter().map(|&m| {
+            let label = if m == 0 { t("Off", "No").to_string() } else { format!("{m} min") };
+            tab(p, SharedString::from(format!("privacy-minutes-{m}")), &label, None, minutes == m)
+                .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.privacy_minutes = m, w, cx)))
+        }));
         let reset = Button::new("set-look-reset")
             .small()
             .label(t("Reset", "Restablecer"))
@@ -368,41 +371,84 @@ impl VzApp {
             let v = *checked;
             this.update_settings(|s| s.show_interest_line = v, w, cx)
         }));
+        v_flex()
+            .gap(px(14.))
+            .child(
+                card()
+                    .child(card_title(p, t("Appearance", "Apariencia")))
+                    .child(set_row(
+                        p,
+                        true,
+                        t("Color mode", "Modo de color"),
+                        Some(t(
+                            "Light, dark, or the same as your phone or computer",
+                            "Claro, oscuro o igual que tu teléfono o computadora",
+                        )),
+                        modes,
+                    ))
+                    .child(set_row(
+                        p,
+                        false,
+                        t("Color theme", "Tema de color"),
+                        Some(t(
+                            "Midnight is Acervus's own; Emerald and Graphite are yours to pick",
+                            "Midnight es el de Acervus; Emerald y Graphite son para elegir",
+                        )),
+                        palettes,
+                    ))
+                    .child(set_row(
+                        p,
+                        false,
+                        t("Privacy screen", "Pantalla de privacidad"),
+                        Some(t(
+                            "Hides the app after this long without use, and when the window is minimized. Nothing is signed out.",
+                            "Oculta la app tras este tiempo sin uso y al minimizar la ventana. No se cierra la sesión.",
+                        )),
+                        privacy,
+                    ))
+                    .child(set_row(
+                        p,
+                        false,
+                        t("Default look", "Aspecto por defecto"),
+                        Some(t("Midnight, following Windows", "Midnight, siguiendo a Windows")),
+                        reset,
+                    )),
+            )
+            .child(
+                card()
+                    .child(card_title(p, t("Charts", "Gráficos")))
+                    .child(set_row(p, true, t("Default chart range", "Rango del gráfico"), None, ranges))
+                    .child(set_row(
+                        p,
+                        false,
+                        t("Show capital invested line", "Mostrar línea de capital invertido"),
+                        Some(t("A dashed reference line on portfolio charts", "Una línea punteada de referencia en los gráficos")),
+                        capital,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Language (the web's `LanguageCard`): one tap changes this PC's
+    /// language; the chosen one has a tick.
+    pub(crate) fn language_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let now = self.settings().language;
+        let hover = p.hover;
+        let rule = p.rule;
         card()
-            .child(card_title(p, t("Appearance", "Apariencia")))
-            .child(set_row(
-                p,
-                true,
-                t("Dark mode", "Modo oscuro"),
-                Some(t("Changes the look on this PC only", "Cambia el aspecto solo en esta PC")),
-                switch,
-            ))
-            .child(set_row(p, false, t("Color mode", "Modo de color"), Some(t("Auto follows Windows", "Auto sigue a Windows")), themes))
-            .child(set_row(
-                p,
-                false,
-                t("Color theme", "Tema de color"),
-                Some(t(
-                    "Midnight is Acervus's own; Emerald and Graphite are yours to pick",
-                    "Midnight es el de Acervus; Emerald y Graphite son para elegir",
-                )),
-                palettes,
-            ))
-            .child(set_row(p, false, t("Default chart range", "Rango del gráfico"), None, ranges))
-            .child(set_row(
-                p,
-                false,
-                t("Show capital invested line", "Mostrar línea de capital invertido"),
-                Some(t("A dashed reference line on portfolio charts", "Una línea punteada de referencia en los gráficos")),
-                capital,
-            ))
-            .child(set_row(
-                p,
-                false,
-                t("Default look", "Aspecto por defecto"),
-                Some(t("Midnight, following Windows", "Midnight, siguiendo a Windows")),
-                reset,
-            ))
+            .children([Lang::En, Lang::Es, Lang::Pap, Lang::Nl].into_iter().enumerate().map(|(i, lang)| {
+                h_flex()
+                    .id(SharedString::from(format!("set-lang-{}", lang.key())))
+                    .justify_between()
+                    .min_h(px(52.))
+                    .px(px(20.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .when(i > 0, |d| d.border_t_1().border_color(rule))
+                    .child(div().text_size(px(15.)).text_color(p.text).child(lang.label()))
+                    .when(lang == now, |d| d.child(icon(IconName::Check, p.accent_text, 18.)))
+                    .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.language = lang, w, cx)))
+            }))
             .into_any_element()
     }
 
@@ -522,7 +568,7 @@ mod tests {
             .into_iter()
             .filter(|x| !matches!(x, SettingsPanel::Business | SettingsPanel::Receipts | SettingsPanel::Team | SettingsPanel::Lending))
             .collect();
-        assert_eq!(names(&no_business), [("Account", 1), ("Preferences", 4), ("Help and data", 4)]);
+        assert_eq!(names(&no_business), [("Account", 1), ("Preferences", 5), ("Help and data", 3)]);
         let collector: Vec<_> = PANELS.into_iter().filter(|x| !matches!(x, SettingsPanel::Lending | SettingsPanel::Team)).collect();
         assert_eq!(names(&collector)[1], ("Business", 2));
     }
