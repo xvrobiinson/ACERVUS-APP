@@ -254,9 +254,7 @@ impl VzApp {
     }
 
     /// The button, or the open box with its results under it.
-    pub(crate) fn hero_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let h = p.hero();
+    pub(crate) fn hero_search(&mut self, h: crate::ui::theme::HeroColors, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if !self.search_open {
             return div()
                 .id("hero-search")

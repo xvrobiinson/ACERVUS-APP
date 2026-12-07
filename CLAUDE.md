@@ -121,6 +121,19 @@ the rail's ring (`Motion::rail_mark`), else fades. Its timing is
 effects off it shows still and fades in 250 ms. The sign-in screen and the business welcome show one solid card
 on a wash (below).
 
+Overview look (Visual Evolution P1-5, 2026-12-07, the owner's picks 1A 2A
+3A): the six figures have their lines again under the amount, as on the
+web (gain on what was invested, share of the portfolio, loans out,
+expenses, earned vs the period before, loans behind; `Caption`, arrows
+`ArrowUpRight`/`ArrowDownRight`); their names are dotted (`kit::NameTip`)
+with what each means on hover, no "i". Settings › Appearance has "Welcome
+card: Light / Colored", this PC's `welcome_colored` (off by default, not
+sent to the cloud): colored, the Overview's top card takes the theme's deep
+colour (`Palette::welcome_card`, `WelcomeCard`; its tools take those
+colours through `head_tools(h)`). The Overview's layout still stays on this
+PC; syncing it with the account waits until the web's `userPrefs.overview`
+is live.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,
@@ -162,7 +175,8 @@ at the end of `src/clean.css`, with its screens fading instead of sliding.
 Usability round (2026-11-10, the owner approved all 14 review items and a
 welcome tour; both apps): status words explain themselves (`DisplayStatus::hint`,
 a tooltip on the loan page, a line for defaulted or restructured loans); the
-six cards have an "i" with what each means (`six_hint`); the payment form
+six cards' names say what each means under the pointer (`six_hint`;
+a dotted underline, `kit::NameTip`, since Visual Evolution P1-5); the payment form
 starts with oldest first and says in plain words what the amount pays
 (`covers_line`), the other ways under "Apply it another way", the charge
 under "+ Add a charge"; the loan form says the loan in one sentence
@@ -308,7 +322,8 @@ corner), `Logo` (the mark, `.edge` on dark backgrounds, `.colors` for
 another tile and ink),
 `StatCards` (`.lifting` lifts cards under the pointer, `.keys`, `.frame`,
 `.glide`), `ListRow` (`.muted`, `.boxed`, `.rise(i)`, `.fresh`), `Chip`
-(`.spinning`, `.done`), `CountUp`, `Glide` (slides a block to its new place
+(`.spinning`, `.done`), `CountUp`, `NameTip` (a name with a dotted underline that explains
+itself on hover), `Glide` (slides a block to its new place
 while armed), `SavedCheck`, `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
 it takes no clicks, so it never blocks a button), `kit::motion` (rise, shake, pop, swing), `Segmented` (`Segmented::pick`, cells

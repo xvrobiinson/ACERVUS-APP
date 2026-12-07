@@ -333,11 +333,18 @@ impl VzApp {
     }
 
     /// Appearance (the web's `AppearanceCard`, P1-3b): Color mode, Color
-    /// theme, the Privacy screen and Default look; then Windows' two chart
-    /// options under Charts.
+    /// theme, the Welcome card (P1-5), the Privacy screen and Default look;
+    /// then Windows' two chart options under Charts.
     pub(crate) fn appearance_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let s = self.settings();
         let (theme, range, line, colors, minutes) = (s.theme, s.chart_range, s.show_interest_line, s.color_theme, s.privacy_minutes);
+        let colored = s.welcome_colored;
+        let welcome = tabs_pill(p).children([(false, t("Light (default)", "Clara (por defecto)")), (true, t("Colored", "De color"))].map(
+            |(v, label)| {
+                tab(p, if v { "set-welcome-colored" } else { "set-welcome-light" }, label, None, colored == v)
+                    .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.welcome_colored = v, w, cx)))
+            },
+        ));
         let pick = |id: &'static str, v: ThemePref, cx: &mut Context<Self>| {
             tab(p, id, mode_name(v), None, theme == v)
                 .on_click(cx.listener(move |this, _, w, cx| this.update_settings(|s| s.theme = v, w, cx)))
@@ -358,10 +365,17 @@ impl VzApp {
         let reset = Button::new("set-look-reset")
             .small()
             .label(t("Reset", "Restablecer"))
-            .disabled(colors == ColorTheme::Midnight && theme == ThemePref::System)
+            .disabled(colors == ColorTheme::Midnight && theme == ThemePref::System && !colored)
             .on_click(cx.listener(|this, _, w, cx| {
                 this.set_color_theme(ColorTheme::Midnight, w, cx);
-                this.update_settings(|s| s.theme = ThemePref::System, w, cx);
+                this.update_settings(
+                    |s| {
+                        s.theme = ThemePref::System;
+                        s.welcome_colored = false;
+                    },
+                    w,
+                    cx,
+                );
             }));
         let ranges = tabs_pill(p).children(ChartRange::ALL.iter().map(|&r| {
             tab(p, SharedString::from(format!("set-range-{}", r.label())), r.label(), None, range == r)
@@ -399,6 +413,16 @@ impl VzApp {
                     .child(set_row(
                         p,
                         false,
+                        t("Welcome card", "Tarjeta de bienvenida"),
+                        Some(t(
+                            "The Overview's top card: light, or colored in your theme's deep color",
+                            "La tarjeta de arriba del Resumen: clara, o del color profundo de tu tema",
+                        )),
+                        welcome,
+                    ))
+                    .child(set_row(
+                        p,
+                        false,
                         t("Privacy screen", "Pantalla de privacidad"),
                         Some(t(
                             "Hides the app after this long without use, and when the window is minimized. Nothing is signed out.",
@@ -410,7 +434,10 @@ impl VzApp {
                         p,
                         false,
                         t("Default look", "Aspecto por defecto"),
-                        Some(t("Midnight, following Windows", "Midnight, siguiendo a Windows")),
+                        Some(t(
+                            "Midnight, following Windows, with a light welcome card",
+                            "Midnight, siguiendo a Windows, con tarjeta de bienvenida clara",
+                        )),
                         reset,
                     )),
             )

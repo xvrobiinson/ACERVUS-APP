@@ -88,8 +88,10 @@ gpui_kit::assets::icon_assets!(
         LogOut,
         // Settings › About: Copy email.
         Copy,
-        // A clickable card's arrow (2026-11-11).
+        // A clickable card's arrow (2026-11-11), and a figure that went up.
         ArrowUpRight,
+        // A figure that went down (Visual Evolution P1-5).
+        ArrowDownRight,
         // The date field's title, which opens the years (2026-11-11).
         ChevronDown,
         // The Team section: which device someone is on (2026-11-11).

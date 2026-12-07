@@ -11,7 +11,7 @@ use crate::services::settings::{ColorTheme, ThemePref};
 mod frame;
 mod web;
 
-pub use frame::{BootColors, FabColors, HeadColors, PageColors, SettingsSelected, SideColors};
+pub use frame::{BootColors, FabColors, HeadColors, PageColors, SettingsSelected, SideColors, WelcomeCard};
 pub use web::PressColors;
 
 #[derive(Clone, Copy, Debug)]

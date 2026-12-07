@@ -168,9 +168,7 @@ impl VzApp {
     }
 
     /// The bell: messages from the business, with a blue count of new ones.
-    pub(crate) fn bell_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = palette(cx);
-        let h = p.hero();
+    pub(crate) fn bell_button(&self, h: crate::ui::theme::HeroColors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let unread = self.unread_messages();
         self.is_linked().then(|| {
             let tip =

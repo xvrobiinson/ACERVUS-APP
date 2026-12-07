@@ -86,7 +86,8 @@ impl VzApp {
         let pad = hpad(viewport);
         let overview = self.route == Route::Overview;
         let tools = (!overview).then(|| {
-            h_flex().absolute().top(px(PAGE_TOP)).right(px(pad)).gap(px(8.)).children(self.head_tools(window, cx)).into_any_element()
+            let h = palette(cx).hero();
+            h_flex().absolute().top(px(PAGE_TOP)).right(px(pad)).gap(px(8.)).children(self.head_tools(h, window, cx)).into_any_element()
         });
         let covering = self.motion.covering;
         let section = self.route.section();
@@ -202,11 +203,11 @@ impl VzApp {
     }
 
     /// Search, Team and the bell: round buttons (on the Overview's header
-    /// card, and above every other screen).
-    pub(crate) fn head_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut tools = vec![self.hero_search(window, cx)];
-        tools.extend(self.team_button(window, cx));
-        tools.extend(self.bell_button(cx));
+    /// card, and above every other screen), in `h`'s colours.
+    pub(crate) fn head_tools(&mut self, h: crate::ui::theme::HeroColors, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut tools = vec![self.hero_search(h, window, cx)];
+        tools.extend(self.team_button(h, window, cx));
+        tools.extend(self.bell_button(h, cx));
         tools
     }
 

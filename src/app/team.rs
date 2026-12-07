@@ -172,11 +172,15 @@ impl VzApp {
     }
 
     /// The people button by the bell: opens the Team drawer.
-    pub(crate) fn team_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn team_button(
+        &mut self,
+        h: crate::ui::theme::HeroColors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let list = self.team_list()?;
         self.team_photos(&list, window, cx);
         let p = palette(cx);
-        let h = p.hero();
         let n = online_count(&list);
         let tip = tr!("Team, {n} online", "Equipo, {n} en línea");
         Some(

@@ -22,7 +22,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, sel};
 use crate::ui::kit::{Card, Glide, tour_mark};
-use crate::ui::theme::{Elevation, Palette, Typeset as _, elevation, font, palette, tabular, text};
+use crate::ui::theme::{Elevation, Palette, Typeset as _, WelcomeCard, elevation, font, palette, tabular, text};
 use crate::ui::web_icon::web_icon;
 
 /// How long each status line stays before the next fades in (status-rotator.tsx).
@@ -395,6 +395,8 @@ impl VzApp {
     fn head_card(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
         let hc = p.head();
+        // Light, or colored in the theme's deep colour (Settings › Appearance).
+        let wc = p.welcome_card(self.settings().welcome_colored);
         let s = self.summary_now();
         let (title, switchable, menu) = self.brand_switcher(cx);
         let letters: String = title.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
@@ -414,14 +416,20 @@ impl VzApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(linear_gradient(160., linear_color_stop(hc.seal_from, 0.), linear_color_stop(hc.seal_to, 1.)))
+                .map(|d| match wc.glass_seal {
+                    // On the colored card the seal is a soft white glass.
+                    Some((from, to, edge)) => {
+                        d.bg(linear_gradient(160., linear_color_stop(from, 0.), linear_color_stop(to, 1.))).border_1().border_color(edge)
+                    }
+                    None => d.bg(linear_gradient(160., linear_color_stop(hc.seal_from, 0.), linear_color_stop(hc.seal_to, 1.))),
+                })
                 .text_size(px(22.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hc.seal_ink)
                 .child(letters),
         };
         // The switch: a small round button centered under the seal.
-        let tint = p.text;
+        let tint = wc.text;
         let switch = switchable.then(|| {
             div()
                 .relative()
@@ -434,7 +442,7 @@ impl VzApp {
                         .cursor_pointer()
                         .bg(tint.opacity(if self.brand_open { 0.18 } else { 0.10 }))
                         .hover(move |s| s.bg(tint.opacity(0.18)))
-                        .child(web_icon("swap", p.text.opacity(0.7), 14.))
+                        .child(web_icon("swap", wc.text.opacity(0.7), 14.))
                         .tooltip(|w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(t("Switch business", "Cambiar de negocio")).build(w, cx)
                         })
@@ -449,24 +457,27 @@ impl VzApp {
 
         let (name, _) = self.who();
         let first = name.split_whitespace().next().unwrap_or_default().to_string();
-        let hello =
-            h_flex().items_end().mb(px(4.)).text_size(px(15.)).line_height(px(20.)).text_color(p.muted).child(crate::app::greeting()).when(
-                !first.is_empty(),
-                |d| {
-                    d.child(", ").child(div().font_family(font::SERIF).italic().text_size(px(17.)).text_color(hc.name).child(first.clone()))
-                },
-            );
+        let hello = h_flex()
+            .items_end()
+            .mb(px(4.))
+            .text_size(px(15.))
+            .line_height(px(20.))
+            .text_color(wc.muted)
+            .child(crate::app::greeting())
+            .when(!first.is_empty(), |d| {
+                d.child(", ").child(div().font_family(font::SERIF).italic().text_size(px(17.)).text_color(wc.name).child(first.clone()))
+            });
         let late = s.overdue_loans;
         let sub = h_flex()
             .flex_wrap()
             .gap(px(4.))
             .text_size(px(13.5))
             .line_height(px(19.))
-            .text_color(p.muted)
+            .text_color(wc.muted)
             .map(|d| {
                 if late > 0 {
                     let n = if late == 1 { t("1 loan", "1 préstamo").to_string() } else { tr!("{late} loans", "{late} préstamos") };
-                    d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(n)).child(if late == 1 {
+                    d.child(div().font_weight(FontWeight::SEMIBOLD).text_color(wc.text).child(n)).child(if late == 1 {
                         t("needs attention today", "requiere atención hoy")
                     } else {
                         t("need attention today", "requieren atención hoy")
@@ -489,12 +500,15 @@ impl VzApp {
                     .text_size(px(34.))
                     .line_height(px(37.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text)
+                    .text_color(wc.text)
                     .child(sel(title)),
             )
             .child(sub);
-        let tools = h_flex().relative().gap(px(8.)).children(self.head_tools(window, cx)).child(tour_mark("right", &self.tour_targets));
-        let status = self.status_rotator(&p, window, cx);
+        let on_card =
+            crate::ui::theme::HeroColors { ink: wc.text, glass: wc.tool, glass_edge: wc.tool_ring, glass_hover: wc.tool_hover, ..p.hero() };
+        let tools =
+            h_flex().relative().gap(px(8.)).children(self.head_tools(on_card, window, cx)).child(tour_mark("right", &self.tour_targets));
+        let status = self.status_rotator(&wc, window, cx);
         let right = v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(tools).child(status);
 
         // Flat, the page's surface, like the web's `.ov-head.light`.
@@ -503,7 +517,7 @@ impl VzApp {
             .h_full()
             .rounded(px(24.))
             .overflow_hidden()
-            .bg(p.surface)
+            .bg(linear_gradient(120., linear_color_stop(wc.ground.0, 0.), linear_color_stop(wc.ground.1, 1.)))
             .shadow(elevation(&p, Elevation::Raised))
             .child(
                 h_flex()
@@ -523,13 +537,13 @@ impl VzApp {
 
     /// Open loans, what falls due this week and the sync, one at a time
     /// (all three, still, under less motion).
-    fn status_rotator(&self, p: &Palette, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn status_rotator(&self, wc: &WelcomeCard, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let items = self.status_items();
-        let hc = p.head();
-        let (muted, text_c, neg, neg_tint, tool, ring, ok) = (p.muted, p.text, p.negative, p.negative_tint, hc.tool, hc.tool_ring, hc.ok);
+        let (muted, text_c, neg, neg_tint, neg_ring, tool, ring, ok) =
+            (wc.muted, wc.text, wc.crit_ink, wc.crit_fill, wc.crit_ring, wc.tool, wc.tool_ring, wc.ok);
         let item = move |it: &Status| {
             let (fill, ink, edge) = match it.tone {
-                Some(false) => (neg_tint, neg, None),
+                Some(false) => (neg_tint, neg, neg_ring),
                 Some(true) => (tool, ok, Some(ring)),
                 None => (tool, text_c, Some(ring)),
             };

@@ -457,6 +457,9 @@ pub struct Settings {
     pub clients_filter: super::list_filters::ClientsBy,
     /// The Team column folded to a strip of faces (this PC's own; 2026-11-11).
     pub team_folded: bool,
+    /// The Overview's welcome card in the theme's deep colour instead of
+    /// light (this PC's own, as the web keeps it on the device; P1-5).
+    pub welcome_colored: bool,
     /// The period Interest earned shows on the Overview (the person's,
     /// kept with their account; this is this PC's copy).
     pub interest_period: crate::domain::periods::Period,
@@ -507,6 +510,7 @@ impl Default for Settings {
             loans_filter: Default::default(),
             clients_filter: Default::default(),
             team_folded: false,
+            welcome_colored: false,
             interest_period: crate::domain::periods::Period::Month,
             hero_figures: String::new(),
             wa_sent: Vec::new(),
@@ -518,11 +522,13 @@ impl Default for Settings {
 
 impl Settings {
     /// Takes this PC's look from another business's copy (`swap_store`):
-    /// light, dark or Auto, the colour theme and the Midnight note.
+    /// light, dark or Auto, the colour theme, the Midnight note and the
+    /// welcome card's look.
     pub fn carry_look(&mut self, from: &Settings) {
         self.theme = from.theme;
         self.color_theme = from.color_theme;
         self.midnight_note = from.midnight_note;
+        self.welcome_colored = from.welcome_colored;
     }
 
     pub fn from_map(m: &HashMap<String, String>) -> Self {
@@ -584,6 +590,7 @@ impl Settings {
             loans_filter: super::list_filters::from_setting(get("filters_loans").unwrap_or_default()),
             clients_filter: super::list_filters::from_setting(get("filters_clients").unwrap_or_default()),
             team_folded: flag("team_folded", d.team_folded),
+            welcome_colored: flag("welcome_colored", d.welcome_colored),
             interest_period: get("interest_period").map(crate::domain::periods::Period::from_key).unwrap_or_default(),
             hero_figures: get("hero_figures").unwrap_or_default().to_string(),
             wa_sent: get("wa_sent").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
@@ -630,6 +637,7 @@ impl Settings {
             ("filters_loans", super::list_filters::to_setting(&self.loans_filter)),
             ("filters_clients", super::list_filters::to_setting(&self.clients_filter)),
             ("team_folded", b(self.team_folded)),
+            ("welcome_colored", b(self.welcome_colored)),
             ("interest_period", self.interest_period.key().into()),
             ("hero_figures", self.hero_figures.clone()),
             ("wa_sent", self.wa_sent.join(",")),
@@ -710,6 +718,7 @@ mod tests {
             theme: ThemePref::Dark,
             color_theme: ColorTheme::Graphite,
             midnight_note: MidnightNote::Seen,
+            welcome_colored: true,
             receipt_name: "A".into(),
             tour: "done:1".into(),
             ..Settings::default()
@@ -717,6 +726,7 @@ mod tests {
         let mut s = Settings { receipt_name: "B".into(), ..Settings::default() };
         s.carry_look(&from);
         assert_eq!((s.theme, s.color_theme, s.midnight_note), (ThemePref::Dark, ColorTheme::Graphite, MidnightNote::Seen));
+        assert!(s.welcome_colored);
         assert_eq!((s.receipt_name.as_str(), s.tour.as_str()), ("B", ""));
     }
 
@@ -733,6 +743,18 @@ mod tests {
         for n in [MidnightNote::New, MidnightNote::Seen] {
             assert_eq!(n.due(true, Midnight), (false, None));
         }
+    }
+
+    /// The welcome card's look (Visual Evolution P1-5) is saved for this PC
+    /// and read back; nothing saved is the light card.
+    #[test]
+    fn the_welcome_card_is_saved_for_this_pc_and_starts_light() {
+        for on in [true, false] {
+            let saved = Settings { welcome_colored: on, ..Settings::default() }.to_pairs();
+            let map: HashMap<String, String> = saved.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+            assert_eq!(Settings::from_map(&map).welcome_colored, on);
+        }
+        assert!(!Settings::from_map(&HashMap::new()).welcome_colored);
     }
 
     #[test]

@@ -134,6 +134,31 @@ pub struct SettingsSelected {
     pub tile_ink: Hsla,
 }
 
+/// The Overview's welcome card, light or colored (the web's `.ov-head.light`
+/// and `.ov-head.deep`, Settings › Appearance; Visual Evolution P1-5).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WelcomeCard {
+    /// Its ground, from top left to bottom right (one colour when light).
+    pub ground: (Hsla, Hsla),
+    pub text: Hsla,
+    pub muted: Hsla,
+    /// The first name after the greeting.
+    pub name: Hsla,
+    /// Round tools and status icons: fill, ring, hover.
+    pub tool: Hsla,
+    pub tool_ring: Hsla,
+    pub tool_hover: Hsla,
+    /// A good status icon.
+    pub ok: Hsla,
+    /// A status that needs you: its icon's fill, ink and ring, and its words.
+    pub crit_fill: Hsla,
+    pub crit_ink: Hsla,
+    pub crit_ring: Option<Hsla>,
+    /// The initials seal on the colored card: a soft white glass (top,
+    /// bottom, edge); `None` keeps the theme's seal.
+    pub glass_seal: Option<(Hsla, Hsla, Hsla)>,
+}
+
 /// The launch splash (the web's `#boot` in index.html, Visual Evolution
 /// P1-4b): its ground and wash, the ring and name's ink, and the light that
 /// sweeps across the name while the app is still loading.
@@ -290,6 +315,45 @@ impl Palette {
         }
     }
 
+    /// The welcome card, light (a plain card) or colored in the theme's deep
+    /// colour with light words, the same in light and dark mode.
+    pub fn welcome_card(&self, colored: bool) -> WelcomeCard {
+        let hc = self.head();
+        if !colored {
+            return WelcomeCard {
+                ground: (self.surface, self.surface),
+                text: self.text,
+                muted: self.muted,
+                name: hc.name,
+                tool: hc.tool,
+                tool_ring: hc.tool_ring,
+                tool_hover: self.hover,
+                ok: hc.ok,
+                crit_fill: self.negative_tint,
+                crit_ink: self.negative,
+                crit_ring: None,
+                glass_seal: None,
+            };
+        }
+        let b = self.brand();
+        let white = |a: f32| hexa(0xFFFFFF, a);
+        WelcomeCard {
+            // GPUI's gradient has two stops: the deep colour's ends.
+            ground: (hex(b.deep[0]), hex(b.deep[2])),
+            text: hex(0xFFFFFF),
+            muted: hex(b.soft),
+            name: hex(0xF2C6A6),
+            tool: white(0.10),
+            tool_ring: white(0.16),
+            tool_hover: white(0.18),
+            ok: hex(b.light),
+            crit_fill: hexa(0xF87171, 0.16),
+            crit_ink: hex(0xFECACA),
+            crit_ring: Some(hexa(0xF87171, 0.4)),
+            glass_seal: Some((white(0.16), white(0.04), white(0.14))),
+        }
+    }
+
     pub fn head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
@@ -403,6 +467,25 @@ mod tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn the_colored_welcome_card_reads_in_every_theme() {
+        for theme in [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite] {
+            for dark in [false, true] {
+                let p = Palette::web(theme, dark);
+                let w = p.welcome_card(true);
+                for ground in [w.ground.0, w.ground.1] {
+                    for (what, ink) in [("text", w.text), ("muted", w.muted), ("name", w.name), ("crit", w.crit_ink), ("ok", w.ok)] {
+                        assert!(contrast(ink, ground) >= 4.5, "{theme:?} dark={dark}: {what} {}", contrast(ink, ground));
+                    }
+                }
+                // Light is the plain card it always was.
+                let l = p.welcome_card(false);
+                assert_eq!((l.ground, l.text, l.glass_seal), ((p.surface, p.surface), p.text, None));
+            }
+        }
+        assert_eq!(Palette::web(ColorTheme::Midnight, false).welcome_card(true).ground, (hex(0x0C1628), hex(0x1C2E4D)));
     }
 
     #[test]

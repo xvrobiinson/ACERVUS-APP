@@ -90,7 +90,10 @@ impl SettingsPanel {
                 "Qué muestran los recibos, cuándo se abren y qué dicen los mensajes de WhatsApp",
             ),
             Self::Team => t("People, roles, invitations and what collectors see", "Personas, roles, invitaciones y qué ven los cobradores"),
-            Self::Appearance => t("Color mode, color theme and charts", "Modo de color, tema de color y gráficos"),
+            Self::Appearance => t(
+                "Color mode, color theme, the welcome card and charts",
+                "Modo de color, tema de color, la tarjeta de bienvenida y gráficos",
+            ),
             Self::Language => t("The language of the app on this device", "El idioma de la app en este dispositivo"),
             Self::Formats => t("Currency, numbers and dates", "Moneda, números y fechas"),
             Self::Lending => t("Rate, payments and late fees for new loans", "Tasa, pagos y mora para préstamos nuevos"),

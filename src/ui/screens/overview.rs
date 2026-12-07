@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,7 +16,7 @@ use crate::app::motion::Fresh;
 use crate::app::{LoanFilter, Route, VzApp};
 use crate::charts::line::{LineChart, Series};
 use crate::domain::ledger::DisplayStatus;
-use crate::domain::money::{Cents, percent_label};
+use crate::domain::money::{Cents, MoneyFormat, percent_label};
 use crate::domain::periods::{Period, interest_in};
 use crate::domain::portfolio::{CapitalKind, EntryKind, HistoryPoint, Summary};
 use crate::i18n::{count, t};
@@ -28,7 +27,7 @@ use crate::sync::wire::Need;
 use crate::tr;
 use crate::ui::components::{avatar, empty_state, icon, kbd, kv, sel};
 use crate::ui::kit::{
-    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, FigureTone, GlassFigure, Glide, ListRow, Segmented, Stat, StatCards,
+    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, FigureTone, GlassFigure, Glide, ListRow, NameTip, Segmented, Stat, StatCards,
 };
 use crate::ui::theme::{Palette, Typeset as _, Width, palette, space, tabular, text};
 use crate::utils::dates::short_month_year;
@@ -390,83 +389,111 @@ impl VzApp {
         // size that fits the card.
         let fit = |text: &str| (inner / (text.chars().count().max(1) as f32 * 0.62)).clamp(14., 22.);
         // A card (the clean look): the label with its icon at the top right,
-        // the amount, then up to two caption lines.
-        let card =
-            |id: &str, glyph: IconName, chip: (Hsla, Hsla), label: &str, value: Cents, value_color: Hsla, action: Option<AnyElement>| {
-                let size = fit(&money.format(value));
-                GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
-                    v_flex()
-                        .gap(px(10.))
-                        .child(
-                            h_flex()
-                                .gap(px(6.))
-                                .min_h(px(34.))
-                                .items_start()
-                                .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).text_color(h.mute).child(label.to_string()))
-                                .child({
-                                    let hint = six_hint(id);
-                                    div()
-                                        .id(SharedString::from(format!("six-info-{id}")))
-                                        .flex_none()
-                                        .size(px(15.))
-                                        .rounded_full()
-                                        .border_1()
-                                        .border_color(h.mute)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(9.5))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(h.mute)
-                                        .cursor_default()
-                                        .child("i")
-                                        .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
-                                })
-                                .child(div().flex_1())
-                                .children(action)
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .size(px(28.))
-                                        .rounded(px(9.))
-                                        .bg(chip.1)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icon(glyph, chip.0, 15.)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .typeset(text::FIGURE)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(size))
-                                .font_features(tabular())
-                                .whitespace_nowrap()
-                                .text_color(value_color)
-                                .child({
-                                    let money = money.clone();
-                                    CountUp::new(
-                                        SharedString::from(format!("hero-six-n-{id}-{covering}")),
-                                        if covering { 0 } else { value },
-                                        move |c| money.format(c),
-                                    )
-                                    .color(value_color)
-                                }),
-                        ),
-                )
-            };
-        // The amounts alone (owner, 2026-11-29): the lines under them made
-        // the Overview too busy; each card still opens what explains it.
-        let late = s.overdue_amount > 0;
+        // the amount, then up to two caption lines (the web's on computers,
+        // Visual Evolution P1-5).
+        let card = |id: &str,
+                    glyph: IconName,
+                    chip: (Hsla, Hsla),
+                    label: &str,
+                    value: Cents,
+                    value_color: Hsla,
+                    lines: Vec<Caption>,
+                    action: Option<AnyElement>| {
+            let size = fit(&money.format(value));
+            GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
+                v_flex()
+                    // The card grows with its lines (web: the title row two
+                    // lines tall, amounts lined up), never overlapping.
+                    .min_h(px(104.))
+                    .gap(px(10.))
+                    .child(
+                        h_flex()
+                            .gap(px(6.))
+                            .min_h(px(34.))
+                            .items_start()
+                            // The name explains the figure (no "i", as on the web).
+                            .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).child(NameTip::new(
+                                SharedString::from(format!("six-name-{id}")),
+                                label.to_string(),
+                                six_hint(id),
+                                h.mute,
+                            )))
+                            .child(div().flex_1())
+                            .children(action)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(28.))
+                                    .rounded(px(9.))
+                                    .bg(chip.1)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(glyph, chip.0, 15.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .typeset(text::FIGURE)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(size))
+                            .font_features(tabular())
+                            .whitespace_nowrap()
+                            .text_color(value_color)
+                            .child({
+                                let money = money.clone();
+                                CountUp::new(
+                                    SharedString::from(format!("hero-six-n-{id}-{covering}")),
+                                    if covering { 0 } else { value },
+                                    move |c| money.format(c),
+                                )
+                                .color(value_color)
+                            }),
+                    )
+                    .child(
+                        v_flex()
+                            // At the card's foot, with room for the arrow of a card that opens something.
+                            .flex_1()
+                            .justify_end()
+                            .pr(px(18.))
+                            .typeset(text::CAPTION)
+                            .font_features(tabular())
+                            .children(lines.into_iter().map(|c| {
+                                let (color, mark) = match c.tone {
+                                    Tone::Plain => (h.mute, None),
+                                    Tone::Up => (p.positive, Some(icon(IconName::ArrowUpRight, p.positive, 14.).into_any_element())),
+                                    Tone::Down => (p.negative, Some(icon(IconName::ArrowDownRight, p.negative, 14.).into_any_element())),
+                                    Tone::Late => {
+                                        (h.bad, Some(div().flex_none().size(px(6.)).rounded_full().bg(p.negative).into_any_element()))
+                                    }
+                                };
+                                h_flex().gap(px(4.)).text_color(color).children(mark).child(sel(c.text))
+                            })),
+                    ),
+            )
+        };
+        // The lines under the amounts (the web's on computers since
+        // 2026-11-30; Windows showed the amounts alone from 2026-11-29 until
+        // Visual Evolution P1-5).
         let pv = s.portfolio_value;
-        // Interest earned in the chosen period.
         let period = self.settings().interest_period;
         let paid = || self.snap.payments.iter().filter(|x| x.reversed_at.is_none()).map(|x| (x.paid_on, x.interest));
-        let earned = match period.spans(self.today) {
-            None => s.interest_collected,
-            Some((now, _)) => interest_in(paid(), now),
+        let in_period = period.spans(self.today).map(|(now, before)| (interest_in(paid(), now), interest_in(paid(), before)));
+        let earned = in_period.map_or(s.interest_collected, |(now, _)| now);
+        let facts = SixFacts {
+            gain: s.gain(),
+            invested: s.net_invested(),
+            available_capital: s.available_capital,
+            portfolio_value: pv,
+            active_loans: s.active_loans,
+            expenses: s.expenses(),
+            earned: in_period,
+            period,
+            overdue_amount: s.overdue_amount,
+            overdue_loans: s.overdue_loans,
         };
+        let [portfolio_lines, cash_lines, lent_lines, interest_lines, earned_lines, overdue_lines] = six_lines(&facts, &money);
+        let late = s.overdue_amount > 0;
         let cards = vec![
             card(
                 "portfolio",
@@ -475,6 +502,7 @@ impl VzApp {
                 t("Total portfolio value", "Valor total de la cartera"),
                 pv,
                 h.ink,
+                portfolio_lines,
                 None,
             ),
             card(
@@ -484,6 +512,7 @@ impl VzApp {
                 t("Available capital", "Capital disponible"),
                 s.available_capital,
                 h.ink,
+                cash_lines,
                 None,
             ),
             card(
@@ -493,6 +522,7 @@ impl VzApp {
                 t("Capital lent out", "Capital prestado"),
                 s.outstanding_principal,
                 h.ink,
+                lent_lines,
                 None,
             ),
             card(
@@ -502,6 +532,7 @@ impl VzApp {
                 t("Available interest", "Interés disponible"),
                 s.available_interest,
                 h.soft,
+                interest_lines,
                 None,
             ),
             card(
@@ -511,6 +542,7 @@ impl VzApp {
                 t("Interest earned", "Interés cobrado"),
                 earned,
                 h.ink,
+                earned_lines,
                 Some(self.period_pick(cx).into_any_element()),
             ),
             card(
@@ -520,6 +552,7 @@ impl VzApp {
                 t("Overdue amount", "Monto atrasado"),
                 s.overdue_amount,
                 if late { h.bad } else { h.ink },
+                overdue_lines,
                 None,
             ),
         ];
@@ -1456,6 +1489,104 @@ fn figure_link(f: HeroFig, period: Period) -> CardLink {
     }
 }
 
+/// A caption line under one of the six figures (the web's `six-sub`): its
+/// words and tone. A change gets an arrow, loans behind a red dot.
+#[derive(Debug, PartialEq)]
+struct Caption {
+    text: String,
+    tone: Tone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tone {
+    Plain,
+    Up,
+    Down,
+    Late,
+}
+
+/// What the six figures' lines are worked out from.
+struct SixFacts {
+    gain: Cents,
+    invested: Cents,
+    available_capital: Cents,
+    portfolio_value: Cents,
+    active_loans: usize,
+    expenses: Cents,
+    /// Interest earned in the chosen period and the one before it; `None`
+    /// for all time.
+    earned: Option<(Cents, Cents)>,
+    period: Period,
+    overdue_amount: Cents,
+    overdue_loans: usize,
+}
+
+/// The lines under the six figures, in the cards' order: portfolio,
+/// available capital, lent out, available interest, interest earned, overdue.
+fn six_lines(f: &SixFacts, money: &MoneyFormat) -> [Vec<Caption>; 6] {
+    let plain = |text: String| Caption { text, tone: Tone::Plain };
+    let change = |diff: Cents, text: String| Caption {
+        text,
+        tone: match diff.signum() {
+            1 => Tone::Up,
+            -1 => Tone::Down,
+            _ => Tone::Plain,
+        },
+    };
+    // "+RD$61,070.00 (+16.1%)": the percent carries the amount's sign.
+    let signed = |diff: Cents, base: Cents| {
+        let pct = percent_label(diff, base).map(|x| format!(" ({}{x})", if diff > 0 { "+" } else { "" }));
+        format!("{}{}", money.format_signed(diff), pct.unwrap_or_default())
+    };
+    // 1. Total portfolio value: the gain on what was invested.
+    let portfolio = if f.invested > 0 {
+        let inv = money.format(f.invested);
+        vec![change(f.gain, signed(f.gain, f.invested)), plain(tr!("on {inv} invested", "sobre {inv} invertido"))]
+    } else {
+        vec![plain(t("No capital recorded yet", "Aún no hay capital registrado").to_string())]
+    };
+    // 2. Available capital: its share of the portfolio.
+    let cash = match percent_label(f.available_capital, f.portfolio_value) {
+        Some(pct) if f.portfolio_value > 0 => tr!("{pct} of portfolio", "{pct} de la cartera"),
+        _ => t("Ready to lend", "Listo para prestar").to_string(),
+    };
+    // 3. Capital lent out: across how many loans.
+    let lent = {
+        let n = count(f.active_loans, "active loan", "active loans", "préstamo activo", "préstamos activos");
+        tr!("across {n}", "en {n}")
+    };
+    // 4. Available interest: what expenses took from it.
+    let interest = if f.expenses > 0 {
+        let spent = money.format(f.expenses);
+        tr!("{spent} spent in expenses", "{spent} usado en gastos")
+    } else {
+        t("Interest and fees on hand", "Interés y cargos en mano").to_string()
+    };
+    // 5. Interest earned in the chosen period, against the one before.
+    let earned = match f.earned {
+        None => vec![plain(t("Received, all time", "Cobrado en total").to_string())],
+        Some((now, before)) => {
+            let versus = match f.period {
+                Period::Day => t("vs yesterday", "vs ayer"),
+                Period::Week => t("vs last week", "vs la semana pasada"),
+                Period::Month => t("vs last month", "vs el mes pasado"),
+                _ => t("vs last year", "vs el año pasado"),
+            };
+            vec![change(now - before, signed(now - before, before)), plain(versus.to_string())]
+        }
+    };
+    // 6. Overdue amount: how many loans are behind (red, with a dot, when any).
+    let overdue = Caption {
+        text: match f.overdue_loans {
+            0 => t("Nothing past due", "Nada vencido").to_string(),
+            1 => t("1 loan behind", "1 préstamo atrasado").to_string(),
+            n => tr!("{n} loans behind", "{n} préstamos atrasados"),
+        },
+        tone: if f.overdue_amount > 0 { Tone::Late } else { Tone::Plain },
+    };
+    [portfolio, vec![plain(cash)], vec![plain(lent)], vec![plain(interest)], earned, vec![overdue]]
+}
+
 pub(crate) fn six_hint(id: &str) -> &'static str {
     match id {
         "portfolio" => t(
@@ -1505,5 +1636,77 @@ mod tests {
         assert_eq!(go(HeroFig::ExpectedInterest), CardLink::Calendar(CalendarView::Month));
         assert_eq!(go(HeroFig::DueNext7), CardLink::Calendar(CalendarView::Week));
         assert_eq!(go(HeroFig::ToConfirm), CardLink::ToConfirm);
+    }
+
+    fn facts() -> SixFacts {
+        SixFacts {
+            gain: 6_107_000,
+            invested: 38_000_000,
+            available_capital: 25_150_000,
+            portfolio_value: 44_107_000,
+            active_loans: 7,
+            expenses: 350_000,
+            earned: Some((450_000, 650_000)),
+            period: Period::Month,
+            overdue_amount: 1_017_000,
+            overdue_loans: 4,
+        }
+    }
+
+    fn lines(f: &SixFacts) -> Vec<Vec<(String, Tone)>> {
+        six_lines(f, &MoneyFormat::default()).into_iter().map(|c| c.into_iter().map(|x| (x.text, x.tone)).collect()).collect()
+    }
+
+    fn line(text: &str, tone: Tone) -> (String, Tone) {
+        (text.to_string(), tone)
+    }
+
+    /// The six figures' lines (Visual Evolution P1-5) say what the web's do.
+    #[test]
+    fn the_six_figures_lines_read_like_the_webs() {
+        assert_eq!(
+            lines(&facts()),
+            vec![
+                vec![line("+$61,070.00 (+16.1%)", Tone::Up), line("on $380,000.00 invested", Tone::Plain)],
+                vec![line("57.0% of portfolio", Tone::Plain)],
+                vec![line("across 7 active loans", Tone::Plain)],
+                vec![line("$3,500.00 spent in expenses", Tone::Plain)],
+                vec![line("\u{2212}$2,000.00 (\u{2212}30.8%)", Tone::Down), line("vs last month", Tone::Plain)],
+                vec![line("4 loans behind", Tone::Late)],
+            ]
+        );
+    }
+
+    #[test]
+    fn the_six_figures_lines_cover_the_empty_and_even_cases() {
+        let f = SixFacts {
+            gain: -50_000,
+            invested: 0,
+            available_capital: 0,
+            portfolio_value: 0,
+            active_loans: 1,
+            expenses: 0,
+            earned: Some((10_000, 10_000)),
+            period: Period::Week,
+            overdue_amount: 0,
+            overdue_loans: 0,
+        };
+        let l = lines(&f);
+        assert_eq!(l[0], vec![line("No capital recorded yet", Tone::Plain)]);
+        assert_eq!(l[1], vec![line("Ready to lend", Tone::Plain)]);
+        assert_eq!(l[2], vec![line("across 1 active loan", Tone::Plain)]);
+        assert_eq!(l[3], vec![line("Interest and fees on hand", Tone::Plain)]);
+        // The same as before: no arrow, no sign.
+        assert_eq!(l[4], vec![line("$0.00 (0.0%)", Tone::Plain), line("vs last week", Tone::Plain)]);
+        assert_eq!(l[5], vec![line("Nothing past due", Tone::Plain)]);
+        // A loss on what was invested; nothing earned the period before (no percent).
+        let f = SixFacts { invested: 100_000, earned: Some((5_000, 0)), period: Period::Day, overdue_loans: 1, overdue_amount: 1, ..f };
+        let l = lines(&f);
+        assert_eq!(l[0][0], line("\u{2212}$500.00 (\u{2212}50.0%)", Tone::Down));
+        assert_eq!(l[4], vec![line("+$50.00", Tone::Up), line("vs yesterday", Tone::Plain)]);
+        assert_eq!(l[5], vec![line("1 loan behind", Tone::Late)]);
+        // All time: what was received, with nothing to compare.
+        let l = lines(&SixFacts { earned: None, period: Period::All, ..facts() });
+        assert_eq!(l[4], vec![line("Received, all time", Tone::Plain)]);
     }
 }
