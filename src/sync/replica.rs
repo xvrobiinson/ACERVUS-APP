@@ -115,6 +115,22 @@ pub fn all(conn: &Connection, entity: Entity) -> Result<Vec<(String, i64)>> {
     rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
 }
 
+/// The records of `entity` on these books that have no cloud id: made on
+/// this PC and not in the cloud's copy yet (P1-9b). Only clients, payments
+/// and money entries can wait offline; the others are always empty.
+pub fn not_in_cloud(conn: &Connection, entity: Entity) -> Result<std::collections::HashSet<i64>> {
+    let table = match entity {
+        Entity::Client => "clients",
+        Entity::Payment => "payments",
+        Entity::Entry => "cash_entries",
+        _ => return Ok(Default::default()),
+    };
+    let mut q =
+        conn.prepare(&format!("SELECT id FROM {table} WHERE id NOT IN (SELECT local_id FROM remote_ids WHERE entity = ?1 AND seq = 0)"))?;
+    let rows = q.query_map([entity.key()], |r| r.get(0))?;
+    rows.collect::<rusqlite::Result<_>>().map_err(Into::into)
+}
+
 /// The local id of a cloud record.
 pub fn local(conn: &Connection, entity: Entity, remote_id: &str) -> Result<Option<i64>> {
     conn.query_row("SELECT local_id FROM remote_ids WHERE entity = ?1 AND remote_id = ?2", params![entity.key(), remote_id], |r| r.get(0))
@@ -798,6 +814,47 @@ pub(crate) mod tests {
         store.forget_cloud_photos().unwrap();
         assert_eq!(store.client_photo(7).unwrap(), None);
         assert_eq!(store.cloud_downloads(&s).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_records_saved_here_since_the_copy_are_not_in_the_cloud() {
+        let mut conn = crate::database::open_in_memory().unwrap();
+        apply(&mut conn, &snap(book())).unwrap();
+        for e in [Entity::Client, Entity::Payment, Entity::Entry] {
+            assert!(not_in_cloud(&conn, e).unwrap().is_empty(), "{}", e.key());
+        }
+        // A client saved on this PC and not yet in the cloud's copy.
+        let new = clients::insert(&conn, &clients::ClientInput { full_name: "Nuevo".into(), ..Default::default() }).unwrap();
+        assert_eq!(not_in_cloud(&conn, Entity::Client).unwrap(), [new].into());
+        assert!(not_in_cloud(&conn, Entity::Payment).unwrap().is_empty());
+        // The next copy has it, so the mark goes.
+        let mut b = book();
+        b["clients"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "_id": "c-new", "recordNo": new as f64, "fullName": "Nuevo", "phone": "", "email": "", "idNumber": "",
+            "address": "", "notes": "", "hasPhoto": false, "createdAt": 1767225600000.0, "version": 1.0 }));
+        apply(&mut conn, &snap(b)).unwrap();
+        assert!(not_in_cloud(&conn, Entity::Client).unwrap().is_empty());
+    }
+
+    #[test]
+    fn books_kept_only_on_this_pc_have_nothing_pending() {
+        let mut s = Store::in_memory();
+        s.create_client(&clients::ClientInput { full_name: "Nuevo".into(), ..Default::default() }).unwrap();
+        assert!(s.not_in_cloud(Entity::Client).unwrap().is_empty());
+    }
+
+    #[test]
+    fn payments_and_entries_saved_here_are_found_in_their_own_tables() {
+        let mut conn = crate::database::open_in_memory().unwrap();
+        apply(&mut conn, &snap(book())).unwrap();
+        conn.execute("DELETE FROM remote_ids WHERE entity IN ('payment', 'entry')", []).unwrap();
+        assert_eq!(not_in_cloud(&conn, Entity::Payment).unwrap(), [12].into());
+        assert_eq!(not_in_cloud(&conn, Entity::Entry).unwrap(), [4].into());
+        assert!(not_in_cloud(&conn, Entity::Client).unwrap().is_empty());
+        // Late fees, loans and capital are never asked about.
+        assert!(not_in_cloud(&conn, Entity::Loan).unwrap().is_empty());
     }
 
     fn book_as(role: &str) -> Snapshot {

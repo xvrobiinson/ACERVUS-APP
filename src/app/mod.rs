@@ -600,7 +600,7 @@ impl VzApp {
                         "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
                         | "restore" | "restore-key" | "update" | "bell-demo" | "bell-empty" | "confirm-demo" | "collector-demo"
                         | "accountant-demo" | "history-demo" | "history-skeleton" | "history-offline" | "sync-offline" | "sync-sending"
-                        | "sync-review" | "sync-done" | "about-download" => {
+                        | "sync-review" | "sync-done" | "about-download" | "sync-pending" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -704,7 +704,16 @@ impl VzApp {
                                 // The sync banner's states and Settings › About
                                 // downloading (P1-9a), with made-up changes
                                 // waiting in the isolated demo's own books.
-                                if start.starts_with("sync-") && demo::active() {
+                                if start == "sync-pending" && demo::active() {
+                                    let loans: Vec<i64> = app.snap.loans.iter().map(|l| l.id).collect();
+                                    demo_pending(&mut app.store, &loans, app.today);
+                                    app.reload(cx);
+                                    // Saved offline: nothing waits in the demo's outbox.
+                                    if let Some(c) = &mut app.cloud {
+                                        c.online = false;
+                                    }
+                                }
+                                if start.starts_with("sync-") && start != "sync-pending" && demo::active() {
                                     demo_waiting(&mut app.store, start == "sync-review");
                                     if let Some(c) = &mut app.cloud {
                                         c.online = start != "sync-offline";
@@ -1638,6 +1647,25 @@ impl Render for VzApp {
             .child(self.privacy_watcher())
             .children(self.render_privacy(cx))
             .children(self.motion.splash.as_ref().map(|r| r.element(&self.motion.rail_mark)))
+    }
+}
+
+/// The isolated demo's books as a linked business's copy, then a client,
+/// a payment and an expense saved here that the copy hasn't got (P1-9b's
+/// "Pending" captures).
+fn demo_pending(store: &mut crate::services::Store, loans: &[i64], today: chrono::NaiveDate) {
+    use crate::database::repositories::clients::ClientInput;
+    let made = (|| -> anyhow::Result<()> {
+        store.demo_as_replica()?;
+        store.create_client(&ClientInput { full_name: "Ana Morales".into(), phone: "809-555-0142".into(), ..Default::default() })?;
+        store.add_expense(crate::domain::portfolio::Account::Interest, 150_000, today, "Fuel", today)?;
+        if !loans.iter().any(|&l| store.record_payment(l, 50_000, 0, today, "", today).is_ok()) {
+            anyhow::bail!("no loan took the payment");
+        }
+        Ok(())
+    })();
+    if let Err(e) = made {
+        log::warn!("demo pending records not made: {e:#}");
     }
 }
 

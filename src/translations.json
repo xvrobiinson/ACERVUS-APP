@@ -2234,5 +2234,7 @@
 "It will not be sent to the server, and it can't be brought back.":["E lo no wordu mandá pa e server, i no por trese'é bèk.","Dit wordt niet naar de server gestuurd en kan niet worden teruggehaald."],
 "Showing the copy saved on this PC.":["Mustrando e kopia wardá riba e PC aki.","De op deze pc bewaarde kopie wordt getoond."],
 "{n} change(s) need your review before they can be saved.":["{n} kambio mester di bo revishon promé ku por warda nan.","{n} wijziging(en) moet je controleren voordat ze kunnen worden opgeslagen."],
-"The installer is open. Close Acervus to finish the update.":["E instaladó ta habrí. Sera Acervus pa kaba e aktualisashon.","Het installatieprogramma is geopend. Sluit Acervus om de update af te ronden."]
+"The installer is open. Close Acervus to finish the update.":["E instaladó ta habrí. Sera Acervus pa kaba e aktualisashon.","Het installatieprogramma is geopend. Sluit Acervus om de update af te ronden."],
+"Saved on this PC · not synced yet":["Wardá riba e PC aki · ainda no sinkronisá","Op deze pc opgeslagen · nog niet gesynchroniseerd"],
+"not synced":["no sinkronisá","niet gesynchroniseerd"]
 }

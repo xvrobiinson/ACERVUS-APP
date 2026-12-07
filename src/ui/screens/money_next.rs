@@ -203,6 +203,7 @@ impl VzApp {
             .take(SHOWN)
             .collect();
         let editable = self.can(Need::Money);
+        let pending = self.store.not_in_cloud(crate::sync::replica::Entity::Entry).unwrap_or_default();
         let rows: Vec<AnyElement> = moves
             .into_iter()
             .enumerate()
@@ -217,6 +218,13 @@ impl VzApp {
                     Way::In => format!("+{}", money.format(m.amount.abs())),
                     Way::Out => format!("−{}", money.format(m.amount.abs())),
                     Way::Moved => money.format(m.amount.abs()),
+                };
+                // Not in the cloud's copy yet (P1-9b 2A).
+                let waiting = m.entry.is_some_and(|(_, id)| pending.contains(&id));
+                let sub = if waiting {
+                    format!("{when} · {} · {}", m.sub, t("not synced", "sin sincronizar"))
+                } else {
+                    format!("{when} · {}", m.sub)
                 };
                 let (entry, capital, loan) = (m.entry.filter(|_| editable), m.capital.filter(|_| editable), m.loan);
                 h_flex()
@@ -234,8 +242,9 @@ impl VzApp {
                             .min_w_0()
                             .gap(px(2.))
                             .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(sel(m.title)))
-                            .child(div().text_size(px(12.5)).text_color(p.muted).child(sel(format!("{when} · {}", m.sub)))),
+                            .child(div().text_size(px(12.5)).text_color(p.muted).child(sel(sub))),
                     )
+                    .when(waiting, |d| d.child(self.pending_mark(&p, ("mn-pending", i as u64), cx)))
                     .child(
                         div()
                             .flex_none()

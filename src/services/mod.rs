@@ -535,10 +535,7 @@ impl Store {
     /// Debug starts in the isolated demo only (P1-9a captures): the outbox
     /// becomes `ops`, the first refused when `refuse_first`.
     pub fn demo_outbox(&mut self, ops: Vec<crate::sync::change::Op>, refuse_first: bool) -> Result<()> {
-        // Never on a release build, where no debug start runs.
-        if !cfg!(debug_assertions) {
-            anyhow::bail!("demo only");
-        }
+        self.demo_only()?;
         self.conn.execute("DELETE FROM outbox", [])?;
         for op in ops {
             outbox::push(&self.conn, op)?;
@@ -555,6 +552,44 @@ impl Store {
     /// The cloud business this database follows, if it is linked.
     pub fn cloud_link(&self) -> Result<Option<crate::sync::replica::Link>> {
         crate::sync::replica::link(&self.conn)
+    }
+
+    /// The clients, payments or money entries (`entity`) made on this PC
+    /// that the cloud's copy hasn't got yet (P1-9b's "Pending"). Nothing for
+    /// books kept only on this PC.
+    pub fn not_in_cloud(&self, entity: crate::sync::replica::Entity) -> Result<std::collections::HashSet<i64>> {
+        if self.cloud_link()?.is_none() {
+            return Ok(Default::default());
+        }
+        crate::sync::replica::not_in_cloud(&self.conn, entity)
+    }
+
+    /// The debug helpers below change only the isolated demo's books: a
+    /// debug build and a database marked synthetic by seed_demo.
+    fn demo_only(&self) -> Result<()> {
+        if !cfg!(debug_assertions) || self.pref("demo_database")?.as_deref() != Some("synthetic") {
+            anyhow::bail!("demo only");
+        }
+        Ok(())
+    }
+
+    /// Debug starts in the isolated demo only (P1-9b captures): marks these
+    /// books as the cloud copy of business `b1`, every record with a made-up
+    /// cloud id, so what is saved next waits like a real offline change.
+    pub fn demo_as_replica(&mut self) -> Result<()> {
+        self.demo_only()?;
+        self.conn.execute_batch(
+            "INSERT OR IGNORE INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at, restore_epoch)
+                 VALUES (1, 'b1', 'Préstamos Aurora', 'America/Santo_Domingo', 'u1', 'admin', date('now'), 0, 'en', datetime('now'), 0);
+             DELETE FROM remote_ids;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'client', id, 0, 'demo-c' || id, 0 FROM clients;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'loan', id, 0, 'demo-l' || id, 0 FROM loans;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'payment', id, 0, 'demo-p' || id, 0 FROM payments;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'capital', id, 0, 'demo-k' || id, 0 FROM capital_transactions;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'entry', id, 0, 'demo-e' || id, 0 FROM cash_entries;
+             DELETE FROM outbox;",
+        )?;
+        Ok(())
     }
 
     /// Deletes every client, loan, payment and money movement, keeping

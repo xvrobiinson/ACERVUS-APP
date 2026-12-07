@@ -257,6 +257,21 @@ without the web's "made offline": on Windows refused changes aren't only
 offline ones. Debug starts (isolated demo): `sync-offline`, `sync-sending`,
 `sync-review`, `sync-done` (made-up waiting changes, `Store::demo_outbox`)
 and `about-download`.
+Row markers (P1-9b, the owner's pick 2A): on a linked business, a client,
+payment or money entry the cloud's copy hasn't got yet (no `remote_ids` row:
+`replica::not_in_cloud`, `Store::not_in_cloud(entity)`, each screen asking
+for its own) shows an amber "Pending" on
+its row in Clients, Payments and Money (`pending_mark`; a click opens
+Settings › Data, not the row) and "Saved on this PC · not synced yet" in
+place of the contact on Clients, "not synced" after the other details on
+Payments and Money. It goes when the next copy from the cloud has it, not at
+the answer. Refused changes aren't replayed here, so their rows don't show:
+the banner and Settings › Data cover them. Books kept only on this PC never
+show it. Debug start (isolated demo): `sync-pending` (`Store::demo_as_replica`
+marks the demo's books as the cloud's copy, then a client, payment and
+expense are saved here, offline, with nothing in the outbox; the demo
+helpers refuse a database not marked synthetic). Money marks only its
+entries: a new payment shows Pending on Payments, not on Money.
 
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the

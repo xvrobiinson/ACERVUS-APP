@@ -159,6 +159,19 @@ impl VzApp {
         })
     }
 
+    /// The amber "Pending" on a row the cloud's copy hasn't got yet (P1-9b
+    /// 2A, the web's); a click opens Settings › Data, not the row.
+    pub(crate) fn pending_mark(&self, p: &Palette, id: impl Into<ElementId>, cx: &mut Context<Self>) -> AnyElement {
+        pill(p, t("Pending", "Pendiente"), Tone::Warning)
+            .id(id)
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, w, cx| {
+                cx.stop_propagation();
+                this.open_sync_settings(w, cx);
+            }))
+            .into_any_element()
+    }
+
     /// The changes still waiting to be sent, each with what it is and whether
     /// it is going now (Settings › Data, the web's "Waiting to sync").
     fn waiting_rows(&self, p: &Palette, online: bool) -> Vec<AnyElement> {

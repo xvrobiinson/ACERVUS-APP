@@ -117,6 +117,7 @@ impl VzApp {
                 if q.is_empty() { t("No payments yet.", "Aún no hay pagos.") } else { t("No payments match.", "Ningún pago coincide.") };
             vec![card().child(Empty::new("receipt", words).into_any_element()).into_any_element()]
         } else {
+            let pending = self.store.not_in_cloud(crate::sync::replica::Entity::Payment).unwrap_or_default();
             // One card per day, newest first.
             let mut days: Vec<(chrono::NaiveDate, Vec<&crate::database::repositories::payments::Payment>)> = Vec::new();
             for x in rows {
@@ -151,6 +152,11 @@ impl VzApp {
                             parts.extend(x.paid_with.map(|m| m.label().to_string()));
                             parts.extend(recorders.get(&x.id).filter(|s| !s.is_empty()).cloned());
                             let lid = x.loan_id;
+                            // Not in the cloud's copy yet (P1-9b 2A).
+                            let waiting = pending.contains(&x.id);
+                            if waiting {
+                                parts.push(t("not synced", "sin sincronizar").to_string());
+                            }
                             feed_row(&p, ("pay-next", x.id as u64))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.hover))
@@ -170,6 +176,7 @@ impl VzApp {
                                             .child(sub_line(&p, parts.join(" · ")))
                                     }
                                 }))
+                                .when(waiting, |d| d.child(self.pending_mark(&p, ("pay-pending", x.id as u64), cx)))
                                 .children(self.wa_receipt_button(x.id, cx))
                                 .child(self.receipt_button(&p, x.id, cx))
                                 .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(lid), w, cx)))

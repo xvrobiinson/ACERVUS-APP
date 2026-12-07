@@ -151,11 +151,18 @@ impl VzApp {
                 });
             let day = |d: Option<NaiveDate>| d.map(|d| ds.format_short(d, today)).unwrap_or_else(|| "—".into());
             let people = if show_collector { self.collector_people() } else { Vec::new() };
+            let pending = self.store.not_in_cloud(crate::sync::replica::Entity::Client).unwrap_or_default();
             let items = rows.iter().enumerate().map(|(i, r)| {
                 let c = r.client;
                 let id = c.id;
+                // Not in the cloud's copy yet (P1-9b 2A).
+                let waiting = pending.contains(&id);
                 // The web shows the phone; Windows keeps the email beside it.
-                let contact = [c.phone.clone(), c.email.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let contact = if waiting {
+                    t("Saved on this PC · not synced yet", "Guardado en esta PC · sin sincronizar").to_string()
+                } else {
+                    [c.phone.clone(), c.email.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+                };
                 let menu = show_collector.then(|| self.collector_menu(("cln-collector", id as u64), id, &people, cx));
                 let row = table_line(&p, ("cln-row", id as u64), i == 0)
                     .child(
@@ -181,7 +188,11 @@ impl VzApp {
                     .when(wide, |d| d.child(num(64.).child(sel(r.stats.total_loans.to_string()))))
                     .child(num(150.).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(sel(money.format(r.capital))))
                     .when(wide, |d| d.child(cell(120.).whitespace_nowrap().text_color(p.muted).child(sel(day(r.next_due)))))
-                    .child(cell(130.).child(self.client_status_pill(&p, c, &r.stats)))
+                    .child(cell(130.).child(if waiting {
+                        self.pending_mark(&p, ("cln-pending", id as u64), cx)
+                    } else {
+                        self.client_status_pill(&p, c, &r.stats).into_any_element()
+                    }))
                     .when(wide && history, |d| d.child(num(96.).text_color(p.muted).child(sel(day(r.last_paid)))))
                     .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Client(id), w, cx)));
                 crate::ui::kit::motion::row_in(row, ("cln-in", id as u64), i, None)
