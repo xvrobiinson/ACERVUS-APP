@@ -235,6 +235,8 @@ fn read(db: &Connection, timezone: &str, expected: Value) -> Result<Prepared> {
                 "no": id, "loanNo": get(p, "loan_id"), "paidOn": get(p, "paid_on"), "amount": get(p, "amount"),
                 "notes": get(p, "notes"), "mode": get(p, "allocation_mode"), "targetSeq": get(p, "target_seq"),
                 "paidWith": get(p, "paid_with"),
+                // Windows 0.17.2: a split chosen in the web app, kept as recorded.
+                "splitChoice": get(p, "split_choice"),
                 "principal": get(p, "principal"), "interest": get(p, "interest"), "fee": get(p, "fee"),
                 "createdAt": ms(&get(p, "created_at")),
             }));
@@ -469,6 +471,30 @@ mod tests {
         assert_eq!(loan(chosen)["lateFeeMode"], "monthly");
         let later = (today() + chrono::Days::new(30)).to_string();
         assert_eq!(loan(chosen)["reinvest"], json!([{ "from": today().to_string(), "percent": 60 }, { "from": later, "percent": 25 }]));
+    }
+
+    /// Windows 0.17.2: a split chosen in the web app travels with its payment,
+    /// so the cloud keeps it instead of working it out again (and refusing
+    /// the book). Other payments carry no choice.
+    #[test]
+    fn a_chosen_split_travels_with_its_payment() {
+        use crate::sync::replica::tests::{extra_to_capital, interest_only_book, loan5_payment, snap};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("books.db");
+        let mut s = Store::open(path.clone()).unwrap();
+        let earlier = loan5_payment(10, "2026-11-30", 7_500, (7_500, 0), "auto", None);
+        s.apply_cloud(&snap(interest_only_book(json!([earlier, extra_to_capital()])))).unwrap();
+        drop(s);
+        let p = prepare(&path, "America/Santo_Domingo", NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()).unwrap();
+        assert_eq!(p.args["bookFormat"], 2, "the field is optional: the format stays");
+        let payments = p.args["book"]["payments"].as_array().unwrap();
+        let pay = |no: i64| payments.iter().find(|x| x["no"] == no).unwrap();
+        assert_eq!((pay(20)["mode"].as_str(), pay(20)["splitChoice"].as_str()), (Some("custom"), Some("extra_principal")));
+        assert_eq!(
+            (pay(20)["interest"].as_i64(), pay(20)["principal"].as_i64(), pay(20)["fee"].as_i64()),
+            (Some(7_500), Some(10_000), Some(0))
+        );
+        assert!(pay(10).get("splitChoice").is_none(), "an automatic payment carries none");
     }
 
     /// A choice that can't be read in full is refused, never sent as "no

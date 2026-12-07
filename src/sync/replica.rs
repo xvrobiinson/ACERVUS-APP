@@ -361,8 +361,8 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
 
     for p in &snap.payments {
         tx.execute(
-            "INSERT INTO payments (id, loan_id, paid_on, amount, notes, created_at, allocation_mode, target_seq, paid_with)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO payments (id, loan_id, paid_on, amount, notes, created_at, allocation_mode, target_seq, paid_with, split_choice)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 p.record_no,
                 loan_no(&p.loan_id)?,
@@ -372,7 +372,11 @@ pub fn apply(conn: &mut Connection, snap: &Snapshot) -> Result<()> {
                 stamp(p.created_at),
                 p.mode,
                 p.target_seq,
-                p.paid_with.as_deref().and_then(crate::database::repositories::payments::PaidWith::from_key).map(|w| w.key())
+                p.paid_with.as_deref().and_then(crate::database::repositories::payments::PaidWith::from_key).map(|w| w.key()),
+                // As sent: the database takes only a known choice on a custom
+                // payment, so anything else refuses the whole copy rather than
+                // splitting a chosen payment automatically.
+                p.split_choice
             ],
         )
         .with_context(|| format!("payment {}", p.record_no))?;
@@ -558,6 +562,75 @@ pub(crate) mod tests {
 
     pub(crate) fn snap(v: Value) -> Snapshot {
         serde_json::from_value(super::super::wire::normalize(v)).unwrap()
+    }
+
+    /// The owner's example as the cloud sends it (2026-12-07): loan 5, 300
+    /// at 25% a month, interest only, from Oct 30, with `payments` on it.
+    pub(crate) fn interest_only_book(payments: Value) -> Value {
+        let mut b = book();
+        b["today"] = json!("2026-12-07");
+        b["loans"] = json!([{
+            "_id": "l5", "recordNo": 5.0, "clientId": "c7", "principal": 30000.0, "rate": 250000.0,
+            "interestPeriod": "monthly", "frequency": "monthly", "method": "interest_only", "installments": null,
+            "scheduleEdited": false, "lateFeeRate": 50000.0, "startDate": "2026-10-30", "status": "active",
+            "statusDate": null, "notes": "", "createdAt": 1793318400000.0, "version": 1.0, "schedule": []
+        }]);
+        b["payments"] = payments;
+        b["lateFees"] = json!([]);
+        // No expense from interest earned before this loan.
+        b["entries"] = json!([]);
+        b["statusEvents"] =
+            json!([{ "loanId": "l5", "status": "active", "occurredOn": "2026-10-30", "note": "", "createdAt": 1793318400000.0 }]);
+        b
+    }
+
+    /// A payment on loan 5 as the cloud stores it: `mode` and, for a split
+    /// chosen in the web app, its `splitChoice`.
+    pub(crate) fn loan5_payment(
+        no: i64,
+        on: &str,
+        amount: i64,
+        (interest, principal): (i64, i64),
+        mode: &str,
+        choice: Option<&str>,
+    ) -> Value {
+        let mut p = json!({
+            "_id": format!("p{no}"), "loanId": "l5", "recordNo": no, "paidOn": on, "amount": amount, "notes": "",
+            "mode": mode, "principal": principal, "interest": interest, "fee": 0, "applied": [], "createdAt": 1796083200000.0, "version": 1
+        });
+        if let Some(c) = choice {
+            p["splitChoice"] = json!(c);
+        }
+        p
+    }
+
+    /// The owner's example: 175 on Dec 2 applied as Extra to capital, 75
+    /// interest and 100 capital (automatic would be 150 + 25).
+    pub(crate) fn extra_to_capital() -> Value {
+        loan5_payment(20, "2026-12-02", 17_500, (7_500, 10_000), "custom", Some("extra_principal"))
+    }
+
+    #[test]
+    fn a_chosen_split_arrives_and_an_unknown_one_changes_nothing() {
+        let mut conn = crate::database::open_in_memory().unwrap();
+        let auto = loan5_payment(10, "2026-11-30", 7_500, (7_500, 0), "auto", None);
+        apply(&mut conn, &snap(interest_only_book(json!([auto, extra_to_capital()])))).unwrap();
+        fn stored(conn: &Connection, no: i64) -> (String, Option<String>) {
+            conn.query_row("SELECT allocation_mode, split_choice FROM payments WHERE id = ?1", [no], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+        }
+        assert_eq!(stored(&conn, 10), ("auto".into(), None));
+        assert_eq!(stored(&conn, 20), ("custom".into(), Some("extra_principal".into())));
+
+        // A choice this version doesn't know is never taken for automatic: the
+        // whole copy is refused and the previous one stays.
+        let unknown = loan5_payment(20, "2026-12-02", 17_500, (7_500, 10_000), "custom", Some("half_and_half"));
+        assert!(apply(&mut conn, &snap(interest_only_book(json!([unknown])))).is_err());
+        assert_eq!(stored(&conn, 20), ("custom".into(), Some("extra_principal".into())));
+        // Nor is a choice on a payment that isn't custom (the cloud's `split_choice_mode`).
+        let not_custom = loan5_payment(20, "2026-12-02", 17_500, (7_500, 10_000), "auto", Some("by_hand"));
+        assert!(apply(&mut conn, &snap(interest_only_book(json!([not_custom])))).is_err());
+        assert_eq!(count(&conn, "payments"), 2);
     }
 
     fn count(conn: &Connection, table: &str) -> i64 {

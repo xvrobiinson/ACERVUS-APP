@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::Day;
 use crate::database::now_timestamp;
 use crate::domain::installments::{Applied, Instruction};
-use crate::domain::ledger::{Allocation, PaymentFact};
+use crate::domain::ledger::{Allocation, ChosenSplit, PaymentFact};
 use crate::domain::money::Cents;
 
 /// How a payment was made, printed on its receipt.
@@ -82,6 +82,28 @@ impl AllocationMode {
     }
 }
 
+/// How the split of a payment on an interest-only loan was chosen in the web
+/// app (the cloud's `splitChoice`). Its split is kept as recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitChoice {
+    /// Extra to capital: the server worked it out when it was recorded.
+    ExtraPrincipal,
+    /// By hand: interest and capital typed in.
+    ByHand,
+}
+
+impl SplitChoice {
+    pub fn key(self) -> &'static str {
+        match self {
+            SplitChoice::ExtraPrincipal => "extra_principal",
+            SplitChoice::ByHand => "by_hand",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Self> {
+        [SplitChoice::ExtraPrincipal, SplitChoice::ByHand].into_iter().find(|c| c.key() == key)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Payment {
     pub id: i64,
@@ -103,11 +125,20 @@ pub struct Payment {
     pub applied: Vec<Applied>,
     /// How it was paid; none on payments from before it was asked.
     pub paid_with: Option<PaidWith>,
+    /// Set when its split was chosen in the web app (only on a custom payment).
+    pub split_choice: Option<SplitChoice>,
 }
 
 impl Payment {
     pub fn is_reversed(&self) -> bool {
         self.reversed_at.is_some()
+    }
+    /// The split chosen for it, kept when the loan is worked out again. None
+    /// for an automatic payment, and for a custom one without a choice (an
+    /// old one, which splits automatically): the web's `splitOf`.
+    pub fn chosen_split(&self) -> Option<ChosenSplit> {
+        (self.split_choice.is_some() && self.mode == AllocationMode::Custom)
+            .then_some(ChosenSplit { interest: self.interest, principal: self.principal })
     }
     pub fn fact(&self) -> PaymentFact {
         PaymentFact { paid_on: self.paid_on, principal: self.principal, interest: self.interest, fee: self.fee }
@@ -124,7 +155,7 @@ impl Payment {
 }
 
 const SELECT: &str = "SELECT p.id, p.loan_id, p.paid_on, p.amount, a.principal, a.interest, a.fee, p.notes, p.created_at, \
-                      p.reversed_at, p.reversal_reason, p.allocation_mode, p.target_seq, p.paid_with
+                      p.reversed_at, p.reversal_reason, p.allocation_mode, p.target_seq, p.paid_with, p.split_choice
                       FROM payments p JOIN payment_allocations a ON a.payment_id = p.id";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Payment> {
@@ -147,6 +178,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Payment> {
         targets: Vec::new(),
         applied: Vec::new(),
         paid_with: r.get::<_, Option<String>>(13)?.and_then(|k| PaidWith::from_key(&k)),
+        split_choice: r.get::<_, Option<String>>(14)?.and_then(|k| SplitChoice::from_key(&k)),
     })
 }
 
