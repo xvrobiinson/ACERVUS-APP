@@ -465,10 +465,10 @@ impl VzApp {
             app.sign_in.email.update(cx, |s, cx| s.focus(window, cx));
         }
         // The launch splash, except in tests, for screenshots of a screen
-        // opened at launch, when Windows' animation effects are off, and
-        // before signing in (it plays once signed in).
+        // opened at launch, and before signing in (it plays once signed
+        // in). With Windows' animation effects off it is a short fade.
         let opens_a_screen = cfg!(debug_assertions) && std::env::var_os("ACERVUS_START").is_some();
-        if !cfg!(test) && !opens_a_screen && !cx.reduce_motion() && !app.sign_in.open {
+        if !cfg!(test) && !opens_a_screen && !app.sign_in.open {
             app.play_splash(cx);
         }
         // Debug builds only: ACERVUS_START opens a screen or dialog at
@@ -789,6 +789,18 @@ impl VzApp {
                                     let amount = amount.to_string();
                                     form.update(cx, |f, cx| f.type_amount(amount, window, cx));
                                 }
+                            }
+                        }
+                        // The launch splash held still for captures: still
+                        // loading at <ms> ("splash-2400"), or opening at <ms>
+                        // with the app ready from the start ("splash-open-1800").
+                        s if s.starts_with("splash-") => {
+                            let (ready, at) = match s[7..].strip_prefix("open-") {
+                                Some(at) => (Some(Duration::ZERO), at),
+                                None => (None, &s[7..]),
+                            };
+                            if let Ok(at) = at.parse() {
+                                app.hold_splash(Duration::from_millis(at), ready);
                             }
                         }
                         // Search open with words typed ("search-ma").
@@ -1478,6 +1490,7 @@ impl Render for VzApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         i18n::set(self.snap.settings.language);
         self.begin_frame();
+        self.tick_splash();
         crate::ui::components::begin_selectable_frame();
         crate::ui::kit::motion::note_window(window);
         self.settle_pending_anchor(window, cx);
@@ -1583,7 +1596,7 @@ impl Render for VzApp {
             // The privacy screen, over everything (V2 slice 5).
             .child(self.privacy_watcher())
             .children(self.render_privacy(cx))
-            .when(self.motion.splash, |d| d.child(crate::ui::kit::Splash::new("launch-splash")))
+            .children(self.motion.splash.as_ref().map(|r| r.element(&self.motion.rail_mark)))
     }
 }
 

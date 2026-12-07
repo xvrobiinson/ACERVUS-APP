@@ -433,6 +433,20 @@ impl VzApp {
         Some(gate_for(c.businesses.as_deref(), &c.refused))
     }
 
+    /// The first screen has what it needs (the launch splash opens then): a
+    /// business's books on this PC or its first copy from the cloud, or the
+    /// business welcome. The list of businesses is the only wait; books kept
+    /// on this PC open at once, online or not.
+    pub(crate) fn ready_to_show(&self) -> bool {
+        if self.business_gate() == Some(Gate::Waiting) {
+            return false;
+        }
+        match self.cloud.as_ref().filter(|c| c.linked.is_some()) {
+            Some(c) => c.last.is_some() || self.store.cloud_link().ok().flatten().is_some(),
+            None => true,
+        }
+    }
+
     /// Debug builds: signed in as a made-up person with these businesses
     /// and invitations, for screenshots of the business welcome. The
     /// sign-in goes nowhere (a closed local port).
@@ -783,9 +797,7 @@ impl VzApp {
         self.sign_in.open = false;
         self.sign_in.creating = false;
         self.navigate(super::Route::Overview, window, cx);
-        if !cx.reduce_motion() {
-            self.play_splash(cx);
-        }
+        self.play_splash(cx);
         window.focus(&self.focus, cx);
     }
 

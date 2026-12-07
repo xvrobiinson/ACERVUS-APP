@@ -3,14 +3,16 @@
 //! Drawn on the logo's 512 grid: the ring is centered at (255, 270) with a
 //! radius of 133 and a stroke of 54, the dot at (357, 184) with a radius of
 //! 27. `paint_mark` draws it at any size, with the launch splash's motion
-//! (the dot's orbit, the ring growing toward you); `Logo` is the still mark.
+//! (the ring drawing itself, the dot landing); `Logo` is the still mark.
 
 use gpui_kit::*;
 
 /// Where the ring is centered, on the 512 grid.
-pub const RING_CENTER: (f32, f32) = (255., 270.);
-/// The ring's hole, out to the inside of the stroke.
-pub const RING_HOLE: f32 = 133. - 27.;
+const RING_CENTER: (f32, f32) = (255., 270.);
+/// The ring's radius and where its open arc starts and ends (clockwise).
+const RING_R: f32 = 133.;
+const RING_FROM: (f32, f32) = (386.7, 251.5);
+const RING_TO: (f32, f32) = (300.5, 145.);
 
 /// How the mark is drawn this frame.
 #[derive(Clone, Copy)]
@@ -19,18 +21,17 @@ pub struct MarkLook {
     /// A thin line around the tile (dark backgrounds), if any.
     pub edge: Option<Hsla>,
     pub ring: Hsla,
-    /// The dot: solid while the ring is still faint (the splash).
     pub dot: Hsla,
-    /// The dot's turn about the ring's center, in degrees (clockwise).
-    pub dot_turn: f32,
-    /// Growth about the ring's center (1: as laid out).
-    pub zoom: f32,
+    /// How much of the ring is drawn, from its start (1: all of it).
+    pub draw: f32,
+    /// The dot's size (1: as on the logo).
+    pub dot_scale: f32,
 }
 
 impl MarkLook {
     /// The still mark: black tile, white ring and dot.
     pub fn still() -> Self {
-        Self { tile: rgb(0x000000).into(), edge: None, ring: rgb(0xFFFFFF).into(), dot: rgb(0xFFFFFF).into(), dot_turn: 0., zoom: 1. }
+        Self { tile: rgb(0x000000).into(), edge: None, ring: rgb(0xFFFFFF).into(), dot: rgb(0xFFFFFF).into(), draw: 1., dot_scale: 1. }
     }
 }
 
@@ -42,11 +43,8 @@ fn disc(window: &mut Window, center: Point<Pixels>, d: f32, color: Hsla) {
 pub fn paint_mark(window: &mut Window, tile: Bounds<Pixels>, look: MarkLook) {
     let side = f32::from(tile.size.width);
     let unit = side / 512.;
-    let (cx, cy) = RING_CENTER;
-    // Everything grows about the ring's center.
-    let center = point(tile.origin.x + px(cx * unit), tile.origin.y + px(cy * unit));
-    let u = unit * look.zoom;
-    let at = |x: f32, y: f32| point(center.x + px((x - cx) * u), center.y + px((y - cy) * u));
+    let u = unit;
+    let at = |x: f32, y: f32| point(tile.origin.x + px(x * u), tile.origin.y + px(y * u));
     if look.tile.a > 0.0 || look.edge.is_some() {
         let b = Bounds::from_corners(at(0., 0.), at(512., 512.));
         let mut q = fill(b, look.tile).corner_radii(px(112. * u));
@@ -55,20 +53,33 @@ pub fn paint_mark(window: &mut Window, tile: Bounds<Pixels>, look: MarkLook) {
         }
         window.paint_quad(q);
     }
-    // The ring: an open arc with round ends.
-    let (from, to) = ((386.7, 251.5), (300.5, 145.));
-    let mut b = PathBuilder::stroke(px(54. * u));
-    b.move_to(at(from.0, from.1));
-    b.arc_to(point(px(133. * u), px(133. * u)), px(0.), true, true, at(to.0, to.1));
-    if let Ok(path) = b.build() {
-        window.paint_path(path, look.ring);
+    // The ring: an open arc with round ends, drawn from its start as far as `draw`.
+    let draw = look.draw.clamp(0., 1.);
+    if draw > 0.0 {
+        let (from, sweep) = ring_arc();
+        let turn = from + sweep * draw;
+        let (cx, cy) = RING_CENTER;
+        let end = if draw >= 1.0 { RING_TO } else { (cx + RING_R * turn.cos(), cy + RING_R * turn.sin()) };
+        let mut b = PathBuilder::stroke(px(54. * u));
+        b.move_to(at(RING_FROM.0, RING_FROM.1));
+        b.arc_to(point(px(RING_R * u), px(RING_R * u)), px(0.), sweep * draw > std::f32::consts::PI, true, at(end.0, end.1));
+        if let Ok(path) = b.build() {
+            window.paint_path(path, look.ring);
+        }
+        disc(window, at(RING_FROM.0, RING_FROM.1), 54. * u, look.ring);
+        disc(window, at(end.0, end.1), 54. * u, look.ring);
     }
-    disc(window, at(from.0, from.1), 54. * u, look.ring);
-    disc(window, at(to.0, to.1), 54. * u, look.ring);
-    // The dot, turned about the ring's center.
-    let (sin, cos) = look.dot_turn.to_radians().sin_cos();
-    let (dx, dy) = (357. - cx, 184. - cy);
-    disc(window, at(cx + dx * cos - dy * sin, cy + dx * sin + dy * cos), 54. * u, look.dot);
+    if look.dot_scale > 0.0 {
+        disc(window, at(357., 184.), 54. * u * look.dot_scale, look.dot);
+    }
+}
+
+/// The ring's start angle and its clockwise sweep, in radians.
+fn ring_arc() -> (f32, f32) {
+    let (cx, cy) = RING_CENTER;
+    let from = (RING_FROM.1 - cy).atan2(RING_FROM.0 - cx);
+    let to = (RING_TO.1 - cy).atan2(RING_TO.0 - cx);
+    (from, (to - from).rem_euclid(std::f32::consts::TAU))
 }
 
 /// The still mark, `size` pixels square.
@@ -124,6 +135,17 @@ mod tests {
         let still = MarkLook::still();
         let plain = Logo::new(24.).look();
         assert_eq!((plain.tile, plain.ring, plain.dot), (still.tile, still.ring, still.dot));
+    }
+
+    #[test]
+    fn the_ring_is_open_at_its_top_right() {
+        let (from, sweep) = ring_arc();
+        // About 298 degrees, starting a little above the ring's right side.
+        assert!((sweep.to_degrees() - 298.).abs() < 1.0, "{}", sweep.to_degrees());
+        assert!((from.to_degrees() + 8.).abs() < 1.0, "{}", from.to_degrees());
+        let (cx, cy) = RING_CENTER;
+        let r = (RING_TO.0 - cx).hypot(RING_TO.1 - cy);
+        assert!((r - RING_R).abs() < 0.5, "both ends sit on the ring");
     }
 
     #[test]

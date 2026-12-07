@@ -276,6 +276,9 @@ impl VzApp {
         };
         let main: Vec<AnyElement> = main.into_iter().map(|l| link(l, cx)).collect();
         let foot: Vec<AnyElement> = foot.into_iter().map(|l| link(l, cx)).collect();
+        // The launch splash's logo flies here; the ring waits until it lands.
+        let rail_mark = self.motion.rail_mark.clone();
+        let landing = self.motion.splash.as_ref().is_some_and(|r| r.flies());
         let brand = h_flex()
             .id("rail-brand")
             .h(px(44.))
@@ -283,7 +286,13 @@ impl VzApp {
             .justify_center()
             .cursor_pointer()
             // A bare white ring, no tile, in every theme (side-nav.css `.side-mark`).
-            .child(Logo::new(46.).colors(transparent_black(), white()))
+            .child(
+                div()
+                    .relative()
+                    .size(px(46.))
+                    .when(!landing, |d| d.child(Logo::new(46.).colors(transparent_black(), white())))
+                    .child(canvas(move |b, _, _| rail_mark.set(Some(b)), |_, _, _, _| {}).absolute().inset_0()),
+            )
             .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Overview, w, cx)));
         let account = self.rail_account(window, cx);
         v_flex()

@@ -47,7 +47,7 @@ pub use overlay::{Overlay, OverlayAlign};
 pub use saved_check::SavedCheck;
 pub use segmented::Segmented;
 pub use sort_header::{Sort, SortHeader};
-pub use splash::Splash;
+pub use splash::{Splash, SplashPlan};
 pub use stat::Stat;
 pub use stat_cards::StatCards;
 pub use status_avatar::StatusAvatar;

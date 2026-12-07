@@ -109,10 +109,16 @@ show the ring alone on white. `scripts/make-installer-art.ps1` draws them
 from `assets/logo.svg` (a copy of the web's `public/logo.svg`; copy it again
 when the mark changes). Next stays Windows' own button (a Midnight one needs
 a custom style file). VZ Labs stays the publisher in the version info and
-Windows › Apps only. The launch splash is "Orbit" over the hero's
-picture: the dot circles the ring and lands, the name rises, then the ring
-grows past the window's corners while the picture fades ("through the
-ring"). The sign-in screen and the business welcome show one solid card
+Windows › Apps only. The launch splash (Visual Evolution P1-4b,
+2026-12-06; replaced "Orbit") is the web's (`public/splash.js`, `#boot`):
+on the colour theme's Mist (`Palette::boot`) the ring draws, the dot lands
+and Acervus rolls up; a light sweeps the name if the app is still loading
+1.85 s in, "Still loading…" after 10 s; once ready (`ready_to_show`: the
+businesses' list has come and the books are on this PC or the cloud copy has
+arrived; never later than 20 s) the screen fades in while the logo flies to
+the rail's ring (`Motion::rail_mark`), else fades. Its timing is
+`kit::SplashPlan`, run each frame by `tick_splash`; with Windows' animation
+effects off it shows still and fades in 250 ms. The sign-in screen and the business welcome show one solid card
 on a wash (below).
 
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
@@ -385,6 +391,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
   `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
-  `settings-receipt-parts`). Capture the window with `PrintWindow`, which works
+  `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
+  that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the
   app isn't the foreground window they land in the user's other programs.

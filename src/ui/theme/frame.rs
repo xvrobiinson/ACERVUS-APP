@@ -134,6 +134,19 @@ pub struct SettingsSelected {
     pub tile_ink: Hsla,
 }
 
+/// The launch splash (the web's `#boot` in index.html, Visual Evolution
+/// P1-4b): its ground and wash, the ring and name's ink, and the light that
+/// sweeps across the name while the app is still loading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BootColors {
+    pub ground: Hsla,
+    /// The Mist as a two-colour wash and its angle (GPUI draws no radial
+    /// glows; in dark the web's glow from below is a wash from the top).
+    pub wash: (Hsla, Hsla, f32),
+    pub ink: Hsla,
+    pub lit: Hsla,
+}
+
 /// The floating + (side-nav.css, Option B).
 #[derive(Clone, Copy)]
 pub struct FabColors {
@@ -257,6 +270,26 @@ impl Palette {
         }
     }
 
+    /// The splash in the colour theme, Midnight while signed out (the web
+    /// keeps `.auth` Midnight too).
+    pub fn boot(&self) -> BootColors {
+        let theme = if self.web_cards { self.color_theme } else { ColorTheme::Midnight };
+        let boot = |ground: u32, wash: (u32, u32, f32), ink: u32, lit: u32| BootColors {
+            ground: hex(ground),
+            wash: (hex(wash.0), hex(wash.1), wash.2),
+            ink: hex(ink),
+            lit: hex(lit),
+        };
+        match (theme, self.dark) {
+            (ColorTheme::Midnight, false) => boot(0xEEF1F5, (0xEBEFF5, 0xF3F3F6, 110.), 0x101D35, 0x4A6890),
+            (ColorTheme::Midnight, true) => boot(0x0E1012, (0x0F1216, 0x0F1012, 110.), 0xFFFFFF, 0xA8BCD8),
+            (ColorTheme::Emerald, false) => boot(0xEDF0EC, (0xE0EBE5, 0xF5EFE8, 110.), 0x0F3329, 0x1F8A66),
+            (ColorTheme::Emerald, true) => boot(0x0E1012, (0x0E1012, 0x112A22, 180.), 0xFFFFFF, 0xA3E9C9),
+            (ColorTheme::Graphite, false) => boot(0xF1F2F4, (0xE3E5E9, 0xF2F0ED, 110.), 0x17191D, 0x515967),
+            (ColorTheme::Graphite, true) => boot(0x0E1012, (0x0E1012, 0x1F2125, 180.), 0xFFFFFF, 0xC1C8D2),
+        }
+    }
+
     pub fn head(&self) -> HeadColors {
         if self.dark {
             HeadColors {
@@ -370,6 +403,24 @@ mod tests {
         };
         let (x, y) = (lum(a), lum(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn the_splash_takes_the_colour_theme_and_reads_on_its_wash() {
+        let midnight = Palette::web(ColorTheme::Midnight, false).boot();
+        assert_eq!((midnight.ground, midnight.ink), (hex(0xEEF1F5), hex(0x101D35)));
+        // Signed out it is Midnight, whatever the person picked.
+        assert_eq!(Palette::signed_out(false).boot(), midnight);
+        assert_eq!(Palette::signed_out(true).boot(), Palette::web(ColorTheme::Midnight, true).boot());
+        for theme in [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite] {
+            for dark in [false, true] {
+                let b = Palette::web(theme, dark).boot();
+                for ground in [b.ground, b.wash.0, b.wash.1] {
+                    assert!(contrast(b.ink, ground) >= 4.5, "{theme:?} dark={dark}: the name reads");
+                    assert!(contrast(b.lit, ground) >= 3.0, "{theme:?} dark={dark}: the sweep's light shows");
+                }
+            }
+        }
     }
 
     #[test]
