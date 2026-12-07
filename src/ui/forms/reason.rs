@@ -193,16 +193,19 @@ impl ReasonForm {
 }
 
 impl Render for ReasonForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let defaulting = matches!(self.kind, ReasonKind::MarkDefaulted(_));
         let can = !defaulting || picked_date(&self.date, cx).is_some();
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(self.kind.explanation()))
-            .when(defaulting, |d| d.child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
-            .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, None))
-            .child(sheet::danger_footer(&p, "confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .child(div().typeset(text::BODY).text_color(p.muted).child(self.kind.explanation()))
+                .when(defaulting, |d| d.child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
+                .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, None)),
+            sheet::danger_footer(&p, "confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))),
+            window,
+        )
     }
 }

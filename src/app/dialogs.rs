@@ -1265,6 +1265,33 @@ mod tests {
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
     }
 
+    /// P1-12a: on short windows (the minimum and 1280 × 800 at 125%), a
+    /// sheet's footer stays inside the sheet, for a sheet over another too.
+    #[gpui::test]
+    fn a_sheet_footer_stays_in_view_on_short_windows(cx: &mut TestAppContext) {
+        for h in [560., 608.] {
+            let (app, cx) = test_app(cx, Store::in_memory());
+            cx.simulate_resize(gpui::size(px(720.), px(h)));
+            cx.run_until_parked();
+            cx.update(|window, cx| app.update(cx, |a, cx| a.payment_dialog(None, None, window, cx)));
+            cx.run_until_parked();
+            cx.update(|window, cx| app.update(cx, |a, cx| a.open_entry_form(EntryKind::Expense, None, window, cx)));
+            cx.run_until_parked();
+            // The newest footer and its sheet (a debug selector keeps the
+            // last drawn).
+            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
+            let sheet = cx.debug_bounds("dialog-1").expect("the second sheet is drawn");
+            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
+            assert!(sheet.bottom() <= px(h), "{h}: {sheet:?}");
+            cx.update(|window, cx| window.close_dialog(cx));
+            cx.run_until_parked();
+            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
+            let sheet = cx.debug_bounds("dialog-0").expect("the sheet is drawn");
+            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
+            cx.update(|window, cx| window.close_dialog(cx));
+        }
+    }
+
     /// P1-7a: a choice in Record payment's pickers counts as typing, so
     /// Escape then asks before throwing it away (`ask_form`).
     #[gpui::test]

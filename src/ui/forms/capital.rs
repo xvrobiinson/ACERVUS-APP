@@ -174,7 +174,7 @@ impl CapitalForm {
 }
 
 impl Render for CapitalForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let money = self.snap.settings.money();
         let amount = parse_money(&value(&self.amount, cx));
@@ -213,32 +213,33 @@ impl Render for CapitalForm {
             this.kind = k;
             cx.notify();
         });
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .when(self.editing.is_some(), |d| d.child(sheet::field(&p, t("Type", "Tipo"), sheet::choice(kind_control, &p), None, None)))
-            .child(
-                field_row()
-                    .child(grow_field(sheet::field(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .when(self.editing.is_some(), |d| d.child(sheet::field(&p, t("Type", "Tipo"), sheet::choice(kind_control, &p), None, None)))
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Amount", "Monto"),
+                            sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                            Some(hint),
+                            amount_err,
+                        )))
+                        .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                )
+                .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
+                .when(self.editing.is_some(), |d| {
+                    d.child(sheet::field(
                         &p,
-                        t("Amount", "Monto"),
-                        sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
-                        Some(hint),
-                        amount_err,
-                    )))
-                    .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
-            )
-            .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
-            .when(self.editing.is_some(), |d| {
-                d.child(sheet::field(
-                    &p,
-                    t("Reason for the change", "Motivo del cambio"),
-                    sheet::tall(Input::new(&self.reason), &p),
-                    None,
-                    None,
-                ))
-            })
-            .child(sheet::save_footer(
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), &p),
+                        None,
+                        None,
+                    ))
+                }),
+            sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -248,6 +249,8 @@ impl Render for CapitalForm {
                 can_submit,
                 self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }

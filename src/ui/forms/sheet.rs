@@ -7,12 +7,12 @@
 use gpui_kit::base::DialogClose;
 use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable, WindowExt as _, h_flex};
+use gpui_kit::component::{Sizable, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::ui::kit::{Button, ButtonSize, Saved, Segmented};
-use crate::ui::theme::{Palette, RADIUS_CONTROL, RADIUS_SHEET, Typeset as _, text};
+use crate::ui::theme::{Palette, RADIUS_CONTROL, RADIUS_SHEET, Typeset as _, space, text};
 use crate::ui::web_icon::web_icon;
 
 /// The web's sheet width on a wide screen.
@@ -83,6 +83,44 @@ fn head(title: SharedString, p: &Palette) -> Div {
 /// body (the dialog's own gap gives the first 8).
 pub fn body(form: impl IntoElement, _p: &Palette) -> AnyElement {
     div().pt(px(8.)).child(form).into_any_element()
+}
+
+/// The dialog's clear edge above and below a sheet (gpui-component keeps
+/// its `lg` spacing, 16, around a dialog).
+const EDGE: f32 = 16.;
+/// The head: 10 above, the 44px Close, 6 under, its rule.
+const HEAD_H: f32 = 61.;
+/// The footer: 12 above and under its 44px buttons, its rule.
+const FOOT_H: f32 = 69.;
+/// The dialog surface's 1px edge above and below.
+const BORDER: f32 = 2.;
+/// A sheet opened over another sits this much lower (the dialog's layer
+/// offset), so it has that much less room.
+const LAYER: f32 = 16.;
+/// What else sits between: the dialog's 8 under the head, the body's 8, the
+/// gap over the footer, the edge, and room for one sheet over another.
+const BETWEEN: f32 = 8. + 8. + space::L + BORDER + LAYER;
+/// Room at the scrolling fields' edges for the fields' focus rings.
+const RING: f32 = 4.;
+/// The least room the fields keep, however short the window.
+const MIN_ROOM: f32 = 120.;
+
+/// The most the fields of a sheet take in a window `viewport_h` tall, so the
+/// footer under them stays in view (P1-12a).
+pub fn fields_room(viewport_h: f32) -> f32 {
+    (viewport_h - EDGE * 2. - HEAD_H - FOOT_H - BETWEEN).max(MIN_ROOM)
+}
+
+/// A form's fields over its footer, as the web's `.sheet-body` and
+/// `.sheet-foot`: on a window too short for the whole sheet, the fields
+/// scroll and Cancel and Save stay in view under them.
+/// The window comes last: the fields may still borrow it while they're built.
+pub fn pinned(fields: impl IntoElement, footer: Div, window: &Window) -> Div {
+    let room = fields_room(f32::from(window.viewport_size().height));
+    v_flex()
+        .gap(px(space::L))
+        .child(v_flex().id("sheet-fields").max_h(px(room + RING * 2.)).m(px(-RING)).p(px(RING)).overflow_y_scroll().child(fields))
+        .child(footer)
 }
 
 /// A label above its control, muted like the web's.
@@ -192,6 +230,7 @@ fn primary(label: &str, enabled: bool, busy: bool, on_primary: impl Fn(&ClickEve
 /// unless `can_cancel`) and `action` at the right.
 fn bar(p: &Palette, left: impl IntoElement, action: Button, can_cancel: bool) -> Div {
     h_flex()
+        .debug_selector(|| "sheet-footer".into())
         .justify_between()
         .items_center()
         .gap(px(8.))
@@ -213,4 +252,22 @@ fn bar(p: &Palette, left: impl IntoElement, action: Button, can_cancel: bool) ->
                 )
                 .child(action),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn the_footer_stays_inside_the_window() {
+        // The sheet (head, fields, footer and the gaps) fits the room the
+        // dialog leaves on the minimum window, 1280 × 800 at 125% and 1080p
+        // at 150%, even opened over another sheet.
+        for h in [560., 608., 688., 1032.] {
+            let sheet = BORDER + HEAD_H + 8. + 8. + fields_room(h) + space::L + FOOT_H;
+            assert!(sheet <= h - EDGE * 2. - LAYER, "{h}");
+        }
+        assert_eq!(fields_room(200.), MIN_ROOM);
+    }
 }

@@ -26,10 +26,23 @@ use crate::ui::kit::Empty;
 use crate::ui::theme::{Palette, palette, tabular};
 use crate::ui::web_icon::web_icon;
 
-/// Below this content width the web drops its `wide-only` columns.
-const WIDE: f32 = 700.;
 /// Fits a reference such as "ABCD-0128-03".
 const LOAN_W: f32 = 104.;
+/// The client's name never gets less (P1-12a: at 1024 wide it got 30px).
+const CLIENT_MIN: f32 = 160.;
+/// The row's 16px sides and the 16px between its cells.
+const ROW_PAD: f32 = 16.;
+
+/// Which of the optional columns fit beside the client's name at this
+/// content width: Next, then Lent with Paid back (the web's table sizes its
+/// columns; ours are fixed, so they show only with room for them).
+fn loan_columns(width: f32) -> (bool, bool) {
+    // Loan, Client, To pay it off and Status are always there.
+    let base = LOAN_W + CLIENT_MIN + 140. + 120. + ROW_PAD * 2. + ROW_PAD * 3.;
+    let next = width >= base + 210. + ROW_PAD;
+    let lent = next && width >= base + 210. + 130. + 110. + ROW_PAD * 3.;
+    (next, lent)
+}
 /// Below this the web drops the faces too.
 const NARROW: f32 = 480.;
 
@@ -90,7 +103,7 @@ struct Line<'a> {
 impl VzApp {
     pub(crate) fn render_loans_next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
-        let wide = self.content_width(window) >= WIDE;
+        let (wide, roomy) = loan_columns(self.content_width(window));
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let today = self.today;
@@ -144,7 +157,7 @@ impl VzApp {
         // The web's order (DISPLAY_ORDER, then the newest loan first); the
         // status enum is declared in that order.
         lines.sort_by(|a, b| a.status.cmp(&b.status).then_with(|| b.book.id.cmp(&a.book.id)));
-        let lent_shown = view.amount_lent;
+        let lent_shown = view.amount_lent && roomy;
         let narrow = self.content_width(window) < NARROW;
 
         let sub = {
@@ -300,6 +313,26 @@ mod tests {
     use core::prelude::v1::test;
 
     use super::*;
+
+    #[test]
+    fn columns_show_only_with_room_for_the_client() {
+        // The minimum window, 1280 × 800 at 125%, 1080p at 150%, 1366, 1080p.
+        assert_eq!(loan_columns(600.), (false, false));
+        assert_eq!(loan_columns(904.), (true, false));
+        assert_eq!(loan_columns(1160.), (true, true));
+        // Whatever shows, the client keeps at least its minimum.
+        for w in (500..2000).step_by(10) {
+            let w = w as f32;
+            let (next, lent) = loan_columns(w);
+            let fixed = LOAN_W
+                + 140.
+                + 120.
+                + ROW_PAD * 5.
+                + if next { 210. + ROW_PAD } else { 0. }
+                + if lent { 130. + 110. + ROW_PAD * 2. } else { 0. };
+            assert!(w - fixed >= CLIENT_MIN || (!next && !lent), "{w}");
+        }
+    }
 
     #[test]
     fn the_tabs_follow_the_web_and_the_overview_links() {

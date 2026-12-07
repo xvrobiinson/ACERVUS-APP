@@ -1124,22 +1124,22 @@ impl Render for LoanForm {
             .gap(px(space::S))
             .map(|d| if side_by_side { d.flex_1().min_w_0().self_stretch() } else { d.w_full() })
             .child(div().typeset(text::LABEL).child(t("Review before saving", "Revisa antes de guardar")))
-            .child(div().when(side_by_side, |d| d.flex_1()).child(self.preview(&p, parsed.terms.as_ref(), window, cx)))
-            // The footer ends the review column, so it stays in sight beside
-            // the terms (in the sheet look its rule runs to the right edge).
-            .child(sheet::save_footer(
-                &p,
-                if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Create loan", "Crear préstamo") },
-                can_submit,
-                self.done,
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ));
-
-        if side_by_side {
+            .child(div().when(side_by_side, |d| d.flex_1()).child(self.preview(&p, parsed.terms.as_ref(), window, cx)));
+        // The footer under both columns, in view however short the window
+        // (the web's sheet, P1-12a); the columns scroll above it.
+        let footer = sheet::save_footer(
+            &p,
+            if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Create loan", "Crear préstamo") },
+            can_submit,
+            self.done,
+            cx.listener(|this, _, window, cx| this.submit(window, cx)),
+        );
+        let columns = if side_by_side {
             h_flex().items_start().gap(px(space::XL)).child(terms).child(review)
         } else {
             v_flex().gap(px(space::XL)).child(terms).child(review)
-        }
+        };
+        sheet::pinned(columns, footer, window)
     }
 }
 

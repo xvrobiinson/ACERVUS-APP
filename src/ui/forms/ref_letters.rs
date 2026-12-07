@@ -82,7 +82,7 @@ impl RefLettersForm {
 }
 
 impl Render for RefLettersForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let typed = value(&self.letters, cx);
         let letters = clean_prefix(&typed);
@@ -93,23 +93,23 @@ impl Render for RefLettersForm {
             "New loans only, like {sample}. References already given never change.",
             "Solo préstamos nuevos, como {sample}. Las referencias ya dadas no cambian."
         );
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(sheet::field(
+        sheet::pinned(
+            v_flex().gap(px(space::L)).children(error_banner(&p, &self.error)).child(sheet::field(
                 &p,
                 t("Reference letters", "Letras de las referencias"),
                 sheet::tall(Input::new(&self.letters), &p),
                 Some(hint),
                 problem,
-            ))
-            .child(sheet::footer(
+            )),
+            sheet::footer(
                 &p,
                 t("Save", "Guardar"),
                 letters.is_some_and(|l| l != self.saved),
                 self.busy,
                 cx.listener(|this, _, w, cx| this.submit(w, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }
 

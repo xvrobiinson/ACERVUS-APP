@@ -190,7 +190,7 @@ impl UpdateForm {
 }
 
 impl Render for UpdateForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (new, current) = (self.release.version.clone(), env!("CARGO_PKG_VERSION"));
         let notes = self.notes().to_vec();
@@ -206,26 +206,29 @@ impl Render for UpdateForm {
             .label(t("Download", "Descargar"))
             .disabled(busy)
             .on_click(cx.listener(|f, _, w, cx| f.download_in_browser(w, cx)));
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &error))
-            .child(
-                div()
-                    .typeset(text::BODY)
-                    .text_color(p.text)
-                    .child(tr!("Version {new} is ready. You have {current}.", "La versión {new} está lista. Tienes la {current}.")),
-            )
-            .child(
-                v_flex()
-                    .gap(px(space::S))
-                    .child(div().typeset(text::HEADING).text_color(p.text).child(t("What's new", "Novedades")))
-                    .children(notes_list(&p, notes)),
-            )
-            .children(bar)
-            .child(div().typeset(text::CAPTION).text_color(p.faint).child(t(
-                "The app closes while the new version installs. Your data stays as it is.",
-                "La app se cierra mientras se instala la versión nueva. Tus datos se quedan como están.",
-            )))
-            .child(sheet::footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))))
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &error))
+                .child(
+                    div()
+                        .typeset(text::BODY)
+                        .text_color(p.text)
+                        .child(tr!("Version {new} is ready. You have {current}.", "La versión {new} está lista. Tienes la {current}.")),
+                )
+                .child(
+                    v_flex()
+                        .gap(px(space::S))
+                        .child(div().typeset(text::HEADING).text_color(p.text).child(t("What's new", "Novedades")))
+                        .children(notes_list(&p, notes)),
+                )
+                .children(bar)
+                .child(div().typeset(text::CAPTION).text_color(p.faint).child(t(
+                    "The app closes while the new version installs. Your data stays as it is.",
+                    "La app se cierra mientras se instala la versión nueva. Tus datos se quedan como están.",
+                ))),
+            sheet::footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))),
+            window,
+        )
     }
 }

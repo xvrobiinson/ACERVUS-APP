@@ -30,6 +30,15 @@ const BESIDE_RAIL: f32 = RAIL_GAP + RAIL_W + RAIL_GAP;
 pub(crate) const TOOLS_ROOM: f32 = 3. * 36. + 2. * 8.;
 /// The tools' distance from the page's top, the same as the title's.
 const PAGE_TOP: f32 = 16.;
+/// Under this window height the rail keeps only its sections and the
+/// profile face: with Help and Settings it needs about 648px (P1-12a). Both
+/// stay in the profile panel.
+const RAIL_SHORT: f32 = 660.;
+
+/// Whether the rail shows Help and Settings at this window height.
+pub(crate) fn rail_has_foot(viewport_height: f32) -> bool {
+    viewport_height >= RAIL_SHORT
+}
 
 /// The page's space on its right: the same 16 as the rail keeps from the
 /// window and from the cards (owner, 2026-11-26: the cards close to the rail,
@@ -269,7 +278,10 @@ impl VzApp {
         let side = p.side();
         let open = self.route.section();
         let calm = cx.reduce_motion();
-        let (main, foot) = self.rail_links(&side);
+        let (main, mut foot) = self.rail_links(&side);
+        if !rail_has_foot(f32::from(window.viewport_size().height)) {
+            foot.clear();
+        }
         let link = |l: Link, cx: &mut Context<Self>| -> AnyElement {
             let on = matches!(l.go, Go::To(r) if r == open);
             // The welcome tour points at these, as it did at the top bar.
@@ -422,4 +434,18 @@ fn rail_link(side: &SideColors, l: &Link, on: bool, calm: bool) -> Stateful<Div>
             }])
         }))
         .child(tip.bg(side.tip_bg).text_color(side.tip_ink).child(l.label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rail_has_foot;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn short_windows_leave_help_and_settings_to_the_panel() {
+        // The minimum window (560) and 1280 × 800 at 125% (608) are short.
+        assert!(!rail_has_foot(560.));
+        assert!(!rail_has_foot(608.));
+        assert!(rail_has_foot(688.));
+    }
 }

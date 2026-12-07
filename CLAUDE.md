@@ -315,6 +315,22 @@ Debug starts (isolated demo): `setup` (the card over the demo's books, the
 loan to do), `setup-must`, `setup-ready`; with `sync-pending+setup+tour-0`
 the welcome, `tour-7` the last card.
 
+Window sizes (Visual Evolution P1-12a, 2026-12-07, the owner's picks 1A–5A;
+measured by logical window size on a 100% screen, not on real 125–200%
+screens): under 660px of window height the rail keeps its sections and the
+profile face, Help and Settings stay in the profile panel
+(`frame::rail_has_foot`). Money's top row is the web's (`TopFit`): under 700
+of content, Cash on hand across the row and the two accounts side by side;
+amounts never wrap and shrink to fit. Sheet forms keep Cancel and Save in
+view: the fields scroll above the footer (`sheet::pinned(fields, footer,
+window)`, `fields_room`, sized for a sheet opened over another; the footer
+carries the `sheet-footer` debug selector). Every sheet form with a footer
+uses it except Delete my account and the Drive key's last step, left as they
+were (short). The Loans table shows Next and then Lent with Paid back only
+while the client's name keeps 160px (`loan_columns`). The six figures' lines
+wrap at their spaces only (GPUI also breaks after "(" and "+"); a Settings
+row puts its control under the words when they'd get less than 200px.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,

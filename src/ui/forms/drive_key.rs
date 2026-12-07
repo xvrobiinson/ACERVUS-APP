@@ -488,7 +488,7 @@ impl DriveKeyForm {
 }
 
 impl Render for DriveKeyForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let say = |s: String| div().typeset(text::BODY).text_color(p.muted).child(s);
         let error = self.error.clone();
@@ -501,58 +501,77 @@ impl Render for DriveKeyForm {
         );
         let banner = |error: Option<String>| super::error_banner(&p, &error);
         match self.step {
-            Step::Show if self.rotating => body
+            Step::Show if self.rotating => {
+                let fields = body
                 .child(say(tr!(
                     "New backups of {name} in Google Drive will be encrypted with this new recovery key. This PC keeps the old key to open older backups. Other PCs pause their Drive backups until the new key is entered there.",
                     "Las copias nuevas de {name} en Google Drive se cifrarán con esta clave de recuperación nueva. Esta PC guarda la clave vieja para abrir las copias anteriores. Las otras PC pausan sus copias en Drive hasta que se escriba ahí la clave nueva."
                 )))
                 .children(self.key_panel(cx))
                 .child(div().typeset(text::BODY).text_color(p.text).child(away))
-                .children(banner(error))
-                .child(footer(&p, t("I've saved it", "Ya la guardé"), !self.checking, false, submit)),
-            Step::Show => body
-                .child(say(tr!(
-                    "The copies of {name} in Google Drive are encrypted with this recovery key.",
-                    "Las copias de {name} en Google Drive se cifran con esta clave de recuperación."
-                )))
-                .children(self.key_panel(cx))
-                .child(div().typeset(text::BODY).text_color(p.text).child(away))
-                .children(banner(error))
-                .child(footer(&p, t("I've saved it", "Ya la guardé"), true, false, submit)),
+                .children(banner(error));
+                let footer = footer(&p, t("I've saved it", "Ya la guardé"), !self.checking, false, submit);
+                sheet::pinned(fields, footer, window)
+            }
+            Step::Show => {
+                let fields = body
+                    .child(say(tr!(
+                        "The copies of {name} in Google Drive are encrypted with this recovery key.",
+                        "Las copias de {name} en Google Drive se cifran con esta clave de recuperación."
+                    )))
+                    .children(self.key_panel(cx))
+                    .child(div().typeset(text::BODY).text_color(p.text).child(away))
+                    .children(banner(error));
+                let footer = footer(&p, t("I've saved it", "Ya la guardé"), true, false, submit);
+                sheet::pinned(fields, footer, window)
+            }
             Step::Confirm => {
                 let (a, b) = self.asks;
-                body.child(say(tr!(
-                    "To check you have it, type group {a} and group {b} of your recovery key.",
-                    "Para comprobar que la tienes, escribe el grupo {a} y el grupo {b} de tu clave de recuperación."
-                )))
-                .child(
-                    field_row()
-                        .child(grow_field(field(&p, &tr!("Group {a}", "Grupo {a}"), sheet::tall(Input::new(&self.first), &p), None, None)))
-                        .child(grow_field(field(&p, &tr!("Group {b}", "Grupo {b}"), sheet::tall(Input::new(&self.second), &p), None, None))),
-                )
-                .children(
-                    self.checking
-                        .then(|| say(t("Setting the new key with the cloud…", "Poniendo la clave nueva con la nube…").to_string())),
-                )
-                .children(banner(error))
-                .child(footer_with(
+                let fields = body
+                    .child(say(tr!(
+                        "To check you have it, type group {a} and group {b} of your recovery key.",
+                        "Para comprobar que la tienes, escribe el grupo {a} y el grupo {b} de tu clave de recuperación."
+                    )))
+                    .child(
+                        field_row()
+                            .child(grow_field(field(
+                                &p,
+                                &tr!("Group {a}", "Grupo {a}"),
+                                sheet::tall(Input::new(&self.first), &p),
+                                None,
+                                None,
+                            )))
+                            .child(grow_field(field(
+                                &p,
+                                &tr!("Group {b}", "Grupo {b}"),
+                                sheet::tall(Input::new(&self.second), &p),
+                                None,
+                                None,
+                            ))),
+                    )
+                    .children(
+                        self.checking
+                            .then(|| say(t("Setting the new key with the cloud…", "Poniendo la clave nueva con la nube…").to_string())),
+                    )
+                    .children(banner(error));
+                let footer = footer_with(
                     &p,
-                    Button::new("key-again")
-                        .ghost()
-                        .small()
-                        .label(t("Show the key again", "Ver la clave de nuevo"))
-                        .on_click(cx.listener(|this, _, w, cx| {
+                    Button::new("key-again").ghost().small().label(t("Show the key again", "Ver la clave de nuevo")).on_click(cx.listener(
+                        |this, _, w, cx| {
                             if !this.checking {
                                 this.go(Step::Show, w, cx)
                             }
-                        })),
+                        },
+                    )),
                     if self.rotating { t("Use the new key", "Usar la clave nueva") } else { t("Turn on backups", "Activar las copias") },
                     !self.checking,
                     self.checking,
                     submit,
-                ))
+                );
+                sheet::pinned(fields, footer, window)
             }
-            Step::Current => body
+            Step::Current => {
+                let fields = body
                 .child(say(
                     t(
                         "Windows Hello isn't set up on this PC. To make a new recovery key, type this business's current one.",
@@ -560,9 +579,12 @@ impl Render for DriveKeyForm {
                     )
                     .to_string(),
                 ))
-                .child(field(&p, t("Current recovery key", "Clave de recuperación actual"), sheet::tall(Input::new(&self.typed), &p), None, error))
-                .child(footer(&p, t("Continue", "Continuar"), true, false, submit)),
-            Step::Enter if self.from != Some(Source::Drive) => body
+                .child(field(&p, t("Current recovery key", "Clave de recuperación actual"), sheet::tall(Input::new(&self.typed), &p), None, error));
+                let footer = footer(&p, t("Continue", "Continuar"), true, false, submit);
+                sheet::pinned(fields, footer, window)
+            }
+            Step::Enter if self.from != Some(Source::Drive) => {
+                let fields = body
                 .child(say(
                     if self.from == Some(Source::Replace) {
                         t(
@@ -581,9 +603,12 @@ impl Render for DriveKeyForm {
                 .children(
                     self.checking
                         .then(|| say(t("Checking this key with the cloud…", "Comprobando esta clave con la nube…").to_string())),
-                )
-                .child(footer(&p, t("Continue", "Continuar"), !self.checking, self.checking, submit)),
-            Step::Enter => body
+                );
+                let footer = footer(&p, t("Continue", "Continuar"), !self.checking, self.checking, submit);
+                sheet::pinned(fields, footer, window)
+            }
+            Step::Enter => {
+                let fields = body
                 .child(say(
                     t(
                         "This business already has backups in Google Drive, encrypted with a recovery key. Enter that key so new backups use it too.",
@@ -594,23 +619,23 @@ impl Render for DriveKeyForm {
                 .child(field(&p, t("Recovery key", "Clave de recuperación"), sheet::tall(Input::new(&self.typed), &p), None, error))
                 .children(self.checking.then(|| {
                     say(t("Opening a backup in Google Drive with this key…", "Abriendo una copia en Google Drive con esta clave…").to_string())
-                }))
-                .child(footer_with(
+                }));
+                let footer = footer_with(
                     &p,
-                    Button::new("key-none")
-                        .ghost()
-                        .small()
-                        .label(t("I don't have it", "No la tengo"))
-                        .on_click(cx.listener(|this, _, w, cx| {
+                    Button::new("key-none").ghost().small().label(t("I don't have it", "No la tengo")).on_click(cx.listener(
+                        |this, _, w, cx| {
                             if !this.checking {
                                 this.go(Step::Warn, w, cx)
                             }
-                        })),
+                        },
+                    )),
                     t("Continue", "Continuar"),
                     !self.checking,
                     self.checking,
                     submit,
-                )),
+                );
+                sheet::pinned(fields, footer, window)
+            }
             Step::Warn => {
                 // From "I don't have it", or because the copies couldn't be read.
                 let (why, back) = if self.key_id.is_some() {
@@ -636,10 +661,16 @@ impl Render for DriveKeyForm {
                         None,
                     )
                 };
-                body.child(div().typeset(text::BODY).text_color(p.text).child(why))
-                    .child(say(t("A new recovery key is made for new backups.", "Se crea una clave de recuperación nueva para las copias nuevas.").to_string()))
-                    .children(banner(error))
-                    .child(footer_with(&p, div().children(back), t("Make a new key", "Crear una clave nueva"), true, false, submit))
+                let fields = body
+                    .child(div().typeset(text::BODY).text_color(p.text).child(why))
+                    .child(say(t(
+                        "A new recovery key is made for new backups.",
+                        "Se crea una clave de recuperación nueva para las copias nuevas.",
+                    )
+                    .to_string()))
+                    .children(banner(error));
+                let footer = footer_with(&p, div().children(back), t("Make a new key", "Crear una clave nueva"), true, false, submit);
+                sheet::pinned(fields, footer, window)
             }
             Step::Reveal => body
                 .child(say(tr!(
@@ -648,14 +679,9 @@ impl Render for DriveKeyForm {
                 )))
                 .children(self.key_panel(cx))
                 .child(div().typeset(text::BODY).text_color(p.text).child(away))
-                .child(
-                    h_flex().justify_end().pt(px(space::S)).child(
-                        Button::new("key-done")
-                            .primary()
-                            .label(t("Done", "Listo"))
-                            .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
-                    ),
-                ),
+                .child(h_flex().justify_end().pt(px(space::S)).child(
+                    Button::new("key-done").primary().label(t("Done", "Listo")).on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
+                )),
         }
     }
 }

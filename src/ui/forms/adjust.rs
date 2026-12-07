@@ -102,7 +102,7 @@ impl AdjustForm {
 }
 
 impl Render for AdjustForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let money = self.snap.settings.money();
         let today = crate::utils::dates::today();
@@ -133,26 +133,27 @@ impl Render for AdjustForm {
         let can_submit = cap.is_ok() && int.is_ok() && date_err.is_none() && changed && !reason.trim().is_empty();
         let money_input =
             |s: &Entity<InputState>| sheet::tall(Input::new(s).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p);
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "Type what you really have in each account. An adjustment is recorded for each difference, so the history still adds up. Loans and payments are not changed; edit those directly.",
-                "Escribe lo que realmente tienes en cada cuenta. Se registra un ajuste por cada diferencia, para que el historial cuadre. Los préstamos y pagos no cambian; edítalos directamente.",
-            )))
-            .child(
-                field_row()
-                    .child(grow_field(sheet::field(&p, Account::Capital.label(), money_input(&self.capital), cap_hint, cap_err)))
-                    .child(grow_field(sheet::field(&p, Account::Interest.label(), money_input(&self.interest), int_hint, int_err))),
-            )
-            .child(div().w(px(DATE_WIDTH)).child(sheet::field(&p, t("As of", "Al día"), self.date.clone(), None, date_err)))
-            .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, reason_err))
-            .child(sheet::save_footer(
-                &p,
-                t("Save adjustment", "Guardar ajuste"),
-                can_submit,
-                self.done,
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+        let fields = v_flex()
+        .gap(px(space::L))
+        .children(error_banner(&p, &self.error))
+        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+            "Type what you really have in each account. An adjustment is recorded for each difference, so the history still adds up. Loans and payments are not changed; edit those directly.",
+            "Escribe lo que realmente tienes en cada cuenta. Se registra un ajuste por cada diferencia, para que el historial cuadre. Los préstamos y pagos no cambian; edítalos directamente.",
+        )))
+        .child(
+            field_row()
+                .child(grow_field(sheet::field(&p, Account::Capital.label(), money_input(&self.capital), cap_hint, cap_err)))
+                .child(grow_field(sheet::field(&p, Account::Interest.label(), money_input(&self.interest), int_hint, int_err))),
+        )
+        .child(div().w(px(DATE_WIDTH)).child(sheet::field(&p, t("As of", "Al día"), self.date.clone(), None, date_err)))
+        .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, reason_err));
+        let footer = sheet::save_footer(
+            &p,
+            t("Save adjustment", "Guardar ajuste"),
+            can_submit,
+            self.done,
+            cx.listener(|this, _, window, cx| this.submit(window, cx)),
+        );
+        sheet::pinned(fields, footer, window)
     }
 }

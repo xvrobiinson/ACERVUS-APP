@@ -69,22 +69,31 @@ fn groups(panels: &[SettingsPanel]) -> Vec<(&'static str, Vec<Row>)> {
 
 /// A card's row (`.pg-setrow`): the title and a line under it, the control
 /// on the right; a rule above all but the first.
+/// The control goes under the words when the panel leaves them less than
+/// [`ROW_WORDS`] beside it (P1-12a: at 1024 wide the colour theme's words
+/// were squeezed to six lines).
 fn set_row(p: &Palette, first: bool, title: &str, hint: Option<&str>, control: impl IntoElement) -> Div {
     h_flex()
+        .flex_wrap()
         .justify_between()
-        .gap(px(16.))
+        .gap_x(px(16.))
+        .gap_y(px(10.))
         .px(px(20.))
         .py(px(14.))
         .when(!first, |d| d.border_t_1().border_color(p.rule))
         .child(
             v_flex()
-                .min_w_0()
+                .flex_1()
+                .min_w(px(ROW_WORDS))
                 .gap(px(2.))
                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title.to_string()))
                 .children(hint.map(|h| div().text_size(px(12.5)).text_color(p.muted).child(h.to_string()))),
         )
         .child(div().flex_none().child(control))
 }
+
+/// The least room a settings row's words keep beside its control.
+const ROW_WORDS: f32 = 200.;
 
 /// One colour theme to pick (`.pal-opt`): its preview and its name; the
 /// chosen one has the accent's edge.

@@ -227,7 +227,7 @@ impl EntryForm {
 }
 
 impl Render for EntryForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let money = self.snap.settings.money();
         let today = crate::utils::dates::today();
@@ -318,59 +318,60 @@ impl Render for EntryForm {
             ),
             EntryKind::Adjustment => t("A correction to one account's balance.", "Una corrección al saldo de una cuenta."),
         };
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .when(new_record, |d| {
-                d.child(sheet::field(&p, t("Record type", "Tipo de registro"), sheet::choice(record_type, &p), None, None))
-            })
-            .child(div().typeset(text::BODY).text_color(p.muted).child(explain))
-            .child(sheet::field(
-                &p,
-                account_label,
-                account_tiles,
-                (self.kind == EntryKind::Transfer).then(|| {
-                    let to = self.account.other().label();
-                    tr!("Goes to {to}", "Pasa a {to}")
-                }),
-                None,
-            ))
-            .when(self.kind == EntryKind::Adjustment, |d| {
-                d.child(sheet::field(&p, t("Direction", "Sentido"), sheet::choice(direction, &p), None, None))
-            })
-            .child(
-                field_row()
-                    .child(grow_field(sheet::field(
-                        &p,
-                        t("Amount", "Monto"),
-                        sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
-                        None,
-                        amount_err,
-                    )))
-                    .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
-            )
-            .child(sheet::field(
-                &p,
-                match self.kind {
-                    EntryKind::Expense => t("What was it for?", "¿En qué fue?"),
-                    EntryKind::Income => t("Where did it come from?", "¿De dónde vino?"),
-                    EntryKind::Transfer => t("Note", "Nota"),
-                    EntryKind::Adjustment => t("Reason for the adjustment", "Motivo del ajuste"),
-                },
-                sheet::tall(Input::new(&self.description), &p),
-                None,
-                desc_err,
-            ))
-            .when(self.editing.is_some(), |d| {
-                d.child(sheet::field(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .when(new_record, |d| {
+                    d.child(sheet::field(&p, t("Record type", "Tipo de registro"), sheet::choice(record_type, &p), None, None))
+                })
+                .child(div().typeset(text::BODY).text_color(p.muted).child(explain))
+                .child(sheet::field(
                     &p,
-                    t("Reason for the change", "Motivo del cambio"),
-                    sheet::tall(Input::new(&self.reason), &p),
-                    None,
+                    account_label,
+                    account_tiles,
+                    (self.kind == EntryKind::Transfer).then(|| {
+                        let to = self.account.other().label();
+                        tr!("Goes to {to}", "Pasa a {to}")
+                    }),
                     None,
                 ))
-            })
-            .child(sheet::save_footer(
+                .when(self.kind == EntryKind::Adjustment, |d| {
+                    d.child(sheet::field(&p, t("Direction", "Sentido"), sheet::choice(direction, &p), None, None))
+                })
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Amount", "Monto"),
+                            sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                            None,
+                            amount_err,
+                        )))
+                        .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                )
+                .child(sheet::field(
+                    &p,
+                    match self.kind {
+                        EntryKind::Expense => t("What was it for?", "¿En qué fue?"),
+                        EntryKind::Income => t("Where did it come from?", "¿De dónde vino?"),
+                        EntryKind::Transfer => t("Note", "Nota"),
+                        EntryKind::Adjustment => t("Reason for the adjustment", "Motivo del ajuste"),
+                    },
+                    sheet::tall(Input::new(&self.description), &p),
+                    None,
+                    desc_err,
+                ))
+                .when(self.editing.is_some(), |d| {
+                    d.child(sheet::field(
+                        &p,
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), &p),
+                        None,
+                        None,
+                    ))
+                }),
+            sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -381,7 +382,9 @@ impl Render for EntryForm {
                 can_submit,
                 self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }
 

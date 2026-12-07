@@ -44,6 +44,53 @@ struct Move {
     loan: Option<i64>,
 }
 
+/// The sizes of Money's top row for a content width (money-page.css):
+/// 1.4fr 1fr 1fr, or under 700 the cash across the row and the two accounts
+/// side by side. An amount takes its usual size when it fits its card, else
+/// the size that does (Manrope's tabular figures are 0.62em wide, as for the
+/// Overview's six), so it never wraps or is cut.
+struct TopFit {
+    narrow: bool,
+    /// The room for the cash amount and for an account's amount.
+    cash_room: f32,
+    account_room: f32,
+}
+
+impl TopFit {
+    const GAP: f32 = 14.;
+    const NARROW_GAP: f32 = 10.;
+    const NARROW_BELOW: f32 = 700.;
+    const CASH_PAD: f32 = 20.;
+
+    fn new(width: f32) -> Self {
+        let narrow = width < Self::NARROW_BELOW;
+        let (cash, account) = if narrow {
+            (width, (width - Self::NARROW_GAP) / 2.)
+        } else {
+            let unit = (width - Self::GAP * 2.) / 3.4;
+            (unit * 1.4, unit)
+        };
+        let pad = if narrow { 14. } else { 18. };
+        Self { narrow, cash_room: (cash - Self::CASH_PAD * 2.).max(0.), account_room: (account - pad * 2.).max(0.) }
+    }
+
+    fn account_pad(&self) -> f32 {
+        if self.narrow { 14. } else { 18. }
+    }
+
+    fn fit(room: f32, text: &str, usual: f32) -> f32 {
+        (room / (text.chars().count().max(1) as f32 * 0.62)).clamp(12., usual)
+    }
+
+    fn cash(&self, text: &str) -> f32 {
+        Self::fit(self.cash_room, text, 34.)
+    }
+
+    fn account(&self, text: &str) -> f32 {
+        Self::fit(self.account_room, text, if self.narrow { 17. } else { 20. })
+    }
+}
+
 impl VzApp {
     pub(crate) fn render_money_next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = palette(cx);
@@ -57,14 +104,16 @@ impl VzApp {
             Vec::new(),
         );
 
-        // Cash first, then the two accounts (1.4fr 1fr 1fr; two a row narrow).
+        // Cash first, then the two accounts (1.4fr 1fr 1fr); under 700 the
+        // web's phone layout: cash across the row, the accounts side by side.
+        // Amounts never wrap and shrink to fit as a last guard (P1-12a).
+        let top_fit = TopFit::new(self.content_width(window));
         let pg = p.pages();
         let layer = || div().absolute().top_0().left_0().size_full().rounded(px(24.));
         let cash = div()
             .relative()
-            .flex_grow(1.4)
-            .flex_basis(px(0.))
-            .min_w(px(220.))
+            .when(top_fit.narrow, |d| d.w_full())
+            .when(!top_fit.narrow, |d| d.flex_grow(1.4).flex_basis(px(0.)).min_w_0())
             .rounded(px(24.))
             .shadow(elevation(&p, Elevation::Raised))
             .child(layer().bg(linear_gradient(120., linear_color_stop(pg.cash_from, 0.), linear_color_stop(pg.cash_mid, 0.55))))
@@ -76,25 +125,28 @@ impl VzApp {
                     .px(px(20.))
                     .py(px(18.))
                     .child(div().text_size(px(13.)).text_color(pg.cash_label).child(t("Cash on hand", "Efectivo disponible")))
-                    .child(
+                    .child({
+                        let amount = money.format(s.available_cash);
                         div()
+                            .whitespace_nowrap()
                             .font_family(font::DISPLAY)
-                            .text_size(px(34.))
+                            .text_size(px(top_fit.cash(&amount)))
                             .line_height(px(38.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .font_features(tabular())
                             .text_color(p.fab().ink)
-                            .child(sel(money.format(s.available_cash))),
-                    ),
+                            .child(sel(amount))
+                    }),
             );
         let account = |label: &'static str, v: i64| {
+            let amount = money.format(v);
             v_flex()
                 .flex_grow(1.)
                 .flex_basis(px(0.))
-                .min_w(px(160.))
+                .min_w_0()
                 .gap(px(6.))
-                .px(px(18.))
-                .py(px(16.))
+                .px(px(top_fit.account_pad()))
+                .py(px(if top_fit.narrow { 14. } else { 16. }))
                 .rounded(px(24.))
                 .bg(p.surface)
                 .border_1()
@@ -103,20 +155,23 @@ impl VzApp {
                 .child(div().text_size(px(13.)).text_color(p.muted).child(label))
                 .child(
                     div()
-                        .text_size(px(20.))
+                        .whitespace_nowrap()
+                        .text_size(px(top_fit.account(&amount)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_features(tabular())
                         .text_color(p.text)
-                        .child(sel(money.format(v))),
+                        .child(sel(amount)),
                 )
         };
-        let top = h_flex()
-            .flex_wrap()
-            .items_stretch()
-            .gap(px(14.))
-            .child(cash)
-            .child(account(t("Available capital", "Capital disponible"), s.available_capital))
-            .child(account(t("Available interest", "Interés disponible"), s.available_interest));
+        let accounts = [
+            account(t("Available capital", "Capital disponible"), s.available_capital),
+            account(t("Available interest", "Interés disponible"), s.available_interest),
+        ];
+        let top = if top_fit.narrow {
+            v_flex().gap(px(TopFit::NARROW_GAP)).child(cash).child(h_flex().items_stretch().gap(px(TopFit::NARROW_GAP)).children(accounts))
+        } else {
+            h_flex().items_stretch().gap(px(TopFit::GAP)).child(cash).children(accounts)
+        };
 
         // The actions.
         let mut acts: Vec<AnyElement> = Vec::new();
@@ -356,5 +411,42 @@ impl VzApp {
         }
         out.sort_by_key(|m| std::cmp::Reverse((m.day, m.order)));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TopFit;
+    use core::prelude::v1::test;
+
+    /// What an amount at `size` takes, as `fit` reckons it.
+    fn takes(text: &str, size: f32) -> f32 {
+        text.chars().count() as f32 * 0.62 * size
+    }
+
+    #[test]
+    fn narrow_follows_the_web() {
+        assert!(TopFit::new(600.).narrow);
+        assert!(!TopFit::new(700.).narrow);
+    }
+
+    #[test]
+    fn amounts_fit_their_cards_at_every_width() {
+        for width in [520., 600., 699., 700., 760., 900., 1200., 1800.] {
+            let f = TopFit::new(width);
+            for amount in ["RD$296,400.00", "RD$12,345,678.90", "RD$999,999,999.99"] {
+                assert!(takes(amount, f.cash(amount)) <= f.cash_room + 0.5 || f.cash(amount) == 12., "{width} {amount}");
+                assert!(takes(amount, f.account(amount)) <= f.account_room + 0.5 || f.account(amount) == 12., "{width} {amount}");
+            }
+        }
+    }
+
+    #[test]
+    fn usual_sizes_when_there_is_room() {
+        let wide = TopFit::new(1400.);
+        assert_eq!(wide.cash("RD$296,400.00"), 34.);
+        assert_eq!(wide.account("RD$251,500.00"), 20.);
+        let narrow = TopFit::new(600.);
+        assert_eq!(narrow.account("RD$251,500.00"), 17.);
     }
 }

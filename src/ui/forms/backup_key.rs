@@ -73,22 +73,25 @@ impl BackupKeyForm {
 }
 
 impl Render for BackupKeyForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        v_flex()
-            .gap(px(space::L))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "This backup is encrypted with a recovery key this PC doesn't have. Enter that key to restore it.",
-                "Esta copia está cifrada con una clave de recuperación que esta PC no tiene. Escribe esa clave para restaurarla.",
-            )))
-            .child(field(
-                &p,
-                t("Recovery key", "Clave de recuperación"),
-                sheet::tall(Input::new(&self.typed), &p),
-                None,
-                self.error.clone(),
-            ))
-            .child(footer(&p, t("Continue", "Continuar"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+                    "This backup is encrypted with a recovery key this PC doesn't have. Enter that key to restore it.",
+                    "Esta copia está cifrada con una clave de recuperación que esta PC no tiene. Escribe esa clave para restaurarla.",
+                )))
+                .child(field(
+                    &p,
+                    t("Recovery key", "Clave de recuperación"),
+                    sheet::tall(Input::new(&self.typed), &p),
+                    None,
+                    self.error.clone(),
+                )),
+            footer(&p, t("Continue", "Continuar"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))),
+            window,
+        )
     }
 }
 

@@ -332,7 +332,7 @@ impl ClientForm {
 }
 
 impl Render for ClientForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let input = self.input(cx);
         let name_error = (self.show_errors && input.full_name.trim().is_empty())
@@ -340,34 +340,49 @@ impl Render for ClientForm {
         let email = input.email.trim();
         let email_error = (!email.is_empty() && self.show_errors && !email.contains('@'))
             .then(|| t("Enter a valid email address", "Escribe un correo válido").to_string());
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(sheet::field(&p, t("Full name", "Nombre completo"), sheet::tall(Input::new(&self.name), &p), None, name_error))
-            .child(
-                field_row()
-                    .child(grow_field(sheet::field(
-                        &p,
-                        t("ID number", "Número de identificación"),
-                        sheet::tall(Input::new(&self.id_number), &p),
-                        None,
-                        None,
-                    )))
-                    .child(grow_field(sheet::field(&p, t("Phone", "Teléfono"), sheet::tall(Input::new(&self.phone), &p), None, None))),
-            )
-            .child(
-                field_row()
-                    .child(grow_field(sheet::field(&p, t("Address", "Dirección"), sheet::tall(Input::new(&self.address), &p), None, None)))
-                    .child(grow_field(sheet::field(&p, t("Email", "Correo"), sheet::tall(Input::new(&self.email), &p), None, email_error))),
-            )
-            .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
-            .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
-            .child(sheet::save_footer(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .child(sheet::field(&p, t("Full name", "Nombre completo"), sheet::tall(Input::new(&self.name), &p), None, name_error))
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("ID number", "Número de identificación"),
+                            sheet::tall(Input::new(&self.id_number), &p),
+                            None,
+                            None,
+                        )))
+                        .child(grow_field(sheet::field(&p, t("Phone", "Teléfono"), sheet::tall(Input::new(&self.phone), &p), None, None))),
+                )
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Address", "Dirección"),
+                            sheet::tall(Input::new(&self.address), &p),
+                            None,
+                            None,
+                        )))
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Email", "Correo"),
+                            sheet::tall(Input::new(&self.email), &p),
+                            None,
+                            email_error,
+                        ))),
+                )
+                .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
+                .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None)),
+            sheet::save_footer(
                 &p,
                 if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Add client", "Agregar cliente") },
                 !self.reading_photo,
                 self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }

@@ -470,7 +470,19 @@ impl VzApp {
                                         (h.bad, Some(div().flex_none().size(px(6.)).rounded_full().bg(p.negative).into_any_element()))
                                     }
                                 };
-                                h_flex().gap(px(4.)).text_color(color).children(mark).child(sel(c.text))
+                                // A line too long for a narrow card wraps under
+                                // itself instead of running past the edge, only
+                                // at its spaces: GPUI would also break after "("
+                                // or "+", splitting "(+15.8%)" (P1-12a).
+                                let words: Vec<String> = c.text.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+                                h_flex().min_w_0().gap(px(4.)).text_color(color).children(mark).child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .gap_x(px(3.))
+                                        .children(words.into_iter().map(|w| div().whitespace_nowrap().child(sel(w)))),
+                                )
                             })),
                     ),
             )

@@ -175,7 +175,7 @@ impl WaTextForm {
 }
 
 impl Render for WaTextForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let tags = h_flex().flex_wrap().gap(px(6.)).children(WA_TAGS.iter().map(|tag| {
             let tag = *tag;
@@ -221,18 +221,20 @@ impl Render for WaTextForm {
             })
             .collect();
         let mut boxes = boxes.into_iter();
-        v_flex()
-            .gap(px(space::M))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::CAPTION).text_color(p.muted).child(t(
-                "What your clients get when you press WhatsApp. One wording for the whole business; every phone and PC sends it. Click a tag to put it where you're writing; it's filled in when the message is sent.",
-                "Lo que reciben tus clientes cuando pulsas WhatsApp. Un mismo texto para todo el negocio; cada teléfono y PC lo envía. Haz clic en una etiqueta para ponerla donde escribes; se llena al enviar el mensaje.",
-            )))
-            .child(tags)
-            .child(group(t("Reminders", "Recordatorios")))
-            .children(boxes.by_ref().take(3))
-            .child(group(t("Receipts", "Recibos")))
-            .children(boxes)
-            .child(sheet::footer(&p, t("Save messages", "Guardar mensajes"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+        let fields = v_flex()
+        .gap(px(space::M))
+        .children(error_banner(&p, &self.error))
+        .child(div().typeset(text::CAPTION).text_color(p.muted).child(t(
+            "What your clients get when you press WhatsApp. One wording for the whole business; every phone and PC sends it. Click a tag to put it where you're writing; it's filled in when the message is sent.",
+            "Lo que reciben tus clientes cuando pulsas WhatsApp. Un mismo texto para todo el negocio; cada teléfono y PC lo envía. Haz clic en una etiqueta para ponerla donde escribes; se llena al enviar el mensaje.",
+        )))
+        .child(tags)
+        .child(group(t("Reminders", "Recordatorios")))
+        .children(boxes.by_ref().take(3))
+        .child(group(t("Receipts", "Recibos")))
+        .children(boxes);
+        let footer =
+            sheet::footer(&p, t("Save messages", "Guardar mensajes"), true, false, cx.listener(|this, _, w, cx| this.submit(w, cx)));
+        sheet::pinned(fields, footer, window)
     }
 }

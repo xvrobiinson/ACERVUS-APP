@@ -6,7 +6,7 @@ use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::sheet::danger_footer;
+use super::sheet::{self, danger_footer};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::tr;
@@ -54,7 +54,7 @@ impl DriveTrashForm {
 }
 
 impl Render for DriveTrashForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (n, checked) = (self.ids.len(), self.checked.clone());
         let say = |s: String| div().typeset(text::BODY).text_color(p.text).child(s);
@@ -79,7 +79,7 @@ impl Render for DriveTrashForm {
                     "Copias en tu Google Drive hechas con una clave de recuperación vieja: {n}, hechas del {first} al {last}. Cada una se descargó y se abrió con esa clave."
                 )
             };
-            return v_flex()
+            let fields = v_flex()
                 .gap(px(space::M))
                 .child(say(found))
                 .child(say(tr!(
@@ -105,11 +105,10 @@ impl Render for DriveTrashForm {
                 .child(div().typeset(text::BODY).text_color(p.muted).child(t(
                     "Backups made with the recovery key in use and the books themselves aren't touched.",
                     "Las copias hechas con la clave de recuperación en uso y los registros en sí no se tocan.",
-                )))
-                .child(footer)
-                .into_any_element();
+                )));
+            return sheet::pinned(fields, footer, window).into_any_element();
         }
-        v_flex()
+        let fields = v_flex()
             .gap(px(space::M))
             .child(say(tr!(
                 "Old copies in your Google Drive aren't encrypted: {n}. They are from before backups were encrypted, may include other businesses you backed up with this Google account, and anyone who gets into that account can read them.",
@@ -129,8 +128,7 @@ impl Render for DriveTrashForm {
             .child(div().typeset(text::BODY).text_color(p.muted).child(t(
                 "Your encrypted backups and the books themselves aren't touched.",
                 "Tus copias cifradas y los registros en sí no se tocan.",
-            )))
-            .child(footer)
-            .into_any_element()
+            )));
+        sheet::pinned(fields, footer, window).into_any_element()
     }
 }

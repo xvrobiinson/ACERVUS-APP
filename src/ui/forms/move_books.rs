@@ -123,32 +123,33 @@ impl MoveBooksForm {
 }
 
 impl Render for MoveBooksForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let import::Counts { clients, loans, payments } = self.counts;
         let never = sheet::beside_field(Button::new("move-never"), &p)
             .ghost()
             .label(t("Don't ask again", "No volver a preguntar"))
             .on_click(cx.listener(|f, _, w, cx| f.never(w, cx)));
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::BODY).text_color(p.text).child(tr!(
-                "This PC has books that aren't in the cloud: {clients} clients, {loans} loans and {payments} payments.",
-                "Esta PC tiene registros que no están en la nube: {clients} clientes, {loans} préstamos y {payments} pagos."
-            )))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "Moving them makes a new business you can open here and in the phone app. The cloud checks every figure first; if anything differs, nothing is moved. The file on this PC is never changed. If you already moved these books before, choose \"Don't ask again\".",
-                "Moverlos crea un negocio nuevo que puedes abrir aquí y en la app del teléfono. La nube revisa cada cifra primero; si algo no cuadra, no se mueve nada. El archivo de esta PC nunca se cambia. Si ya moviste estos registros antes, elige \"No volver a preguntar\".",
-            )))
-            .child(sheet::footer_with(
-                &p,
-                never,
-                if self.busy { t("Moving…", "Moviendo…") } else { t("Move to the cloud", "Mover a la nube") },
-                !self.busy,
-                self.busy,
-                cx.listener(|f, _, w, cx| f.submit(w, cx)),
-            ))
+        let fields = v_flex()
+        .gap(px(space::L))
+        .children(error_banner(&p, &self.error))
+        .child(div().typeset(text::BODY).text_color(p.text).child(tr!(
+            "This PC has books that aren't in the cloud: {clients} clients, {loans} loans and {payments} payments.",
+            "Esta PC tiene registros que no están en la nube: {clients} clientes, {loans} préstamos y {payments} pagos."
+        )))
+        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+            "Moving them makes a new business you can open here and in the phone app. The cloud checks every figure first; if anything differs, nothing is moved. The file on this PC is never changed. If you already moved these books before, choose \"Don't ask again\".",
+            "Moverlos crea un negocio nuevo que puedes abrir aquí y en la app del teléfono. La nube revisa cada cifra primero; si algo no cuadra, no se mueve nada. El archivo de esta PC nunca se cambia. Si ya moviste estos registros antes, elige \"No volver a preguntar\".",
+        )));
+        let footer = sheet::footer_with(
+            &p,
+            never,
+            if self.busy { t("Moving…", "Moviendo…") } else { t("Move to the cloud", "Mover a la nube") },
+            !self.busy,
+            self.busy,
+            cx.listener(|f, _, w, cx| f.submit(w, cx)),
+        );
+        sheet::pinned(fields, footer, window)
     }
 }
 
