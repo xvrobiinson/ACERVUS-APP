@@ -372,62 +372,66 @@ impl Palette {
         }
     }
 
-    /// The signed-out screens: sign-in and the business welcome (V1,
-    /// 2026-11-25, the owner's D51). The web sign-in's Deep Emerald on a
-    /// sage wash. Built on today's colors, so anything not named here
-    /// (statuses, red errors) stays as it is. The signed-in app keeps its
-    /// own colors until the app's redesign; only these screens and their
-    /// buttons (`Button::palette`) draw from this set.
+    /// The signed-out screens: sign-in and the business welcome. Always
+    /// Midnight, whatever colour theme the person picked, on the soft Mist
+    /// (Visual Evolution P1-4a; the web's `.auth` in hero.css, "Always
+    /// Midnight"). GPUI draws no radial glows, so the Mist is its two-colour
+    /// wash. Built on the clean colors, so anything not named here stays as
+    /// it is. Only these screens and their buttons (`Button::palette`) draw
+    /// from this set. `color_theme` stays Emerald so things you press take
+    /// the accent, the navy, not the app's Ocean: the web keeps `.auth`'s
+    /// own buttons too.
     pub fn signed_out(dark: bool) -> Self {
         if dark {
             let base = Self::clean_dark();
             Self {
-                // #0E1012 for every dark page, web and Windows (owner, W3-2).
                 ground: hex(0x0E1012),
-                surface: hex(0x141716),
-                surface_top: hex(0x141716),
-                raised: hex(0x1B1F1D),
-                hover: hex(0x1F2321),
-                active: hex(0x252A27),
-                border: hex(0x222725),
-                rule: hex(0x1F2321),
-                control: hex(0x39413D),
-                text: hex(0xF5F5F0),
-                muted: hex(0xA3ABA7),
-                faint: hex(0x8D9692),
-                accent: hex(0xA3E9C9),
-                accent_hover: hex(0xBDF0D8),
-                accent_tint: hex(0x1B2A24),
-                accent_text: hex(0xA3E9C9),
-                on_accent: hex(0x0F3329),
-                neutral_tint: hex(0x1B1F1D),
-                splash: SplashColors { tile: hex(0x1B4A3D), tile_line: None, ring: hex(0xF5F5F0), ..base.splash },
-                wash: Some((hex(0x0C1311), hex(0x0C0B0A))),
+                surface: hex(0x141619),
+                surface_top: hex(0x171A1E),
+                raised: hex(0x1B1F24),
+                hover: hex(0x1F2329),
+                active: hex(0x262B32),
+                border: hex(0x22272E),
+                rule: hex(0x22272E),
+                control: hex(0x39414C),
+                text: hex(0xF3F5F8),
+                muted: hex(0xA3ABB7),
+                faint: hex(0x8D96A3),
+                accent: hex(0xA8BCD8),
+                accent_hover: hex(0xC6D3E6),
+                accent_tint: hex(0x1B2230),
+                accent_text: hex(0xA8BCD8),
+                on_accent: hex(0x101D35),
+                neutral_tint: hex(0x1B1F24),
+                splash: SplashColors { tile: hex(0x1E2F4A), tile_line: None, ring: hex(0xF5F6F8), ..base.splash },
+                wash: Some((hex(0x0F1216), hex(0x0F1012))),
                 ..base
             }
         } else {
             let base = Self::clean_light();
             Self {
-                ground: hex(0xEDF0EC),
-                raised: hex(0xF2F5F3),
-                hover: hex(0xEEF3F0),
-                active: hex(0xE6EDE9),
-                border: hex(0xE1E8E4),
-                rule: hex(0xEEF3F0),
-                control: hex(0xC9D5CF),
-                text: hex(0x0D1F19),
-                muted: hex(0x4A5B54),
-                faint: hex(0x5D6E67),
-                accent: hex(0x0F3329),
-                accent_hover: hex(0x174A3C),
-                accent_tint: hex(0xE3F1EA),
-                accent_text: hex(0x1F6B52),
+                ground: hex(0xEEF1F5),
+                surface: hex(0xFFFFFF),
+                surface_top: hex(0xFFFFFF),
+                raised: hex(0xF2F4F8),
+                hover: hex(0xEDF1F6),
+                active: hex(0xE2E8F0),
+                border: hex(0xE0E6EE),
+                rule: hex(0xEDF0F5),
+                control: hex(0xC5CFDC),
+                text: hex(0x0F1A2E),
+                muted: hex(0x485569),
+                faint: hex(0x5B6779),
+                accent: hex(0x101D35),
+                accent_hover: hex(0x16264A),
+                accent_tint: hex(0xE3E9F3),
+                accent_text: hex(0x30496D),
                 on_accent: hex(0xFFFFFF),
-                neutral_tint: hex(0xEDF1EE),
-                // Shadows tinted with the green, as the web's card.
-                shadow_ink: hex(0x0E3A30),
-                splash: SplashColors { tile: hex(0x0F3329), ring: hex(0xF5F5F0), ..base.splash },
-                wash: Some((hex(0xE0EBE5), hex(0xF5EFE8))),
+                neutral_tint: hex(0xE6EAF0),
+                // Shadows tinted with the navy, as the web's card.
+                shadow_ink: hex(0x101D35),
+                splash: SplashColors { tile: hex(0x101D35), ring: hex(0xF5F6F8), ..base.splash },
+                wash: Some((hex(0xEBEFF5), hex(0xF3F3F6))),
                 ..base
             }
         }
@@ -889,29 +893,29 @@ mod tests {
 
     #[test]
     fn the_signed_out_screens_take_the_approved_web_colors() {
-        // The web sign-in (V1, live 2026-11-25) and the lab's drawing of this screen (D51).
+        // The web's `.auth` colors, always Midnight (hero.css; Visual Evolution P1-4a).
         let l = Palette::signed_out(false);
         assert_eq!(
             [l.ground, l.surface, l.text, l.muted, l.faint, l.accent, l.on_accent, l.accent_text, l.accent_tint],
-            [0xEDF0EC, 0xFFFFFF, 0x0D1F19, 0x4A5B54, 0x5D6E67, 0x0F3329, 0xFFFFFF, 0x1F6B52, 0xE3F1EA].map(hex)
+            [0xEEF1F5, 0xFFFFFF, 0x0F1A2E, 0x485569, 0x5B6779, 0x101D35, 0xFFFFFF, 0x30496D, 0xE3E9F3].map(hex)
         );
         assert_eq!(
             [l.neutral_tint, l.border, l.control, l.splash.tile, l.splash.ring],
-            [0xEDF1EE, 0xE1E8E4, 0xC9D5CF, 0x0F3329, 0xF5F5F0].map(hex)
+            [0xE6EAF0, 0xE0E6EE, 0xC5CFDC, 0x101D35, 0xF5F6F8].map(hex)
         );
-        assert_eq!(l.wash, Some((hex(0xE0EBE5), hex(0xF5EFE8))));
+        assert_eq!(l.wash, Some((hex(0xEBEFF5), hex(0xF3F3F6))));
         assert!(!l.dark);
 
         let d = Palette::signed_out(true);
         assert_eq!(
             [d.ground, d.surface, d.text, d.muted, d.faint, d.accent, d.on_accent, d.accent_text, d.accent_tint],
-            [0x0E1012, 0x141716, 0xF5F5F0, 0xA3ABA7, 0x8D9692, 0xA3E9C9, 0x0F3329, 0xA3E9C9, 0x1B2A24].map(hex)
+            [0x0E1012, 0x141619, 0xF3F5F8, 0xA3ABB7, 0x8D96A3, 0xA8BCD8, 0x101D35, 0xA8BCD8, 0x1B2230].map(hex)
         );
         assert_eq!(
             [d.neutral_tint, d.border, d.control, d.splash.tile, d.splash.ring],
-            [0x1B1F1D, 0x222725, 0x39413D, 0x1B4A3D, 0xF5F5F0].map(hex)
+            [0x1B1F24, 0x22272E, 0x39414C, 0x1E2F4A, 0xF5F6F8].map(hex)
         );
-        assert_eq!(d.wash, Some((hex(0x0C1311), hex(0x0C0B0A))));
+        assert_eq!(d.wash, Some((hex(0x0F1216), hex(0x0F1012))));
         assert!(d.dark);
     }
 

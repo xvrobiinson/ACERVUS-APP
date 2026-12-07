@@ -10,16 +10,16 @@ pub(crate) enum Tone {
     NotFinished,
 }
 
-/// The web sign-in's look (V1, 2026-11-25, the owner's D48): the sage
-/// wash (or its dark twin), the mark and name at the top, one card with a
-/// check that draws once, amber when it didn't finish. Everything is inline:
-/// the page comes from 127.0.0.1 and loads nothing else (`auth::CSP`).
+/// The web's desktop sign-in page (public/desktop-sign-in.html; Midnight on
+/// the Mist, Visual Evolution P1-4a): the mark and name at the top, one card
+/// with a check that draws once, amber when it didn't finish. Everything is
+/// inline: the page comes from 127.0.0.1 and loads nothing else (`auth::CSP`).
 const STYLE: &str = r#"
-:root{--ground:#edf0ec;--card:#ffffff;--ink:#0d1f19;--muted:#4a5b54;--ok:#1f7a5c;--ok-tint:#e1f2ea;--warn:#8a5300;--warn-tint:#fbf0dc;--tile:#0f3329;--mark:#f5f5f0;
---bg:radial-gradient(70% 80% at 0% 10%,#d9e8e0 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#f6efe7 0%,transparent 70%),linear-gradient(110deg,#e0ebe5 0%,#ebf0ec 38%,#f2f3ef 62%,#f5efe8 100%);
---lift:0 30px 60px -30px rgba(14,58,48,.45),0 1px 2px rgba(14,58,48,.05);color-scheme:light}
-:root[data-theme="dark"]{--ground:#0e1012;--card:#141716;--ink:#f5f5f0;--muted:#a3aba7;--ok:#a3e9c9;--ok-tint:rgba(163,233,201,.14);--warn:#fbbf24;--warn-tint:rgba(251,191,36,.14);--tile:#1b4a3d;
---bg:radial-gradient(70% 80% at 0% 10%,#0e211b 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#15120f 0%,transparent 70%),linear-gradient(110deg,#0c1311 0%,#0e1012 50%,#0c0b0a 100%);
+:root{--ground:#eef1f5;--card:#ffffff;--ink:#0f1a2e;--muted:#485569;--ok:#1f7a5c;--ok-tint:#e1f2ea;--warn:#8a5300;--warn-tint:#fbf0dc;--tile:#101d35;--mark:#f5f6f8;
+--bg:radial-gradient(70% 80% at 0% 10%,#e7edf5 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#f3f2f6 0%,transparent 70%),linear-gradient(110deg,#ebeff5 0%,#eff2f6 38%,#f2f4f7 62%,#f3f3f6 100%);
+--lift:0 30px 60px -30px rgba(16,29,53,.45),0 1px 2px rgba(16,29,53,.05);color-scheme:light}
+:root[data-theme="dark"]{--ground:#0e1012;--card:#141619;--ink:#f3f5f8;--muted:#a3abb7;--ok:#4ade80;--ok-tint:rgba(74,222,128,.12);--warn:#fbbf24;--warn-tint:rgba(251,191,36,.14);--tile:#1e2f4a;
+--bg:radial-gradient(70% 80% at 0% 10%,#10161f 0%,transparent 65%),radial-gradient(60% 70% at 100% 0%,#121216 0%,transparent 70%),linear-gradient(110deg,#0f1216 0%,#0e1012 50%,#0f1012 100%);
 --lift:inset 0 0 0 1px rgba(255,255,255,.05),0 30px 60px -24px rgba(0,0,0,.85);color-scheme:dark}
 body{margin:0;min-height:100vh;display:grid;grid-template-rows:auto 1fr;font:15px/22px "Segoe UI",system-ui,sans-serif;background:var(--bg),var(--ground);color:var(--ink)}
 header{display:flex;align-items:center;gap:10px;padding:16px clamp(16px,2.2vw,36px);font-weight:600;font-size:16px}
@@ -101,9 +101,9 @@ mod tests {
     fn the_page_follows_the_apps_light_or_dark() {
         assert!(page(Tone::Done, "T", "X", false).contains("data-theme=\"light\""));
         assert!(page(Tone::Done, "T", "X", true).contains("data-theme=\"dark\""));
-        // Both looks are the web sign-in's: the sage ground and its dark twin.
+        // Both looks are the web's desktop sign-in page: Midnight on the Mist and its dark twin.
         let html = page(Tone::Done, "T", "X", false);
-        assert!(html.contains("#edf0ec") && html.contains("#0e1012"));
+        assert!(html.contains("#eef1f5") && html.contains("#101d35") && html.contains("#0e1012") && html.contains("#1e2f4a"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::ui::kit::{MenuItem, MenuLead, menu_heading};
 use crate::ui::theme::Palette;
 
 /// The product mark: the ring and dot on the palette's tile (`kit::Logo`):
-/// black in the app, Deep Emerald on the signed-out screens.
+/// black in the app, navy on the signed-out screens.
 pub(crate) fn mark(p: &Palette) -> crate::ui::kit::Logo {
     mark_at(p, 24.)
 }
@@ -129,10 +129,10 @@ mod tests {
     use core::prelude::v1::test;
 
     #[test]
-    fn the_corner_mark_is_deep_emerald_only_while_signed_out() {
-        let emerald: Hsla = rgb(0x0F3329).into();
+    fn the_corner_mark_is_navy_only_while_signed_out() {
+        let navy: Hsla = rgb(0x101D35).into();
         let black: Hsla = rgb(0x000000).into();
-        assert_eq!(mark(&Palette::signed_out(false)).look().tile, emerald);
+        assert_eq!(mark(&Palette::signed_out(false)).look().tile, navy);
         assert_eq!(mark(&Palette::light()).look().tile, black);
         assert_eq!(mark(&Palette::dark()).look().tile, black);
     }

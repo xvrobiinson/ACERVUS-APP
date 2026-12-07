@@ -115,7 +115,8 @@ grows past the window's corners while the picture fades ("through the
 ring"). The sign-in screen and the business welcome show one solid card
 on a wash (below).
 
-Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2): the
+Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
+colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,
 `Palette::signed_out(dark)` (Deep Emerald on a sage wash, `Palette::wash`;
 mint in dark), the mark on a Deep Emerald tile (`Logo::colors`), soft
@@ -128,6 +129,10 @@ page after Google (`sync::google_page`, D48) has the same look in the app's
 light or dark: one self-contained page, a check that draws once (amber when
 it didn't finish), and every reply from the local port carries a CSP that
 loads nothing else (`auth::CSP`).
+Midnight since Visual Evolution P1-4a (2026-12-06): `Palette::signed_out` and
+the Google page take the web's `.auth` colors (navy #101D35 on the Mist,
+a two-colour wash here; #1E2F4A tile in dark), whatever colour theme the
+person picked; their buttons stay navy, not the app's Ocean.
 
 Clean look (2026-11-09, the owner's pick from a drawing; replaces the
 hero picture and glass): a plain grey page (#F2F2F0; #0E1012 in dark) with

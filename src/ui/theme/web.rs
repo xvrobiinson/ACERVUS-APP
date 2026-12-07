@@ -559,8 +559,10 @@ mod tests {
                 assert_eq!((p.primary().fill, p.primary().ink), (p.accent, p.on_accent));
             }
         }
-        // The signed-out screens keep their own buttons.
-        assert_eq!(Palette::signed_out(false).primary().fill, Palette::signed_out(false).accent);
+        // The signed-out screens keep their own buttons, navy (light) or its pale twin (dark).
+        for p in [Palette::signed_out(false), Palette::signed_out(true)] {
+            assert_eq!((p.primary().fill, p.primary().ink), (p.accent, p.on_accent));
+        }
     }
 
     #[test]

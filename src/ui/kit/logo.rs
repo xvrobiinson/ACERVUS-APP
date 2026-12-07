@@ -91,7 +91,7 @@ impl Logo {
     }
 
     /// The tile's fill and the ring and dot's ink, where the black tile
-    /// isn't the screen's (the signed-out screens' Deep Emerald).
+    /// isn't the screen's (the signed-out screens' navy).
     pub fn colors(mut self, tile: Hsla, ink: Hsla) -> Self {
         self.colors = Some((tile, ink));
         self
