@@ -23,6 +23,7 @@ use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::{Tone, kv, pill, th};
 use crate::ui::kit::Segmented;
+use crate::ui::pick_rows::{Words, installment_row, loan_row};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
 
 /// The three ways to apply a payment on an installment loan.
@@ -61,6 +62,10 @@ pub struct PaymentForm {
     option: PayOption,
     target: Entity<SelectState<Vec<Choice>>>,
     target_seq: Option<u32>,
+    /// Something was chosen in a picker: it counts as typing (item 6), so
+    /// Escape asks before throwing it away. Picking the choice already shown
+    /// counts too; filling a list from code doesn't (Select emits nothing).
+    pub(crate) chose: bool,
     /// Option 2 with amounts chosen per installment.
     manual: bool,
     /// The ways to apply it are showing (a payment applied another way, or
@@ -136,23 +141,22 @@ impl PaymentForm {
         let existing = editing.and_then(|id| snap.payment(id).cloned());
         let loan_id = existing.as_ref().map(|x| x.loan_id).or(loan_id);
         let money = snap.settings.money();
+        let ds = snap.settings.date_style;
+        let (money_text, day_text) = (|c: Cents| money.format(c), |d: chrono::NaiveDate| ds.format(d));
+        let words = Words { money: &money_text, day: &day_text };
         let mut open: Vec<_> = snap.book.loans.iter().filter(|l| l.facts.status == ContractStatus::Active).collect();
         open.sort_by(|a, b| snap.client_name(a.client_id).cmp(snap.client_name(b.client_id)).then(a.id.cmp(&b.id)));
         let choices: Vec<Choice> = open
             .iter()
             .map(|l| {
                 let name = snap.client_name(l.client_id);
-                let (id, no) = (l.id, snap.loan_label(l.id));
-                let owed = match l.plan_state(today) {
+                let reference = snap.loan_label(l.id);
+                let payoff = match l.plan_state(today) {
                     Some(s) => s.payoff(),
                     None => owed_at_payment(&l.facts, &l.payments, today).payoff(),
                 };
-                let owed = money.format(owed);
-                let title = {
-                    let id = no;
-                    tr!("{name} — Loan {id} · {owed} owed", "{name} — Préstamo {id} · debe {owed}")
-                };
-                Choice { id, title: title.into() }
+                let row = loan_row(name, &reference, payoff, &l.delinquency(today), today, &words);
+                Choice::rich(l.id, format!("{name} · {reference}"), row)
             })
             .collect();
         let loan_id = loan_id.or_else(|| (choices.len() == 1).then(|| choices[0].id));
@@ -197,6 +201,7 @@ impl PaymentForm {
         let mut subs = vec![
             cx.subscribe_in(&loan, window, |this, _, ev: &SelectEvent<Vec<Choice>>, window, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.loan_id = *v;
                 this.error = None;
                 this.target_seq = None;
@@ -205,6 +210,7 @@ impl PaymentForm {
             }),
             cx.subscribe_in(&target, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.target_seq = v.map(|s| s as u32);
                 cx.notify();
             }),
@@ -215,12 +221,13 @@ impl PaymentForm {
         }
         let print_receipt = snap.settings.receipt_after_payment;
         let paid_with = existing.as_ref().and_then(|x| x.paid_with).or(last_paid_with).unwrap_or(PaidWith::Cash);
-        let ways: Vec<Choice> = PaidWith::ALL.iter().enumerate().map(|(i, w)| Choice { id: i as i64, title: w.label().into() }).collect();
+        let ways: Vec<Choice> = PaidWith::ALL.iter().enumerate().map(|(i, w)| Choice::new(i as i64, w.label())).collect();
         let at = PaidWith::ALL.iter().position(|w| *w == paid_with).map(IndexPath::new);
         let paid_list = cx.new(|cx| SelectState::new(ways, at, window, cx));
         subs.push(cx.subscribe_in(&paid_list, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
             let SelectEvent::Confirm(v) = ev;
             if let Some(w) = v.and_then(|i| PaidWith::ALL.get(i as usize)) {
+                this.chose = true;
                 this.paid_with = *w;
                 cx.notify();
             }
@@ -243,6 +250,7 @@ impl PaymentForm {
             option,
             target,
             target_seq: existing.as_ref().and_then(|x| x.target_seq),
+            chose: false,
             manual: existing.as_ref().is_some_and(|x| x.mode == AllocationMode::Spread),
             other_way,
             spread: Vec::new(),
@@ -281,11 +289,15 @@ impl PaymentForm {
         let money = self.snap.settings.money();
         let ds = self.snap.settings.date_style;
         let open: Vec<_> = state.installments.iter().filter(|x| x.remaining() > 0).collect();
+        let today = crate::utils::dates::today();
+        let (money_text, day_text) = (|c: Cents| money.format(c), |d: chrono::NaiveDate| ds.format(d));
+        let words = Words { money: &money_text, day: &day_text };
         let choices: Vec<Choice> = open
             .iter()
             .map(|x| {
                 let (k, when, owes) = (x.seq, ds.format(x.due), money.format(x.remaining()));
-                Choice { id: k as i64, title: tr!("Installment {k} · due {when} · {owes}", "Cuota {k} · vence {when} · {owes}").into() }
+                let title = tr!("Installment {k} · due {when} · {owes}", "Cuota {k} · vence {when} · {owes}");
+                Choice::rich(k as i64, title, installment_row(k, x.due, x.remaining(), today, &words))
             })
             .collect();
         let target = self.target_seq.filter(|s| open.iter().any(|x| x.seq == *s)).or(open.first().map(|x| x.seq));
@@ -402,7 +414,7 @@ impl PaymentForm {
     /// Cash, transfer, card, check or other: a list in the native
     /// redesign's look (the web's select), buttons otherwise.
     fn paid_with_control(&self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
-        sheet::tall(Select::new(&self.paid_list), p).into_any_element()
+        div().debug_selector(|| "pay-with".into()).child(sheet::tall(Select::new(&self.paid_list), p)).into_any_element()
     }
 
     /// Validates and saves; closes the dialog only on success. Bound to the

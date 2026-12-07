@@ -43,9 +43,15 @@ impl Changed {
 
     /// The dialog's cancel check: closes at once when nothing was typed.
     pub(crate) fn ask(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
+        self.ask_or(|_| false)
+    }
+
+    /// The same, where a choice in a picker counts as typing too (item 6):
+    /// `chose` says whether one was made.
+    pub(crate) fn ask_or(&self, chose: impl Fn(&App) -> bool + 'static) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
         let typed = self.0.clone();
         move |_, window, cx| {
-            if !typed.get() {
+            if !typed.get() && !chose(cx) {
                 return true;
             }
             ask_discard(window, cx);
@@ -271,10 +277,11 @@ impl VzApp {
             let handle = dialog_form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
             let p = palette(cx);
+            let chose = dialog_form.clone();
             crate::ui::forms::sheet::frame_wide(dialog, title.clone(), 1120., &p)
                 .child(crate::ui::forms::sheet::body(changed.watch(dialog_form.clone()), &p))
                 .on_ok(confirm(&dialog_form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_or(move |cx| chose.read(cx).chose))
         });
         form
     }
@@ -312,10 +319,11 @@ impl VzApp {
             focus_once(&first, &handle, window, cx);
             // The web's sheet look (F1).
             let p = palette(cx);
+            let chose = form.clone();
             crate::ui::forms::sheet::frame(dialog, title, 600., &p)
                 .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+                .on_cancel(changed.ask_or(move |cx| chose.read(cx).chose))
         });
         opened
     }
@@ -1179,6 +1187,28 @@ mod tests {
             window.close_dialog(cx);
         });
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    }
+
+    /// P1-7a: a choice in Record payment's pickers counts as typing, so
+    /// Escape then asks before throwing it away (`ask_or`).
+    #[gpui::test]
+    fn a_payment_choice_keeps_the_form_open_until_discarded(cx: &mut TestAppContext) {
+        let (app, cx) = test_app(cx, Store::in_memory());
+        let form = cx.update(|window, cx| app.update(cx, |a, cx| a.payment_dialog(None, None, window, cx)));
+        cx.run_until_parked();
+        let field = cx.debug_bounds("pay-with").expect("the Paid with field is drawn");
+        cx.simulate_click(field.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| form.read(cx).chose), "a way to pay was chosen");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the choice is not thrown away");
+        cx.update(|window, cx| {
+            window.close_dialog(cx);
+            window.close_dialog(cx);
+        });
     }
 
     /// Q17: with no cloud business open, a cloud-linked backup is refused

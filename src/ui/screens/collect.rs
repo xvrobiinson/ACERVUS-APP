@@ -136,7 +136,8 @@ impl VzApp {
         }
     }
 
-    /// The people who can be given clients, the person here first.
+    /// The people who can be given clients: the person here first, then the
+    /// others A to Z (the web's `collectorOptions`).
     pub(crate) fn takers(&self) -> Vec<(String, String)> {
         let Some(s) = self.cloud_copy() else { return Vec::new() };
         let mut list: Vec<(String, String)> = s
@@ -156,29 +157,52 @@ impl VzApp {
                 (x.user_id.clone(), label)
             })
             .collect();
-        list.sort_by_key(|(u, _)| u != &s.me.user_id);
+        sort_takers(&mut list, &s.me.user_id);
         list
     }
 
-    /// Who collects from a client, as a menu that changes it.
-    pub(crate) fn collector_menu(&self, id: impl Into<ElementId>, client: i64, cx: &mut Context<Self>) -> AnyElement {
-        let current = self.cloud_copy().and_then(|s| s.collector_of(client)).map(str::to_string);
-        let mut items: Vec<DropdownItem> = self
-            .takers()
+    /// The collector menu's people with how many clients each collects
+    /// from: worked out once per screen, then given to every row's menu.
+    pub(crate) fn collector_people(&self) -> Vec<(String, String, String)> {
+        let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for c in self.cloud_copy().map_or(&[][..], |s| s.clients.as_slice()) {
+            if let Some(u) = c.collector_id.as_deref() {
+                *counts.entry(u).or_default() += 1;
+            }
+        }
+        self.takers()
             .into_iter()
             .map(|(user, name)| {
-                let selected = current.as_deref() == Some(user.as_str());
-                DropdownItem::new(name, cx.listener(move |this, _, w, cx| this.assign_clients(vec![client], Some(user.clone()), w, cx)))
-                    .selected(selected)
+                let hint = crate::ui::pick_rows::clients_count(counts.get(user.as_str()).copied().unwrap_or(0));
+                (user, name, hint)
             })
-            .collect();
-        items.push(
-            DropdownItem::new(
-                t("No collector", "Sin cobrador"),
-                cx.listener(move |this, _, w, cx| this.assign_clients(vec![client], None, w, cx)),
-            )
-            .selected(current.is_none()),
-        );
+            .collect()
+    }
+
+    /// Who collects from a client, as a menu that changes it: nobody first,
+    /// then `people` (from [`Self::collector_people`]) with their clients
+    /// (P1-7a, the web's order).
+    pub(crate) fn collector_menu(
+        &self,
+        id: impl Into<ElementId>,
+        client: i64,
+        people: &[(String, String, String)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let current = self.cloud_copy().and_then(|s| s.collector_of(client)).map(str::to_string);
+        let nobody = DropdownItem::new(
+            t("No collector", "Sin cobrador"),
+            cx.listener(move |this, _, w, cx| this.assign_clients(vec![client], None, w, cx)),
+        )
+        .selected(current.is_none());
+        let people = people.iter().map(|(user, name, hint)| {
+            let selected = current.as_deref() == Some(user.as_str());
+            let user = user.clone();
+            DropdownItem::new(name.clone(), cx.listener(move |this, _, w, cx| this.assign_clients(vec![client], Some(user.clone()), w, cx)))
+                .hint(hint.clone())
+                .selected(selected)
+        });
+        let items: Vec<DropdownItem> = std::iter::once(nobody).chain(people).collect();
         Dropdown::new(id).small().label(self.collector_label(current.as_deref())).items(items).into_any_element()
     }
 
@@ -832,10 +856,26 @@ impl Render for Bell {
     }
 }
 
+/// The person here first, then the others A to Z by name, case ignored.
+fn sort_takers(list: &mut [(String, String)], me: &str) {
+    list.sort_by(|(a, x), (b, y)| (a != me).cmp(&(b != me)).then_with(|| x.to_lowercase().cmp(&y.to_lowercase())));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn the_person_here_comes_first_then_the_others_a_to_z() {
+        let mut list: Vec<(String, String)> = [("u3", "bruno"), ("me", "You (owner)"), ("u1", "Carla"), ("u2", "Ana")]
+            .iter()
+            .map(|(u, n)| (u.to_string(), n.to_string()))
+            .collect();
+        sort_takers(&mut list, "me");
+        let order: Vec<&str> = list.iter().map(|(u, _)| u.as_str()).collect();
+        assert_eq!(order, ["me", "u2", "u3", "u1"]);
+    }
 
     fn row(id: &str, amount: i64) -> Row {
         let pending: Pending = serde_json::from_value(serde_json::json!({

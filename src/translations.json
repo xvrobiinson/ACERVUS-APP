@@ -1,4 +1,9 @@
 {
+"1 client":["1 kliente","1 klant"],
+"{n} clients":["{n} kliente","{n} klanten"],
+"Due {day}":["Ta vense {day}","Vervalt {day}"],
+"Next {day}":["Siguiente {day}","Volgende {day}"],
+"Not due yet":["Ainda no ta vense","Nog niet vervallen"],
 "This app":["E app akí","Deze app"],
 "Sync":["Sinkronisá","Synchroniseren"],"Welcome card":["Karchi di bonbiní","Welkomstkaart"],
 "Light (default)":["Kla (normal)","Licht (standaard)"],

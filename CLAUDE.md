@@ -151,6 +151,21 @@ Settings. Change history is the web's only (no business-wide page here). No
 soft light in the corner (GPUI has no radial gradient). Debug starts:
 `account`, `team-drawer-open`.
 
+Pickers (Visual Evolution P1-7a, 2026-12-07, the owner's picks 1A 2B): the
+web's item 6 rows. Record payment's loan and installment and New loan's
+client stay gpui-component `Select`s (search, keys, Escape closing only the
+list) whose choices draw on two lines (`kit::PickRow`; the wording is
+`ui::pick_rows`, the web's `src/lib/pick-rows.ts`): the name with the
+amount that pays it off, then the reference and its status in words (red
+late, amber due); "#3 · Dec 4" with what it owes; "Client #0104 · 2 open
+loans". The chosen one shows the same two lines in the field. One typed
+letter finds the names starting with it, more finds the name or the
+reference. A choice counts as typing (`Changed::ask_or`, the forms'
+`chose`). The loans stay A–Z by client (2B, not the web's overdue first).
+The collector menu lists No collector, you, then the others A–Z, each with
+their clients (`collector_people`, counted once per screen); the Clients
+filter lists the people in the same order.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,
@@ -346,7 +361,8 @@ while armed), `SavedCheck`, `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
 it takes no clicks, so it never blocks a button), `kit::motion` (rise, shake, pop, swing), `Segmented` (`Segmented::pick`, cells
 fit their labels), `Dropdown` + `DropdownItem` (`.danger`, `.disabled`,
-`.hint`), `Overlay`, `SortHeader` + `Sort` (sortable column header, `.right`
+`.hint`), `Overlay`, `PickRow` (a picker's choice on two lines,
+`PickTone`), `SortHeader` + `Sort` (sortable column header, `.right`
 for number columns; used on Clients and Loans, approved 2026-10-27), and
 `kit::interact` (hover state, color mixing) for custom elements that need
 the same springs. Searching and sorting rules live in `ui::lists`.

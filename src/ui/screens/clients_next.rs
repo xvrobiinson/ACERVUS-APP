@@ -150,12 +150,13 @@ impl VzApp {
                     d.child(num(96.).child(sorter("cln-last", t("Last paid", "Último pago"), ClientColumn::LastPaid, cx).right()))
                 });
             let day = |d: Option<NaiveDate>| d.map(|d| ds.format_short(d, today)).unwrap_or_else(|| "—".into());
+            let people = if show_collector { self.collector_people() } else { Vec::new() };
             let items = rows.iter().enumerate().map(|(i, r)| {
                 let c = r.client;
                 let id = c.id;
                 // The web shows the phone; Windows keeps the email beside it.
                 let contact = [c.phone.clone(), c.email.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                let menu = show_collector.then(|| self.collector_menu(("cln-collector", id as u64), id, cx));
+                let menu = show_collector.then(|| self.collector_menu(("cln-collector", id as u64), id, &people, cx));
                 let row = table_line(&p, ("cln-row", id as u64), i == 0)
                     .child(
                         h_flex().flex_1().min_w_0().gap(px(10.)).child(face(&p, &c.full_name)).child(

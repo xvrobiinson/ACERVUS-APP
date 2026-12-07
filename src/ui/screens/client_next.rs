@@ -75,12 +75,7 @@ impl VzApp {
             client.full_name.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
         let n_open = open.len();
         // Their own number (R6), once the book is numbered, as on the web.
-        let line = match (self.snap.client_label(id), n_open) {
-            (Some(no), 1) => tr!("Client #{no} · 1 open loan", "Cliente #{no} · 1 préstamo abierto"),
-            (Some(no), n) => tr!("Client #{no} · {n} open loans", "Cliente #{no} · {n} préstamos abiertos"),
-            (None, 1) => t("1 open loan", "1 préstamo abierto").to_string(),
-            (None, _) => tr!("{n_open} open loans", "{n_open} préstamos abiertos"),
-        };
+        let line = crate::ui::pick_rows::client_line(self.snap.client_label(id), n_open);
         let since = NaiveDate::parse_from_str(client.created_at.get(..10).unwrap_or_default(), "%Y-%m-%d").ok().map(|d| {
             let d = ds.format(d);
             tr!("Client since {d}", "Cliente desde {d}")
@@ -470,15 +465,15 @@ impl VzApp {
         }));
 
         // The side column: the collector, the details and the ID photo.
-        let collector = self.manages_collectors().then(|| {
-            card().child(
-                v_flex().pb(px(16.)).child(head(&p, t("Collector", "Cobrador"), None)).child(div().px(px(20.)).child(self.collector_menu(
-                    "cl-next-collector",
-                    id,
-                    cx,
-                ))),
-            )
-        });
+        let collector =
+            self.manages_collectors().then(|| {
+                card().child(
+                    v_flex()
+                        .pb(px(16.))
+                        .child(head(&p, t("Collector", "Cobrador"), None))
+                        .child(div().px(px(20.)).child(self.collector_menu("cl-next-collector", id, &self.collector_people(), cx))),
+                )
+            });
         let details = self.client_details(&p, &client, cx);
         let side = v_flex().gap(px(16.)).children(collector).children(details);
 

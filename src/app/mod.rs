@@ -280,7 +280,7 @@ fn logo_image(snap: &Snapshot, current: Option<Arc<Image>>) -> Option<Arc<Image>
 }
 
 fn currency_choices() -> Vec<Choice> {
-    CURRENCIES.iter().enumerate().map(|(i, c)| Choice { id: i as i64, title: format!("{} · {}", c.code, c.name()).into() }).collect()
+    CURRENCIES.iter().enumerate().map(|(i, c)| Choice::new(i as i64, format!("{} · {}", c.code, c.name()))).collect()
 }
 
 impl VzApp {

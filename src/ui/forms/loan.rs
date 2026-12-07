@@ -29,7 +29,8 @@ use crate::sync::change::Change;
 use crate::sync::change::LoanChoices;
 use crate::tr;
 use crate::ui::components::{icon, kv, num};
-use crate::ui::kit::{Button, Segmented, Stat};
+use crate::ui::kit::{Button, PickRow, Segmented, Stat};
+use crate::ui::pick_rows::client_row;
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, text};
 
 /// Narrowest the terms column gets beside the preview; it widens to fit
@@ -48,13 +49,43 @@ fn preview_min() -> f32 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub id: i64,
+    /// What the field shows once chosen, and what a screen reader reads.
     pub title: SharedString,
+    /// The choice on two lines in the list (P1-7a); one line when none.
+    pub row: Option<PickRow>,
+}
+
+impl Choice {
+    pub fn new(id: i64, title: impl Into<SharedString>) -> Self {
+        Self { id, title: title.into(), row: None }
+    }
+
+    /// A choice on two lines; the field shows `title`.
+    pub fn rich(id: i64, title: impl Into<SharedString>, row: PickRow) -> Self {
+        Self { id, title: title.into(), row: Some(row) }
+    }
 }
 
 impl SearchableListItem for Choice {
     type Value = i64;
     fn title(&self) -> SharedString {
         self.title.clone()
+    }
+    /// The chosen one shows on two lines in the field too, as on the web.
+    fn display_title(&self) -> Option<AnyElement> {
+        self.row.clone().map(IntoElement::into_any_element)
+    }
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        match &self.row {
+            Some(row) => row.clone().into_any_element(),
+            None => self.title.clone().into_any_element(),
+        }
+    }
+    fn matches(&self, typed: &str) -> bool {
+        match &self.row {
+            Some(row) => row.finds(typed),
+            None => self.title.to_lowercase().contains(&typed.to_lowercase()),
+        }
     }
     fn value(&self) -> &i64 {
         &self.id
@@ -66,6 +97,8 @@ pub struct LoanForm {
     snap: Rc<Snapshot>,
     client: Entity<SelectState<Vec<Choice>>>,
     client_id: Option<i64>,
+    /// A client was chosen in the picker: it counts as typing (item 6).
+    pub(crate) chose: bool,
     principal: Entity<InputState>,
     method: Method,
     /// A preset rate, or `None` for a custom rate typed in `custom_rate`.
@@ -122,10 +155,17 @@ fn facts_for(terms: &LoanTerms) -> LoanFacts {
 /// The clients a loan can go to, by name. Archived clients can't get new
 /// loans, but a loan being edited keeps its client (`keep`).
 pub fn client_choices(snap: &Snapshot, keep: Option<i64>) -> Vec<Choice> {
+    let mut open_loans: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for l in snap.book.loans.iter().filter(|l| l.facts.status == ContractStatus::Active) {
+        *open_loans.entry(l.client_id).or_default() += 1;
+    }
     snap.clients
         .iter()
         .filter(|c| !c.is_archived() || Some(c.id) == keep)
-        .map(|c| Choice { id: c.id, title: c.full_name.clone().into() })
+        .map(|c| {
+            let open = open_loans.get(&c.id).copied().unwrap_or(0);
+            Choice::rich(c.id, c.full_name.clone(), client_row(&c.full_name, snap.client_label(c.id), open))
+        })
         .collect()
 }
 
@@ -261,6 +301,7 @@ impl LoanForm {
         let mut subs = vec![
             cx.subscribe_in(&client, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.client_id = *v;
                 cx.notify();
             }),
@@ -278,6 +319,7 @@ impl LoanForm {
             snap: snap.clone(),
             client,
             client_id,
+            chose: false,
             principal,
             method,
             preset,
@@ -922,7 +964,7 @@ impl Render for LoanForm {
                 h_flex()
                     .gap(px(space::S))
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().flex_1().min_w_0().debug_selector(|| "loan-client".into()).child(
                             sheet::tall(
                                 Select::new(&self.client)
                                     .placeholder(t("Choose a client", "Elige un cliente"))
@@ -1206,6 +1248,30 @@ mod tests {
         assert_eq!(cx.update(|_, cx| form.read(cx).client_id()), None);
         assert_eq!(typed(&form, cx), ("2500".into(), "Motorcycle".into()));
         assert_eq!(close_all(cx), 1, "the loan form is still open");
+    }
+
+    /// Item 6 on Windows (P1-7a): Escape closes only the open list, and a
+    /// client chosen there counts as typing, so Escape then asks first.
+    #[gpui::test]
+    fn escape_closes_the_list_and_a_choice_counts_as_typing(cx: &mut TestAppContext) {
+        let (_, form, cx) = loan_form(cx);
+        let field = cx.debug_bounds("loan-client").expect("the client field is drawn");
+        cx.simulate_click(field.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "Escape closed only the list");
+        assert!(!cx.update(|_, cx| form.read(cx).chose));
+
+        cx.simulate_click(field.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| form.read(cx).chose), "the client was chosen");
+        assert!(cx.update(|_, cx| form.read(cx).client_id()).is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(close_all(cx), 2, "the form stayed open and asks before throwing the choice away");
     }
 
     #[gpui::test]
