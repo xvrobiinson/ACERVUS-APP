@@ -70,6 +70,7 @@ impl VzApp {
             v_flex().gap(px(14.)).child(head).child(week).into_any_element()
         };
         let figures = div().relative().child(self.hero_figures(window, cx)).child(tour_mark("figures", &self.tour_targets));
+        let setup = self.setup_card(width, window, cx);
         let blocks = self.next_blocks(&p, width, window, cx);
         let arrange = h_flex().justify_center().pt(px(4.)).child(self.arrange_link(&p, cx));
         v_flex()
@@ -78,6 +79,7 @@ impl VzApp {
             .children(self.midnight_note(window, cx))
             .children(self.support_banner(&p, cx))
             .children(self.pending_banner(&p, cx))
+            .children(setup)
             .child(figures)
             .children(blocks)
             .child(arrange)

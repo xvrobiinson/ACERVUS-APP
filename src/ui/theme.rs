@@ -546,6 +546,8 @@ pub mod text {
     pub const ROW_BIG: TextRole = role(font::TEXT, 20.0, 26.0, FontWeight::MEDIUM);
     /// A form sheet's title (the native redesign; the web's `.sheet-head h2`).
     pub const SHEET_TITLE: TextRole = role(font::TEXT, 17.0, 24.0, FontWeight::SEMIBOLD);
+    /// A new owner's welcome card's title (the web's `.tour-card.welcome h3`).
+    pub const WELCOME_TITLE: TextRole = role(font::TEXT, 22.0, 28.0, FontWeight::SEMIBOLD);
     /// A form sheet's footer buttons (the web's `.btn`, 14px).
     pub const ACTION: TextRole = role(font::TEXT, 14.0, 20.0, FontWeight::MEDIUM);
     /// Buttons, tabs, menu items.

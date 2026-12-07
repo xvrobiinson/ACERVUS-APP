@@ -291,6 +291,30 @@ settings popup or dialog is open. "Needs attention today" on the Overview is
 a target again (`today`). With reduced motion the line is drawn at once. Debug start:
 `tour-<n>` (the tour at step n).
 
+First sign-in (Visual Evolution P1-10b, the owner's picks 2A–5A; the web's
+`src/screens/setup-card.tsx`, `src/lib/first-run.ts`): while the setup waits
+(`setup_waits`: someone who may add capital and lend, so the Owner and
+Admins; online; a business with no loan, once its copy from the cloud has
+come, so a business just opened on this PC never flashes it), the tour opens on a new owner's
+welcome ("Welcome, {first}", the two parts linked, Set up your book marked
+Must do, "Skip to the setup"; `kit::TourWelcome`) and ends on "Now, set up
+your book" / "On to the setup" (`kit::TourFinish`). The old checklist in
+the Arrange editor is gone: the Overview shows "Set up your lending book"
+after the banners (`ui/screens/setup_card.rs`): Your money (capital) and
+Your first loan (client, loan), "n of 3 done", the next step lit with the
+primary button, done ones with a check, a dashed line through the numbers
+that fills to the next step (700 ms). Ending or skipping the tour, or once a
+start for someone who has seen it (1.4 s after the Overview opens), brings
+it forward as a must-do: the page dims around the card as the tour lights a
+step (`kit::spotlight_only`; only the card takes clicks, the page still
+scrolls), with "Do it later" (until the next start) and Escape. Its forms
+open over it. The first loan saved on that business while it showed brings
+"Your book is ready" once ("Go to my Overview", Escape; `setup_after`). The web shows the
+setup to Managers too; here they can't add capital, so they don't see it.
+Debug starts (isolated demo): `setup` (the card over the demo's books, the
+loan to do), `setup-must`, `setup-ready`; with `sync-pending+setup+tour-0`
+the welcome, `tour-7` the last card.
+
 Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
 colors replaced by Midnight in P1-4a, end of this paragraph): the
 sign-in screen and the business welcome take the web sign-in's colors,

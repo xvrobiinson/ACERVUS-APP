@@ -63,7 +63,7 @@ pub use stat::Stat;
 pub use stat_cards::StatCards;
 pub use status_avatar::StatusAvatar;
 pub use toast::{Callback, Toast, ToastAction};
-pub use tour::{Tour, TourStep, TourTargets, tour_mark};
+pub use tour::{Tour, TourFinish, TourPart, TourStep, TourTargets, TourWelcome, spotlight_only, tour_mark};
 pub use wipe::Wipe;
 
 use std::rc::Rc;

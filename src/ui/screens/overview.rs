@@ -18,7 +18,7 @@ use crate::charts::line::{LineChart, Series};
 use crate::domain::ledger::DisplayStatus;
 use crate::domain::money::{Cents, MoneyFormat, percent_label};
 use crate::domain::periods::{Period, interest_in};
-use crate::domain::portfolio::{CapitalKind, EntryKind, HistoryPoint, Summary};
+use crate::domain::portfolio::{EntryKind, HistoryPoint, Summary};
 use crate::i18n::{count, t};
 use crate::services::hero_layout::{self, Figure as HeroFig, Spot};
 use crate::services::overview_layout::{Block, Figure};
@@ -153,7 +153,6 @@ impl VzApp {
             .when(editing, |d| d.child(self.customize_bar(&p, cx)))
             .children(self.support_banner(&p, cx))
             .children(self.pending_banner(&p, cx))
-            .children(self.render_setup(&p, w, cx))
             .children(body)
             .when(editing, |d| d.children(self.hidden_tray(&p, cx)))
             .children(end)
@@ -581,121 +580,6 @@ impl VzApp {
             let first: Vec<_> = it.by_ref().take(3).collect();
             v_flex().gap(px(14.)).child(row().children(first)).child(row().children(it)).into_any_element()
         }
-    }
-
-    /// First-run checklist, shown until the first loan exists.
-    fn render_setup(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The first steps are an admin's to take.
-        if !self.snap.loans.is_empty() || !self.can(Need::Loans) {
-            return None;
-        }
-        let has_capital = !self.snap.capital.is_empty();
-        let has_client = !self.snap.clients.is_empty();
-        let done = [has_capital, has_client, false].iter().filter(|d| **d).count();
-        let step = |n: usize, done: bool, title: &str, body: &str, action: AnyElement| {
-            h_flex()
-                .flex_1()
-                .flex_basis(px(0.))
-                .min_w_0()
-                .items_start()
-                .gap(px(space::M))
-                .p(px(space::L))
-                .rounded(px(10.))
-                .bg(p.raised)
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .size(px(24.))
-                        .rounded_full()
-                        .justify_center()
-                        .bg(if done { p.positive_tint } else { p.surface })
-                        .border_1()
-                        .border_color(if done { p.positive_tint } else { p.border })
-                        .typeset(text::CAPTION)
-                        .font_features(tabular())
-                        .text_color(if done { p.positive } else { p.muted })
-                        .child(if done {
-                            icon(IconName::Check, p.positive, 14.).into_any_element()
-                        } else {
-                            n.to_string().into_any_element()
-                        }),
-                )
-                .child(
-                    v_flex()
-                        .gap(px(4.))
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().typeset(text::BODY_STRONG).text_color(p.text).child(title.to_string()))
-                        .child(div().typeset(text::CAPTION).text_color(p.muted).child(body.to_string()))
-                        .child(h_flex().pt(px(6.)).child(action)),
-                )
-        };
-        let steps = [
-            step(
-                1,
-                has_capital,
-                t("Record your starting capital", "Registra tu capital inicial"),
-                t("The money you have set aside to lend.", "El dinero que apartaste para prestar."),
-                Button::new("setup-capital")
-                    .small()
-                    .label(t("Add capital", "Agregar capital"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_capital_form(CapitalKind::Contribution, w, cx)))
-                    .into_any_element(),
-            ),
-            step(
-                2,
-                has_client,
-                t("Add a client", "Agrega un cliente"),
-                t("Name and optional contact details.", "Nombre y datos de contacto opcionales."),
-                Button::new("setup-client")
-                    .small()
-                    .label(t("New client", "Nuevo cliente"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
-                    .into_any_element(),
-            ),
-            step(
-                3,
-                false,
-                t("Create the first loan", "Crea el primer préstamo"),
-                t("See what the client pays, and when, before you confirm.", "Mira qué paga el cliente, y cuándo, antes de confirmar."),
-                Button::new("setup-loan")
-                    .small()
-                    .primary()
-                    .label(t("New loan", "Nuevo préstamo"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_loan_form(None, w, cx)))
-                    .into_any_element(),
-            ),
-        ];
-        Some(
-            Card::new()
-                .title(t("Set up your lending book", "Configura tu cartera"))
-                .action(
-                    div()
-                        .typeset(text::CAPTION)
-                        .text_color(p.muted)
-                        .font_features(tabular())
-                        .child(tr!("{done} of 3 done", "{done} de 3 listos")),
-                )
-                .child(
-                    v_flex()
-                        .px(px(space::XL))
-                        .pb(px(space::XL))
-                        .gap(px(space::L))
-                        .child(div().text_color(p.muted).child(t(
-                            "Three steps, and every figure on this screen comes from what you record.",
-                            "Tres pasos, y cada cifra de esta pantalla sale de lo que registres.",
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(space::M))
-                                .when(w >= Width::Medium, |d| d.flex_row().items_stretch())
-                                .when(w < Width::Medium, |d| d.flex_col())
-                                .children(steps),
-                        ),
-                )
-                .into_any_element(),
-        )
     }
 
     /// The figure cards, in the person's order. While arranging, hidden

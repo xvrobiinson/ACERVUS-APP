@@ -21,6 +21,7 @@ pub mod payments_next;
 pub mod portfolio_next;
 pub mod settings;
 pub mod settings_next;
+mod setup_card;
 mod sign_in;
 pub mod team;
 mod today;

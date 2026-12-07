@@ -242,6 +242,18 @@ pub struct VzApp {
     pub(crate) tour_offered: bool,
     /// The step shown last and since when, so its line draws in.
     pub(crate) tour_shown: Option<(usize, std::time::Instant)>,
+    /// The setup card (Visual Evolution P1-10b, `ui/screens/setup_card.rs`):
+    /// brought forward as a must-do; "Do it later" chosen this start; brought
+    /// forward once this start already; the business it showed on (for "Your
+    /// book is ready"); the ready card showing; the step its line last filled
+    /// to and since when; and the isolated demo's stand-in (debug starts).
+    pub(crate) setup_must: bool,
+    pub(crate) setup_later: bool,
+    pub(crate) setup_focused: bool,
+    pub(crate) setup_was: Option<String>,
+    pub(crate) setup_ready: bool,
+    pub(crate) setup_fill: Option<(usize, std::time::Instant)>,
+    pub(crate) setup_demo: bool,
     /// The signed-in person's name and photo (`app/profile.rs`).
     pub(crate) profile: profile::Profile,
     pub(crate) tour_targets: crate::ui::kit::TourTargets,
@@ -444,6 +456,13 @@ impl VzApp {
             tour_back: false,
             tour_offered: false,
             tour_shown: None,
+            setup_must: false,
+            setup_later: false,
+            setup_focused: false,
+            setup_was: None,
+            setup_ready: false,
+            setup_fill: None,
+            setup_demo: false,
             profile: Default::default(),
             tour_targets: Default::default(),
             prefs_known: false,
@@ -540,6 +559,15 @@ impl VzApp {
                         "history" => app.open_history(window, cx),
                         "money" => app.navigate(Route::Money, window, cx),
                         "tour" => app.start_tour(window, cx),
+                        // The setup card over the demo's books (P1-10b; the
+                        // loan step stays to do), brought forward, or "Your
+                        // book is ready"; only in the isolated demo.
+                        "setup" if demo::active() => app.setup_demo = true,
+                        "setup-must" if demo::active() => {
+                            app.setup_demo = true;
+                            app.bring_setup_forward();
+                        }
+                        "setup-ready" if demo::active() => app.setup_ready = true,
                         // The quick look at one step (P1-10a captures).
                         s if s.strip_prefix("tour-").is_some_and(|n| n.parse::<usize>().is_ok()) => {
                             app.start_tour(window, cx);
@@ -1626,6 +1654,19 @@ impl Render for VzApp {
                     // Escape skips the quick look (the web's).
                     this.end_tour(false, w, cx);
                     cx.stop_propagation();
+                } else if e.keystroke.key == "escape"
+                    && (this.setup_ready || (this.setup_must && this.route == Route::Overview))
+                    && !gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                {
+                    // Escape is "Do it later" on the setup's must-do, and
+                    // closes "Your book is ready".
+                    if this.setup_ready {
+                        this.setup_ready = false;
+                        cx.notify();
+                    } else {
+                        this.setup_do_later(cx);
+                    }
+                    cx.stop_propagation();
                 }
             }))
             .on_action(cx.listener(Self::backup_now))
@@ -1658,6 +1699,9 @@ impl Render for VzApp {
             .children(settings_popup)
             // Messages over everything, dialogs included; they take no clicks.
             .children(self.render_tour(window, cx).map(|t| deferred(t).with_priority(3)))
+            // The setup's must-do and "Your book is ready" (P1-10b): not
+            // deferred, so the forms its steps open come over it.
+            .children(self.render_setup_layer(window, cx))
             .child(deferred(self.render_toasts()).with_priority(2))
             // The privacy screen, over everything (V2 slice 5).
             .child(self.privacy_watcher())

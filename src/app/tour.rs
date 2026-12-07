@@ -15,7 +15,7 @@ use gpui_kit::*;
 use super::{Route, VzApp};
 use crate::i18n::t;
 use crate::sync::wire::Role;
-use crate::ui::kit::{Tour, TourStep};
+use crate::ui::kit::{Tour, TourFinish, TourPart, TourStep, TourWelcome};
 use crate::ui::theme::{Typeset as _, palette, text};
 
 /// Bumped when the tour gains steps worth showing again (the web's).
@@ -186,9 +186,61 @@ impl VzApp {
         cx.notify();
     }
 
-    /// Finished or skipped: kept here and with the account.
+    /// A new owner's welcome and last card while the setup waits (P1-10b,
+    /// the web's `welcomeSetup`/`finishSetup`): the two parts ahead, then
+    /// "On to the setup".
+    fn tour_setup_cards(&self) -> (Option<TourWelcome>, Option<TourFinish>) {
+        if !self.setup_waits() {
+            return (None, None);
+        }
+        let name = self.profile.name.clone();
+        let first = name.split_whitespace().next().unwrap_or_default().to_string();
+        let business = self.business_name();
+        let title = if first.is_empty() {
+            t("Welcome to Acervus", "Bienvenido a Acervus").into()
+        } else {
+            crate::tr!("Welcome, {first}", "Bienvenido, {first}").into()
+        };
+        let text = if business.is_empty() || business == crate::APP_NAME {
+            t("Two parts, about three minutes in all.", "Dos partes, unos tres minutos en total.").into()
+        } else {
+            crate::tr!(
+                "Let's get {business} ready. Two parts, about three minutes in all.",
+                "Preparemos {business}. Dos partes, unos tres minutos en total."
+            )
+            .into()
+        };
+        let parts = vec![
+            TourPart {
+                title: t("A quick look", "Un vistazo rápido"),
+                note: t("Where things are · 1 minute", "Dónde está cada cosa · 1 minuto"),
+                must: false,
+            },
+            TourPart {
+                title: t("Set up your book", "Prepara tu cartera"),
+                note: t("Capital, a client and the first loan · 3 steps", "Capital, un cliente y el primer préstamo · 3 pasos"),
+                must: true,
+            },
+        ];
+        let welcome = TourWelcome { title, text, parts, skip: t("Skip to the setup", "Ir a la configuración") };
+        let finish = TourFinish {
+            title: t("Now, set up your book", "Ahora, prepara tu cartera"),
+            text: t(
+                "Three steps: your starting capital, a client and the first loan. Every figure starts from them.",
+                "Tres pasos: tu capital inicial, un cliente y el primer préstamo. Cada cifra parte de ellos.",
+            ),
+            button: t("On to the setup", "A la configuración"),
+        };
+        (Some(welcome), Some(finish))
+    }
+
+    /// Finished or skipped: kept here and with the account. While the setup
+    /// waits, it comes forward next (the web's `close`).
     pub(crate) fn end_tour(&mut self, done: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.tour_at = None;
+        if self.setup_waits() {
+            self.bring_setup_forward();
+        }
         let value = format!("{}:{TOUR_VERSION}", if done { "done" } else { "skipped" });
         self.update_settings(|s| s.tour = value.clone(), window, cx);
         self.send_prefs(None, None, Some(value));
@@ -259,6 +311,7 @@ impl VzApp {
                 Duration::ZERO
             }
         };
+        let (welcome, finish_as) = self.tour_setup_cards();
         let me = cx.entity().downgrade();
         let (skip, finish) = (me.clone(), me.clone());
         Some(
@@ -285,6 +338,8 @@ impl VzApp {
             .settled(settled)
             .backward(self.tour_back)
             .since(since)
+            .welcome_as(welcome)
+            .finish_as(finish_as)
             .into_any_element(),
         )
     }

@@ -68,6 +68,30 @@ pub struct TourStep {
     pub group: Option<&'static str>,
 }
 
+/// One part of a new owner's welcome (the web's `.tour-parts li`): its
+/// name, a note under it, and whether it must be done.
+pub struct TourPart {
+    pub title: &'static str,
+    pub note: &'static str,
+    pub must: bool,
+}
+
+/// A new owner's welcome in place of the first card (Visual Evolution
+/// P1-10b): who it greets, the parts ahead linked, and its own Skip.
+pub struct TourWelcome {
+    pub title: SharedString,
+    pub text: SharedString,
+    pub parts: Vec<TourPart>,
+    pub skip: &'static str,
+}
+
+/// The last card's words and button when something follows the tour.
+pub struct TourFinish {
+    pub title: &'static str,
+    pub text: &'static str,
+    pub button: &'static str,
+}
+
 /// A dot in the progress: a step already seen, this one, or one to come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dot {
@@ -110,6 +134,8 @@ pub fn chain(groups: &[Option<&str>], at: usize) -> Vec<Link> {
 /// The card's width, the room kept around what it points at, and the gap
 /// between them (the web's).
 const CARD_W: f32 = 340.;
+/// The welcome's wider card (the web's `.tour-card.welcome`).
+const WELCOME_W: f32 = 460.;
 const PAD: f32 = 8.;
 const GAP: f32 = 34.;
 /// About how tall a card is, until it has been drawn once.
@@ -133,6 +159,8 @@ pub struct Tour {
     settled: bool,
     backward: bool,
     since: Duration,
+    welcome: Option<TourWelcome>,
+    finish: Option<TourFinish>,
 }
 
 impl Tour {
@@ -144,7 +172,19 @@ impl Tour {
         on_skip: Callback,
         on_finish: Callback,
     ) -> Self {
-        Self { steps, at, targets, on_at: Rc::new(on_at), on_skip, on_finish, settled: true, backward: false, since: DRAW }
+        Self {
+            steps,
+            at,
+            targets,
+            on_at: Rc::new(on_at),
+            on_skip,
+            on_finish,
+            settled: true,
+            backward: false,
+            since: DRAW,
+            welcome: None,
+            finish: None,
+        }
     }
 
     /// False for the first frames after the screen changed: what the steps
@@ -164,6 +204,18 @@ impl Tour {
     /// How long this step has shown, so its line draws in.
     pub fn since(mut self, since: Duration) -> Self {
         self.since = since;
+        self
+    }
+
+    /// A new owner's welcome in place of the first card.
+    pub fn welcome_as(mut self, welcome: Option<TourWelcome>) -> Self {
+        self.welcome = welcome;
+        self
+    }
+
+    /// Other words and button on the last card.
+    pub fn finish_as(mut self, finish: Option<TourFinish>) -> Self {
+        self.finish = finish;
         self
     }
 
@@ -262,6 +314,112 @@ fn dot(window: &mut Window, at: Point<Pixels>, r: f32, color: Hsla) {
     window.paint_quad(fill(Bounds::centered_at(at, size(px(r * 2.), px(r * 2.))), color).corner_radii(px(r)));
 }
 
+/// The page dimmed around `hole` (rounded by `radius`), with a soft glow and
+/// a 3px ring in `ink` round it (the web's `.tour-ring`). GPUI's shadows fill
+/// their box, so all of it is drawn as paths.
+fn spotlight(hole: Bounds<Pixels>, radius: f32, ink: Hsla, dim: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut veil = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::even_odd()));
+            rounded(&mut veil, grown(bounds, 1.), 0.);
+            rounded(&mut veil, hole, radius);
+            if let Ok(path) = veil.build() {
+                window.paint_path(path, dim);
+            }
+            // The glow: rings fading outwards.
+            for k in 0..7 {
+                let by = 4. + k as f32 * 2.5;
+                let mut g = PathBuilder::stroke(px(2.5));
+                rounded(&mut g, grown(hole, by), radius + by);
+                if let Ok(path) = g.build() {
+                    window.paint_path(path, ink.opacity(0.22 * (1. - k as f32 / 7.)));
+                }
+            }
+            let mut ring = PathBuilder::stroke(px(3.));
+            rounded(&mut ring, grown(hole, 1.5), radius + 1.5);
+            if let Ok(path) = ring.build() {
+                window.paint_path(path, ink);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// A layer over the window that dims all but `target` (lit as the tour lights
+/// a step, `radius` being the target's own corners) and takes the clicks
+/// around it, so only what is lit can be used; the page still scrolls under
+/// it. The setup's must-do (Visual Evolution P1-10b).
+pub fn spotlight_only(target: Bounds<Pixels>, radius: f32, palette: &crate::ui::theme::Palette) -> Div {
+    let hole = grown(target, PAD);
+    // Clicks are taken up to the target's own edge, not the lit room round it.
+    let (l, t, r, b) = (target.origin.x, target.origin.y, target.origin.x + target.size.width, target.origin.y + target.size.height);
+    let block = |id: &'static str| div().id(id).absolute().block_mouse_except_scroll();
+    div()
+        .absolute()
+        .inset_0()
+        .child(spotlight(hole, radius + PAD, palette.primary().fill, palette.tour_dim()))
+        .child(block("spot-top").left_0().right_0().top_0().h(t.max(px(0.))))
+        .child(block("spot-bottom").left_0().right_0().bottom_0().top(b))
+        .child(block("spot-left").left_0().top(t).h(target.size.height).w(l.max(px(0.))))
+        .child(block("spot-right").right_0().top(t).h(target.size.height).left(r))
+}
+
+/// A new owner's welcome: the parts ahead, numbered and linked, the one that
+/// must be done in the primary colour with a "Must do" mark (the web's
+/// `.tour-parts`).
+fn parts(p: &crate::ui::theme::Palette, ink: Hsla, parts: &[TourPart]) -> Div {
+    let primary = p.primary();
+    v_flex().pt(px(12.)).children(parts.iter().enumerate().map(|(i, part)| {
+        let (bg, fg) = if part.must { (primary.fill, primary.ink) } else { (p.accent_tint, p.accent_text) };
+        h_flex()
+            .relative()
+            .items_start()
+            .gap(px(12.))
+            .py(px(8.))
+            // The link from the part above, under this part's number.
+            .when(i > 0, |d| {
+                d.child(div().absolute().left(px(16.)).top(px(-8.)).h(px(24.)).w(px(2.)).rounded(px(1.)).bg(ink.opacity(0.45)))
+            })
+            .child(
+                h_flex()
+                    .flex_none()
+                    .size(px(34.))
+                    .rounded_full()
+                    .justify_center()
+                    .bg(bg)
+                    .text_color(fg)
+                    .typeset(text::HEADING)
+                    .font_features(crate::ui::theme::tabular())
+                    .child((i + 1).to_string()),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(h_flex().gap(px(6.)).child(div().typeset(text::HEADING).text_color(p.text).child(part.title)).when(
+                        part.must,
+                        |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(8.))
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(p.warning_tint)
+                                    .text_color(p.warning)
+                                    .typeset(text::MICRO)
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(t("Must do", "Obligatorio")),
+                            )
+                        },
+                    ))
+                    .child(div().typeset(text::BODY).text_color(p.muted).child(part.note)),
+            )
+    }))
+}
+
 impl RenderOnce for Tour {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = palette(cx);
@@ -308,7 +466,9 @@ impl RenderOnce for Tour {
                 )
             }))
         });
-        let skip_link = |id: &'static str, skip: Callback| {
+        let welcome = self.welcome.as_ref().filter(|_| at == 0);
+        let finish_as = self.finish.as_ref().filter(|_| last);
+        let skip_link = |id: &'static str, label: &'static str, skip: Callback| {
             div()
                 .id(id)
                 .typeset(text::CAPTION)
@@ -316,7 +476,7 @@ impl RenderOnce for Tour {
                 .text_color(p.muted)
                 .cursor_pointer()
                 .hover(|s| s.text_color(p.text))
-                .child(t("Skip tutorial", "Saltar el recorrido"))
+                .child(label)
                 .on_click(move |_, w, cx| skip(w, cx))
         };
         let (on_at, finish, back) = (self.on_at.clone(), self.on_finish.clone(), self.on_at.clone());
@@ -324,13 +484,19 @@ impl RenderOnce for Tour {
             .gap(px(space::S))
             .pt(px(space::M))
             .children(progress)
-            .when(at == 0, |d| d.child(skip_link("tour-skip", self.on_skip.clone())))
+            .when(at == 0, |d| {
+                d.child(skip_link("tour-skip", welcome.map_or(t("Skip tutorial", "Saltar el recorrido"), |w| w.skip), self.on_skip.clone()))
+            })
             .child(div().flex_1())
             .when(at > 1 && !last, |d| {
                 d.child(Button::new("tour-back").small().label(t("Back", "Atrás")).on_click(move |_, w, cx| back(at - 1, w, cx)))
             })
             .child(if last {
-                Button::new("tour-finish").small().primary().label(t("Finish", "Terminar")).on_click(move |_, w, cx| finish(w, cx))
+                Button::new("tour-finish")
+                    .small()
+                    .primary()
+                    .label(finish_as.map_or(t("Finish", "Terminar"), |f| f.button))
+                    .on_click(move |_, w, cx| finish(w, cx))
             } else {
                 Button::new("tour-next")
                     .small()
@@ -350,11 +516,22 @@ impl RenderOnce for Tour {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(g)
         });
+        let cw = if welcome.is_some() { WELCOME_W.min(vw - 32.) } else { CARD_W };
+        let title: SharedString = match (welcome, finish_as) {
+            (Some(w), _) => w.title.clone(),
+            (_, Some(f)) => f.title.into(),
+            _ => step.title.into(),
+        };
+        let words: SharedString = match (welcome, finish_as) {
+            (Some(w), _) => w.text.clone(),
+            (_, Some(f)) => f.text.into(),
+            _ => step.text.into(),
+        };
         let card = v_flex()
             .id("tour-card")
             .absolute()
-            .w(px(CARD_W))
-            .p(px(space::L))
+            .w(px(cw))
+            .p(px(if welcome.is_some() { 22. } else { space::L }))
             .gap(px(4.))
             .rounded(px(16.))
             .bg(p.surface)
@@ -363,10 +540,17 @@ impl RenderOnce for Tour {
             .shadow(elevation(&p, Elevation::Floating))
             .occlude()
             .children(chip.map(|c| h_flex().child(c)))
-            .child(div().typeset(text::SHEET_TITLE).text_color(p.text).child(step.title))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(step.text))
+            .child(div().typeset(if welcome.is_some() { text::WELCOME_TITLE } else { text::SHEET_TITLE }).text_color(p.text).child(title))
+            .child(div().typeset(text::BODY).text_color(p.muted).child(words))
+            .children(welcome.map(|w| parts(&p, ink, &w.parts)))
             .child(acts)
-            .when(middle, |d| d.child(h_flex().pt(px(6.)).child(skip_link("tour-skip-under", self.on_skip.clone()))))
+            .when(middle, |d| {
+                d.child(h_flex().pt(px(6.)).child(skip_link(
+                    "tour-skip-under",
+                    t("Skip tutorial", "Saltar el recorrido"),
+                    self.on_skip.clone(),
+                )))
+            })
             .child(tour_mark(CARD_KEY, &self.targets));
         let ch = self.targets.get(CARD_KEY).map_or(CARD_H, |b| f32::from(b.size.height));
         let card = match target {
@@ -374,42 +558,13 @@ impl RenderOnce for Tour {
                 let (left, top) = place(b, ch, vw, vh);
                 card.left(px(left)).top(px(top))
             }
-            None => card.left(px((vw - CARD_W) / 2.)).top(px(((vh - ch) / 2.).max(12.))),
+            None => card.left(px((vw - cw) / 2.)).top(px(((vh - ch) / 2.).max(12.))),
         };
         // The page steps back: around what is lit (a hole in the dim, then a
         // soft glow and the ring; GPUI's shadows fill their box, so they
         // are drawn), or all of it for a card in the middle.
         let dim = p.tour_dim();
-        let lit = target.map(|b| {
-            let hole = grown(b, PAD);
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let mut veil = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions::even_odd()));
-                    rounded(&mut veil, grown(bounds, 1.), 0.);
-                    rounded(&mut veil, hole, HOLE_R);
-                    if let Ok(path) = veil.build() {
-                        window.paint_path(path, dim);
-                    }
-                    // The glow: rings fading outwards.
-                    for k in 0..7 {
-                        let by = 4. + k as f32 * 2.5;
-                        let mut g = PathBuilder::stroke(px(2.5));
-                        rounded(&mut g, grown(hole, by), HOLE_R + by);
-                        if let Ok(path) = g.build() {
-                            window.paint_path(path, ink.opacity(0.22 * (1. - k as f32 / 7.)));
-                        }
-                    }
-                    let mut ring = PathBuilder::stroke(px(3.));
-                    rounded(&mut ring, grown(hole, 1.5), HOLE_R + 1.5);
-                    if let Ok(path) = ring.build() {
-                        window.paint_path(path, ink);
-                    }
-                },
-            )
-            .absolute()
-            .inset_0()
-        });
+        let lit = target.map(|b| spotlight(grown(b, PAD), HOLE_R, ink, dim));
         // The line, once the card has been drawn where it is now.
         let card_box = self.targets.get(CARD_KEY);
         let reveal = if calm { 1. } else { (self.since.as_secs_f32() / DRAW.as_secs_f32()).clamp(0., 1.) };
