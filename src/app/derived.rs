@@ -20,7 +20,18 @@ pub(crate) struct Derived {
     history: RefCell<Vec<(ChartRange, Rc<Vec<HistoryPoint>>)>>,
     /// The sync status, read once per frame (it asks the database).
     sync: Cell<Option<Option<SyncStatus>>>,
+    /// The Overview's lists, worked out once per
+    /// books and day, not on every animation frame.
+    late: RefCell<Option<Rc<Vec<LateLoan>>>>,
+    week: RefCell<Option<Rc<Vec<DueSoon>>>>,
+    next_due: RefCell<Option<Option<(NaiveDate, i64, crate::domain::money::Cents)>>>,
 }
+
+/// What falls due soon: (day, amount, client).
+pub(crate) type DueSoon = (NaiveDate, crate::domain::money::Cents, i64);
+
+/// A late loan: (loan, client, overdue amount, days overdue).
+pub(crate) type LateLoan = (i64, i64, crate::domain::money::Cents, i64);
 
 impl VzApp {
     /// Forgets what was worked out when the books or the day changed.
@@ -31,8 +42,74 @@ impl VzApp {
             d.key.set(Some(key));
             d.summary.borrow_mut().take();
             d.history.borrow_mut().clear();
+            d.late.borrow_mut().take();
+            d.week.borrow_mut().take();
+            d.next_due.borrow_mut().take();
         }
         d
+    }
+
+    /// Late loans, oldest first.
+    pub(crate) fn late_loans(&self) -> Rc<Vec<LateLoan>> {
+        use crate::domain::ledger::DisplayStatus;
+        let d = self.derived_fresh();
+        d.late
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let today = self.today;
+                let mut late: Vec<LateLoan> = self
+                    .snap
+                    .book
+                    .loans
+                    .iter()
+                    .filter(|l| l.display_status(today) == DisplayStatus::Overdue)
+                    .map(|l| {
+                        let q = l.delinquency(today);
+                        (l.id, l.client_id, q.overdue_amount, q.days_overdue)
+                    })
+                    .collect();
+                late.sort_by_key(|x| std::cmp::Reverse(x.3));
+                Rc::new(late)
+            })
+            .clone()
+    }
+
+    /// What falls due in the next 7 days on loans still taking payments,
+    /// soonest first: (day, amount, client).
+    pub(crate) fn due_this_week(&self) -> Rc<Vec<DueSoon>> {
+        use crate::domain::ledger::DisplayStatus;
+        let d = self.derived_fresh();
+        d.week
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let today = self.today;
+                let end = today + chrono::Days::new(7);
+                let mut week = Vec::new();
+                for l in &self.snap.book.loans {
+                    let q = l.delinquency(today);
+                    if matches!(l.display_status(today), DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon)
+                        && let Some(day) = q.next_due.filter(|x| *x >= today && *x <= end)
+                    {
+                        week.push((day, q.next_due_amount, l.client_id));
+                    }
+                }
+                week.sort();
+                Rc::new(week)
+            })
+            .clone()
+    }
+
+    /// The first day in the next 120 with something still unpaid: (day,
+    /// client, what is left).
+    pub(crate) fn next_due(&self) -> Option<(NaiveDate, i64, crate::domain::money::Cents)> {
+        use crate::services::calendar::{DueState, days};
+        let d = self.derived_fresh();
+        *d.next_due.borrow_mut().get_or_insert_with(|| {
+            let today = self.today;
+            days(&self.snap, today, today + chrono::Days::new(120), today)
+                .iter()
+                .find_map(|(day, c)| c.due.iter().find(|e| e.state != DueState::Paid && e.left > 0).map(|e| (*day, e.client_id, e.left)))
+        })
     }
 
     /// Today's totals.

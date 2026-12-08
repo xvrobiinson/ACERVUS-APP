@@ -6,7 +6,13 @@
 
 use gpui_kit::*;
 
-use crate::services::settings::ThemePref;
+use crate::services::settings::{ColorTheme, ThemePref};
+
+mod frame;
+mod web;
+
+pub use frame::{BootColors, FabColors, GlassColors, HeadColors, PageColors, SettingsSelected, SideColors, WelcomeCard};
+pub use web::PressColors;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -44,11 +50,14 @@ pub struct Palette {
     /// everywhere, a fill for bars and a darker shade for words where light
     /// needs it. On time is the graphite; paid off is `positive`.
     pub st_ok: Hsla,
+    /// Due today: a stronger amber than due soon (owner pick D1, 2026-12-01).
+    pub st_today: Hsla,
     pub st_soon: Hsla,
     pub st_late: Hsla,
     pub st_later: Hsla,
     pub st_gone: Hsla,
     pub st_ok_ink: Hsla,
+    pub st_today_ink: Hsla,
     pub st_soon_ink: Hsla,
     pub st_late_ink: Hsla,
     pub st_later_ink: Hsla,
@@ -64,12 +73,20 @@ pub struct Palette {
     pub shadow_gain: f32,
     /// Hairline of light along the top edge of raised surfaces.
     pub highlight: Hsla,
-    pub overlay: Hsla,
     /// The launch splash (kit::Splash).
     pub splash: SplashColors,
     /// A soft two-color wash under the signed-out screens (from, to); none
     /// draws the plain ground.
     pub wash: Option<(Hsla, Hsla)>,
+    /// The web's card look (24px corners, its shadows, the green header
+    /// marks): every signed-in palette. `false` only for the signed-out
+    /// screens, which keep the clean look's shadows (V1, 0.16.2).
+    pub web_cards: bool,
+    /// The colour theme these colors are (Midnight, Emerald, Graphite): the
+    /// brand spots and the Ocean on things you press follow it
+    /// (`theme/frame.rs`, `Palette::primary`). Emerald for the signed-out
+    /// screens and the clean look's base.
+    pub color_theme: ColorTheme,
     pub dark: bool,
 }
 
@@ -144,6 +161,9 @@ pub struct HeroColors {
     /// The business's initials square when it has no logo.
     pub mark: Hsla,
     pub mark_ink: Hsla,
+    /// The open section pill: its fill and the words on it.
+    pub pill: Hsla,
+    pub pill_ink: Hsla,
 }
 
 /// Notification badges (`kit::Badge`): solid fills with white numbers, the
@@ -177,6 +197,9 @@ pub struct FigureColors {
     /// The big figure's cents.
     pub cents: Hsla,
     pub good: Hsla,
+    /// Available interest's amount: a quiet green, plain ink on the
+    /// signed-out screens.
+    pub soft: Hsla,
     pub bad: Hsla,
 }
 
@@ -184,11 +207,12 @@ impl Palette {
     pub fn figure(&self) -> FigureColors {
         FigureColors {
             fill: self.surface,
-            edge: self.border,
+            edge: self.card_edge(),
             ink: self.text,
             mute: self.muted,
             cents: self.muted,
             good: self.positive,
+            soft: self.soft_positive(),
             bad: self.negative,
         }
     }
@@ -202,17 +226,35 @@ impl Palette {
             ink: self.text,
             mute: self.muted,
             glass: self.surface,
-            glass_edge: if self.dark { hex(0x2C3035) } else { hex(0xE6E6E3) },
+            glass_edge: match (self.web_cards, self.dark) {
+                (true, _) => self.border,
+                (false, true) => hex(0x2C3035),
+                (false, false) => hex(0xE6E6E3),
+            },
             glass_hover: self.hover,
             rule: self.border,
             bad: self.negative,
             good: self.positive,
-            mark: self.text,
-            mark_ink: if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) },
+            mark: if self.web_cards { self.mark_tile() } else { self.text },
+            mark_ink: match (self.web_cards, self.dark) {
+                (true, _) => match self.color_theme {
+                    ColorTheme::Emerald => hex(0xF5F5F0),
+                    ColorTheme::Midnight => hex(0xF5F6F8),
+                    ColorTheme::Graphite => hex(0xF5F5F6),
+                },
+                (false, true) => hex(0x15181B),
+                (false, false) => hex(0xFFFFFF),
+            },
+            // Signed out: ink fill with the mark's ink. Signed in: the accent and its
+            // own ink (the ink fill and F5F5F0 words were the same color in dark).
+            pill: if self.web_cards { self.accent } else { self.text },
+            pill_ink: if self.web_cards { self.on_accent } else { if self.dark { hex(0x15181B) } else { hex(0xFFFFFF) } },
         }
     }
 
-    pub fn light() -> Self {
+    /// The clean look's light colors (2026-11-09): only the base of the
+    /// web's colors and of the signed-out screens now.
+    fn clean_light() -> Self {
         Self {
             // The clean look (2026-11-09): a warm light grey page, white cards.
             ground: hex(0xF2F2F0),
@@ -243,11 +285,13 @@ impl Palette {
             info: hex(0x2F6FDB),
             info_tint: hex(0xE5EEFB),
             st_ok: hex(0x3D434A),
+            st_today: hex(0xB86E00),
             st_soon: hex(0xC98A1E),
             st_late: hex(0xD9692E),
             st_later: hex(0xB4282E),
             st_gone: hex(0x8A9096),
             st_ok_ink: hex(0x3D434A),
+            st_today_ink: hex(0x9A5300),
             st_soon_ink: hex(0x8F5A00),
             st_late_ink: hex(0xA9481A),
             st_later_ink: hex(0xB4282E),
@@ -260,14 +304,16 @@ impl Palette {
             shadow_ink: hex(0x0F1A2E),
             shadow_gain: 1.0,
             highlight: hexa(0xFFFFFF, 0.0),
-            overlay: hexa(0x0B1020, 0.32),
             splash: SplashColors::light(),
             wash: None,
+            web_cards: false,
+            color_theme: ColorTheme::Emerald,
             dark: false,
         }
     }
 
-    pub fn dark() -> Self {
+    /// The clean look's dark colors: only a base now (see `clean_light`).
+    fn clean_dark() -> Self {
         Self {
             ground: hex(0x0E1012),
             surface: hex(0x17191C),
@@ -296,11 +342,13 @@ impl Palette {
             info: hex(0x6E9CEB),
             info_tint: hex(0x16233A),
             st_ok: hex(0xC4C9CF),
+            st_today: hex(0xF2A74B),
             st_soon: hex(0xE9B35C),
             st_late: hex(0xF0915A),
             st_later: hex(0xF06A6A),
             st_gone: hex(0x6B7177),
             st_ok_ink: hex(0xC4C9CF),
+            st_today_ink: hex(0xF2A74B),
             st_soon_ink: hex(0xE9B35C),
             st_late_ink: hex(0xF0915A),
             st_later_ink: hex(0xF27B7B),
@@ -313,78 +361,88 @@ impl Palette {
             shadow_ink: hex(0x000000),
             shadow_gain: 4.0,
             highlight: hexa(0xFFFFFF, 0.045),
-            overlay: hexa(0x000000, 0.5),
             splash: SplashColors::dark(),
             wash: None,
+            web_cards: false,
+            color_theme: ColorTheme::Emerald,
             dark: true,
         }
     }
 
-    /// The signed-out screens: sign-in and the business welcome (V1,
-    /// 2026-11-25, the owner's D51). The web sign-in's Deep Emerald on a
-    /// sage wash. Built on today's colors, so anything not named here
-    /// (statuses, red errors) stays as it is. The signed-in app keeps its
-    /// own colors until the app's redesign; only these screens and their
-    /// buttons (`Button::palette`) draw from this set.
+    /// The signed-out screens: sign-in and the business welcome. Always
+    /// Midnight, whatever colour theme the person picked, on the soft Mist
+    /// (Visual Evolution P1-4a; the web's `.auth` in hero.css, "Always
+    /// Midnight"). GPUI draws no radial glows, so the Mist is its two-colour
+    /// wash. Built on the clean colors, so anything not named here stays as
+    /// it is. Only these screens and their buttons (`Button::palette`) draw
+    /// from this set. `color_theme` stays Emerald so things you press take
+    /// the accent, the navy, not the app's Ocean: the web keeps `.auth`'s
+    /// own buttons too.
     pub fn signed_out(dark: bool) -> Self {
         if dark {
-            let base = Self::dark();
+            let base = Self::clean_dark();
             Self {
-                ground: hex(0x0A0C0B),
-                surface: hex(0x141716),
-                surface_top: hex(0x141716),
-                raised: hex(0x1B1F1D),
-                hover: hex(0x1F2321),
-                active: hex(0x252A27),
-                border: hex(0x222725),
-                rule: hex(0x1F2321),
-                control: hex(0x39413D),
-                text: hex(0xF5F5F0),
-                muted: hex(0xA3ABA7),
-                faint: hex(0x8D9692),
-                accent: hex(0xA3E9C9),
-                accent_hover: hex(0xBDF0D8),
-                accent_tint: hex(0x1B2A24),
-                accent_text: hex(0xA3E9C9),
-                on_accent: hex(0x0F3329),
-                neutral_tint: hex(0x1B1F1D),
-                splash: SplashColors { tile: hex(0x1B4A3D), tile_line: None, ring: hex(0xF5F5F0), ..base.splash },
-                wash: Some((hex(0x0C1311), hex(0x0C0B0A))),
+                ground: hex(0x0E1012),
+                surface: hex(0x141619),
+                surface_top: hex(0x171A1E),
+                raised: hex(0x1B1F24),
+                hover: hex(0x1F2329),
+                active: hex(0x262B32),
+                border: hex(0x22272E),
+                rule: hex(0x22272E),
+                control: hex(0x39414C),
+                text: hex(0xF3F5F8),
+                muted: hex(0xA3ABB7),
+                faint: hex(0x8D96A3),
+                accent: hex(0xA8BCD8),
+                accent_hover: hex(0xC6D3E6),
+                accent_tint: hex(0x1B2230),
+                accent_text: hex(0xA8BCD8),
+                on_accent: hex(0x101D35),
+                neutral_tint: hex(0x1B1F24),
+                splash: SplashColors { tile: hex(0x1E2F4A), tile_line: None, ring: hex(0xF5F6F8), ..base.splash },
+                wash: Some((hex(0x0F1216), hex(0x0F1012))),
                 ..base
             }
         } else {
-            let base = Self::light();
+            let base = Self::clean_light();
             Self {
-                ground: hex(0xEDF0EC),
-                raised: hex(0xF2F5F3),
-                hover: hex(0xEEF3F0),
-                active: hex(0xE6EDE9),
-                border: hex(0xE1E8E4),
-                rule: hex(0xEEF3F0),
-                control: hex(0xC9D5CF),
-                text: hex(0x0D1F19),
-                muted: hex(0x4A5B54),
-                faint: hex(0x5D6E67),
-                accent: hex(0x0F3329),
-                accent_hover: hex(0x174A3C),
-                accent_tint: hex(0xE3F1EA),
-                accent_text: hex(0x1F6B52),
+                ground: hex(0xEEF1F5),
+                surface: hex(0xFFFFFF),
+                surface_top: hex(0xFFFFFF),
+                raised: hex(0xF2F4F8),
+                hover: hex(0xEDF1F6),
+                active: hex(0xE2E8F0),
+                border: hex(0xE0E6EE),
+                rule: hex(0xEDF0F5),
+                control: hex(0xC5CFDC),
+                text: hex(0x0F1A2E),
+                muted: hex(0x485569),
+                faint: hex(0x5B6779),
+                accent: hex(0x101D35),
+                accent_hover: hex(0x16264A),
+                accent_tint: hex(0xE3E9F3),
+                accent_text: hex(0x30496D),
                 on_accent: hex(0xFFFFFF),
-                neutral_tint: hex(0xEDF1EE),
-                // Shadows tinted with the green, as the web's card.
-                shadow_ink: hex(0x0E3A30),
-                splash: SplashColors { tile: hex(0x0F3329), ring: hex(0xF5F5F0), ..base.splash },
-                wash: Some((hex(0xE0EBE5), hex(0xF5EFE8))),
+                neutral_tint: hex(0xE6EAF0),
+                // Shadows tinted with the navy, as the web's card.
+                shadow_ink: hex(0x101D35),
+                splash: SplashColors { tile: hex(0x101D35), ring: hex(0xF5F6F8), ..base.splash },
+                wash: Some((hex(0xEBEFF5), hex(0xF3F3F6))),
                 ..base
             }
         }
     }
 
+    /// Emerald in light or dark (the web's first palettes).
     pub fn for_pref(pref: ThemePref) -> Self {
-        match pref {
-            ThemePref::Light => Self::light(),
-            ThemePref::Dark => Self::dark(),
-        }
+        Self::for_choice(ColorTheme::Emerald, pref)
+    }
+
+    /// The colour theme in light or dark.
+    pub fn for_choice(theme: ColorTheme, pref: ThemePref) -> Self {
+        // Auto is resolved before it gets here (`apply`); unresolved, it is light.
+        Self::web(theme, pref == ThemePref::Dark)
     }
 }
 
@@ -394,12 +452,51 @@ pub fn palette(cx: &App) -> Palette {
     *cx.global::<Palette>()
 }
 
-/// Font families. Inter sets everything up to 18px; Inter Display, cut
-/// tighter for large sizes, sets titles and figures from 20px up. GPUI has
-/// no letter-spacing, so the display cut is how large type gets tracked in.
+/// Font families. Manrope sets everything, as on the web (Visual Evolution
+/// P1-2b, 2026-12-06; Inter before). It is the web's own variable WOFF2
+/// (weights 200 to 800), the one the receipts already carry: Windows unpacks
+/// it (`manrope`) and DirectWrite names the unpacked font after its default
+/// instance, "Manrope ExtraLight"; every weight is drawn from it. GPUI has no
+/// letter-spacing, so large type is not tracked in as the web's is.
 pub mod font {
-    pub const TEXT: &str = "Inter";
-    pub const DISPLAY: &str = "Inter Display";
+    pub const MANROPE: &str = "Manrope ExtraLight";
+    pub const TEXT: &str = MANROPE;
+    pub const DISPLAY: &str = MANROPE;
+    /// The first name in the Overview's greeting (the web's Georgia italic; a
+    /// Windows system font).
+    pub const SERIF: &str = "Georgia";
+
+    /// The web's Manrope (`public/fonts/Manrope-latin.woff2`).
+    const WOFF2: &[u8] = include_bytes!("../../assets/fonts/Manrope-latin.woff2");
+
+    /// Manrope as a plain OpenType font GPUI can load, unpacked by Windows'
+    /// own DirectWrite (`IDWriteFactory5`, which GPUI itself needs).
+    #[cfg(windows)]
+    pub fn manrope() -> windows::core::Result<Vec<u8>> {
+        use windows::Win32::Graphics::DirectWrite::*;
+        // SAFETY: the stream is read whole while it is alive; the fragment's
+        // bytes are copied out before it is released.
+        unsafe {
+            let f: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let stream = f.UnpackFontFile(DWRITE_CONTAINER_TYPE_WOFF2, WOFF2.as_ptr().cast(), WOFF2.len() as u32)?;
+            let size = stream.GetFileSize()?;
+            let mut fragment: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mut context: *mut std::ffi::c_void = std::ptr::null_mut();
+            stream.ReadFileFragment(&mut fragment, 0, size, &mut context)?;
+            if fragment.is_null() || size == 0 {
+                stream.ReleaseFileFragment(context);
+                return Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
+            }
+            let bytes = std::slice::from_raw_parts(fragment as *const u8, size as usize).to_vec();
+            stream.ReleaseFileFragment(context);
+            Ok(bytes)
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub fn manrope() -> Result<Vec<u8>, &'static str> {
+        Err("Manrope is unpacked by DirectWrite, on Windows only")
+    }
 }
 
 /// Raw sizes (px), kept for code that has not moved to [`TextRole`] yet.
@@ -443,6 +540,16 @@ pub mod text {
     pub const BODY: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::NORMAL);
     /// Names and values that lead a row.
     pub const BODY_STRONG: TextRole = role(font::TEXT, 13.5, 20.0, FontWeight::MEDIUM);
+    /// The web's reading size in a list (a message's words, `.list-row .title.wrap`).
+    pub const READING: TextRole = role(font::TEXT, 15.0, 22.0, FontWeight::NORMAL);
+    /// The profile panel's large rows (the web's `.pp-big .pp-row`).
+    pub const ROW_BIG: TextRole = role(font::TEXT, 20.0, 26.0, FontWeight::MEDIUM);
+    /// A form sheet's title (the native redesign; the web's `.sheet-head h2`).
+    pub const SHEET_TITLE: TextRole = role(font::TEXT, 17.0, 24.0, FontWeight::SEMIBOLD);
+    /// A new owner's welcome card's title (the web's `.tour-card.welcome h3`).
+    pub const WELCOME_TITLE: TextRole = role(font::TEXT, 22.0, 28.0, FontWeight::SEMIBOLD);
+    /// A form sheet's footer buttons (the web's `.btn`, 14px).
+    pub const ACTION: TextRole = role(font::TEXT, 14.0, 20.0, FontWeight::MEDIUM);
     /// Buttons, tabs, menu items.
     pub const LABEL: TextRole = role(font::TEXT, 13.0, 18.0, FontWeight::MEDIUM);
     /// Secondary lines, field labels, table headers.
@@ -451,7 +558,7 @@ pub mod text {
     pub const MICRO: TextRole = role(font::TEXT, 11.0, 14.0, FontWeight::MEDIUM);
     /// The app's name on the launch splash.
     pub const BRAND: TextRole = role(font::DISPLAY, 46.0, 48.0, FontWeight::SEMIBOLD);
-    /// The hero's big thin figures (Inter Light).
+    /// The hero's big thin figures (Manrope Light).
     pub const HERO_FIGURE: TextRole = role(font::TEXT, 36.0, 42.0, FontWeight::LIGHT);
     /// The business's name in the hero.
     pub const HERO_NAME: TextRole = role(font::TEXT, 28.0, 34.0, FontWeight::NORMAL);
@@ -521,6 +628,8 @@ pub mod space {
 pub const RADIUS_CARD: f32 = 18.0;
 pub const RADIUS_CONTROL: f32 = 8.0;
 pub const RADIUS_CHIP: f32 = 6.0;
+/// A form sheet's corners (the web's `--radius-overlay`).
+pub const RADIUS_SHEET: f32 = 10.0;
 pub const FONT: &str = font::TEXT;
 
 /// Depth. Every level is the same three layers (contact, key, ambient) so
@@ -539,7 +648,19 @@ pub enum Elevation {
 
 impl Elevation {
     /// (y, blur, spread, alpha) for the contact, key and ambient layers.
-    fn layers(self) -> [(f32, f32, f32, f32); 3] {
+    fn layers_for(self, dark: bool, web: bool) -> [(f32, f32, f32, f32); 3] {
+        // The web's card and lift shadows (clean.css:27-28, :47-48) with their
+        // exact alphas (see `elevation_between`); menus and popovers keep
+        // their own.
+        if web {
+            match (self, dark) {
+                (Self::Raised, false) => return [(14., 32., -22., 0.32), (1., 2., 0., 0.04), (0., 0., 0., 0.)],
+                (Self::Raised, true) => return [(14., 32., -22., 0.9), (0., 0., 0., 0.), (0., 0., 0., 0.)],
+                (Self::Lifted, false) => return [(26., 40., -24., 0.45), (1., 2., 0., 0.04), (0., 0., 0., 0.)],
+                (Self::Lifted, true) => return [(26., 40., -24., 0.95), (0., 0., 0., 0.), (0., 0., 0., 0.)],
+                _ => {}
+            }
+        }
         match self {
             Self::Flat => [(0., 0., 0., 0.), (0., 0., 0., 0.), (0., 0., 0., 0.)],
             Self::Raised => [(1., 2., 0., 0.05), (2., 6., -1., 0.04), (8., 24., -6., 0.07)],
@@ -558,13 +679,16 @@ pub fn elevation(p: &Palette, level: Elevation) -> Vec<BoxShadow> {
 /// by springs, so it accepts slight overshoot.
 pub fn elevation_between(p: &Palette, from: Elevation, to: Elevation, t: f32) -> Vec<BoxShadow> {
     let lerp = |a: f32, b: f32| a + (b - a) * t;
+    let exact = p.web_cards && from != Elevation::Floating && to != Elevation::Floating;
     let mut out: Vec<BoxShadow> = from
-        .layers()
+        .layers_for(p.dark, p.web_cards)
         .iter()
-        .zip(to.layers().iter())
+        .zip(to.layers_for(p.dark, p.web_cards).iter())
         .map(|(a, b)| {
             let mut c = p.shadow_ink;
-            c.a = (lerp(a.3, b.3) * p.shadow_gain).clamp(0.0, 0.6);
+            // The web's card shadows carry their exact alpha; everything
+            // else is scaled by the gain, as before.
+            c.a = if exact { lerp(a.3, b.3) } else { (lerp(a.3, b.3) * p.shadow_gain).clamp(0.0, 0.6) };
             BoxShadow::new(px(0.), px(lerp(a.0, b.0)), c).blur_radius(px(lerp(a.1, b.1).max(0.))).spread_radius(px(lerp(a.2, b.2)))
         })
         .collect();
@@ -638,31 +762,35 @@ pub mod motion {
 }
 
 pub fn tabular() -> FontFeatures {
-    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1), ("cv11".into(), 1)]))
+    FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
 }
 
 /// Loads bundled fonts and pushes the palette into GPUI Component's theme so
 /// inputs, menus and dialogs match the app.
-pub fn install(pref: ThemePref, cx: &mut App) {
-    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
-        // The hero's big thin figures (2026-11-06).
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Light.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Regular.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-Medium.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/InterDisplay-Medium.ttf")),
-        std::borrow::Cow::Borrowed(include_bytes!("../../assets/fonts/InterDisplay-SemiBold.ttf")),
-    ];
-    if let Err(e) = cx.text_system().add_fonts(fonts) {
-        log::warn!("could not load bundled fonts: {e}");
+pub fn install(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
+    // Without it, Windows draws its own sans in Manrope's place.
+    match font::manrope() {
+        Ok(manrope) => {
+            if let Err(e) = cx.text_system().add_fonts(vec![std::borrow::Cow::Owned(manrope)]) {
+                log::warn!("could not load Manrope: {e}");
+            }
+        }
+        Err(e) => log::warn!("could not unpack Manrope: {e}"),
     }
     cx.set_reduce_motion(motion::system_reduces_motion());
-    apply(pref, cx);
+    apply(pref, theme, cx);
 }
 
-pub fn apply(pref: ThemePref, cx: &mut App) {
+/// Whether Windows itself is showing dark apps.
+pub fn system_dark(cx: &App) -> bool {
+    matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+/// Light, dark or Auto (this PC's) in the colour theme (the account's).
+pub fn apply(pref: ThemePref, theme: ColorTheme, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
-    let p = Palette::for_pref(pref);
+    let p = Palette::for_choice(theme, pref.resolved(system_dark(cx)));
+    let press = p.primary();
     cx.set_global(p);
     Theme::change(if p.dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     // `Theme::update` reconciles the semantic tokens components read with
@@ -689,7 +817,7 @@ pub fn apply(pref: ThemePref, cx: &mut App) {
         c.foreground = p.text;
         c.border = p.border;
         c.input = p.control;
-        c.ring = p.accent;
+        c.ring = press.ring;
         c.caret = p.accent;
         c.selection = {
             let mut s = p.accent;
@@ -700,14 +828,14 @@ pub fn apply(pref: ThemePref, cx: &mut App) {
         c.muted_foreground = p.muted;
         c.accent = p.hover;
         c.accent_foreground = p.text;
-        c.primary = p.accent;
-        c.primary_hover = p.accent_hover;
-        c.primary_active = p.accent_hover;
-        c.primary_foreground = p.on_accent;
-        c.button_primary = p.accent;
-        c.button_primary_hover = p.accent_hover;
-        c.button_primary_active = p.accent_hover;
-        c.button_primary_foreground = p.on_accent;
+        c.primary = press.fill;
+        c.primary_hover = press.hover;
+        c.primary_active = press.down;
+        c.primary_foreground = press.ink;
+        c.button_primary = press.fill;
+        c.button_primary_hover = press.hover;
+        c.button_primary_active = press.down;
+        c.button_primary_foreground = press.ink;
         c.secondary = p.surface;
         c.secondary_hover = p.hover;
         c.secondary_active = p.active;
@@ -723,7 +851,9 @@ pub fn apply(pref: ThemePref, cx: &mut App) {
         c.list_hover = p.hover;
         c.list_active = p.active;
         c.list_active_border = p.active;
-        c.overlay = p.overlay;
+        // Behind every sheet the page fades towards its own colour, as behind
+        // the drawers (P1-7b, pick 4A; the web dims and blurs, GPUI can't blur).
+        c.overlay = p.glass().fade;
         c.scrollbar = gpui_kit::transparent_black();
         c.window_border = p.border;
         c.link = p.accent_text;
@@ -747,31 +877,48 @@ mod tests {
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
     }
 
+    /// Windows unpacks the web's Manrope into an OpenType font whose family is
+    /// the name every text role asks for, with the weights the roles use.
+    #[cfg(windows)]
+    #[test]
+    fn manrope_unpacks_under_the_family_the_roles_use() {
+        let ttf = font::manrope().expect("DirectWrite unpacks the WOFF2");
+        assert_eq!(&ttf[..4], &[0, 1, 0, 0], "a TrueType outline font");
+        let name: Vec<u8> = font::MANROPE.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(ttf.windows(name.len()).any(|w| w == name), "its name table says {}", font::MANROPE);
+        // A variable font: the weight axis the roles' 300 to 700 come from.
+        assert!(ttf.windows(4).any(|w| w == b"fvar") && ttf.windows(4).any(|w| w == b"wght"));
+        for role in [text::DISPLAY, text::TITLE, text::BODY, text::HERO_FIGURE, text::BRAND] {
+            assert_eq!(role.family, font::MANROPE);
+            assert!((200.0..=800.0).contains(&role.weight.0));
+        }
+    }
+
     #[test]
     fn the_signed_out_screens_take_the_approved_web_colors() {
-        // The web sign-in (V1, live 2026-11-25) and the lab's drawing of this screen (D51).
+        // The web's `.auth` colors, always Midnight (hero.css; Visual Evolution P1-4a).
         let l = Palette::signed_out(false);
         assert_eq!(
             [l.ground, l.surface, l.text, l.muted, l.faint, l.accent, l.on_accent, l.accent_text, l.accent_tint],
-            [0xEDF0EC, 0xFFFFFF, 0x0D1F19, 0x4A5B54, 0x5D6E67, 0x0F3329, 0xFFFFFF, 0x1F6B52, 0xE3F1EA].map(hex)
+            [0xEEF1F5, 0xFFFFFF, 0x0F1A2E, 0x485569, 0x5B6779, 0x101D35, 0xFFFFFF, 0x30496D, 0xE3E9F3].map(hex)
         );
         assert_eq!(
             [l.neutral_tint, l.border, l.control, l.splash.tile, l.splash.ring],
-            [0xEDF1EE, 0xE1E8E4, 0xC9D5CF, 0x0F3329, 0xF5F5F0].map(hex)
+            [0xE6EAF0, 0xE0E6EE, 0xC5CFDC, 0x101D35, 0xF5F6F8].map(hex)
         );
-        assert_eq!(l.wash, Some((hex(0xE0EBE5), hex(0xF5EFE8))));
+        assert_eq!(l.wash, Some((hex(0xEBEFF5), hex(0xF3F3F6))));
         assert!(!l.dark);
 
         let d = Palette::signed_out(true);
         assert_eq!(
             [d.ground, d.surface, d.text, d.muted, d.faint, d.accent, d.on_accent, d.accent_text, d.accent_tint],
-            [0x0A0C0B, 0x141716, 0xF5F5F0, 0xA3ABA7, 0x8D9692, 0xA3E9C9, 0x0F3329, 0xA3E9C9, 0x1B2A24].map(hex)
+            [0x0E1012, 0x141619, 0xF3F5F8, 0xA3ABB7, 0x8D96A3, 0xA8BCD8, 0x101D35, 0xA8BCD8, 0x1B2230].map(hex)
         );
         assert_eq!(
             [d.neutral_tint, d.border, d.control, d.splash.tile, d.splash.ring],
-            [0x1B1F1D, 0x222725, 0x39413D, 0x1B4A3D, 0xF5F5F0].map(hex)
+            [0x1B1F24, 0x22272E, 0x39414C, 0x1E2F4A, 0xF5F6F8].map(hex)
         );
-        assert_eq!(d.wash, Some((hex(0x0C1311), hex(0x0C0B0A))));
+        assert_eq!(d.wash, Some((hex(0x0F1216), hex(0x0F1012))));
         assert!(d.dark);
     }
 
@@ -801,11 +948,13 @@ mod tests {
     }
 
     #[test]
-    fn the_signed_in_app_keeps_its_graphite_colors() {
-        // Only the signed-out screens are green until the app's own redesign.
+    fn the_signed_in_app_has_the_webs_colors_without_the_wash() {
+        // Since the switch-over (0.17.0) the app is the web's Deep Emerald;
+        // the launch splash keeps its black tile, and only the signed-out
+        // screens have the wash.
         let (l, d) = (Palette::light(), Palette::dark());
-        assert_eq!([l.accent, l.ground, l.splash.tile], [0x1C1E21, 0xF2F2F0, 0x000000].map(hex));
-        assert_eq!([d.accent, d.ground, d.splash.tile], [0xECEEF0, 0x0E1012, 0x000000].map(hex));
+        assert_eq!([l.accent, l.ground, l.splash.tile], [0x0F3329, 0xEDF0EC, 0x000000].map(hex));
+        assert_eq!([d.accent, d.ground, d.splash.tile], [0xA3E9C9, 0x0E1012, 0x000000].map(hex));
         assert_eq!((l.wash, d.wash), (None, None));
     }
 }

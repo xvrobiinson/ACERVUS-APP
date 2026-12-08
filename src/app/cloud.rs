@@ -43,7 +43,10 @@ const MOVED: &str = "moved_to_cloud";
 
 /// Where the cloud is. Debug builds can point at a local copy of the
 /// backend for testing (`ACERVUS_SYNC_CLOUD`, `ACERVUS_SYNC_ORIGIN`).
-fn endpoints() -> Endpoints {
+pub(super) fn endpoints() -> Endpoints {
+    if let Some(ep) = super::demo::loopback_endpoints() {
+        return ep;
+    }
     if cfg!(debug_assertions)
         && let (Ok(cloud), Ok(origin)) = (std::env::var("ACERVUS_SYNC_CLOUD"), std::env::var("ACERVUS_SYNC_ORIGIN"))
     {
@@ -294,6 +297,17 @@ pub(crate) struct Cloud {
     waiting: Vec<Waiting>,
     /// The bell: this person's messages in the linked business.
     pub(crate) messages: Vec<crate::sync::wire::Message>,
+    /// The business's messages have arrived once since it opened: from then
+    /// on more unread ones ring the bell (never at launch; P1-8b 5A).
+    messages_known: bool,
+    /// How many times the bell rang; each ring plays its swing once.
+    pub(crate) bell_rings: u32,
+    /// When the linked business's copy last came from the cloud (Settings ›
+    /// Data's "Last sync", P1-9a 3A).
+    pub(crate) synced_at: Option<chrono::DateTime<chrono::Local>>,
+    /// The cloud accepted a change for the linked business while changes
+    /// waited: only then does the banner say they reached the server.
+    pub(crate) accepted_here: bool,
     /// The Team section's list (`team:list`).
     pub(crate) team: Vec<crate::sync::wire::TeamMember>,
     /// Backups to Google Drive.
@@ -311,6 +325,17 @@ pub(crate) struct Cloud {
     _events: Task<()>,
 }
 
+impl Cloud {
+    /// A made-up copy of the business for debug-start screenshots only (the
+    /// starts run in debug builds); this copy is never applied to the books.
+    /// Only in the isolated demo mode: never over a real business's books.
+    pub(crate) fn show_demo_copy(&mut self, snap: Snapshot) {
+        if super::demo::active() {
+            self.last = Some(Box::new(snap));
+        }
+    }
+}
+
 /// What the sidebar and Settings show about the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncStatus {
@@ -323,6 +348,13 @@ pub enum SyncStatus {
     /// Changes the cloud refused or may not have received.
     NeedsReview(usize),
     UpdateRequired,
+}
+
+impl SyncStatus {
+    /// Changes wait to be sent, going now or kept while offline.
+    pub(crate) fn waiting(self) -> bool {
+        matches!(self, SyncStatus::Sending(n) | SyncStatus::Offline(n) if n > 0)
+    }
 }
 
 impl VzApp {
@@ -373,6 +405,10 @@ impl VzApp {
             update_required: None,
             waiting: Vec::new(),
             messages: Vec::new(),
+            messages_known: false,
+            bell_rings: 0,
+            synced_at: None,
+            accepted_here: false,
             team: Vec::new(),
             drive: Default::default(),
             invites: None,
@@ -417,6 +453,20 @@ impl VzApp {
             return None;
         }
         Some(gate_for(c.businesses.as_deref(), &c.refused))
+    }
+
+    /// The first screen has what it needs (the launch splash opens then): a
+    /// business's books on this PC or its first copy from the cloud, or the
+    /// business welcome. The list of businesses is the only wait; books kept
+    /// on this PC open at once, online or not.
+    pub(crate) fn ready_to_show(&self) -> bool {
+        if self.business_gate() == Some(Gate::Waiting) {
+            return false;
+        }
+        match self.cloud.as_ref().filter(|c| c.linked.is_some()) {
+            Some(c) => c.last.is_some() || self.store.cloud_link().ok().flatten().is_some(),
+            None => true,
+        }
     }
 
     /// Debug builds: signed in as a made-up person with these businesses
@@ -769,9 +819,7 @@ impl VzApp {
         self.sign_in.open = false;
         self.sign_in.creating = false;
         self.navigate(super::Route::Overview, window, cx);
-        if !cx.reduce_motion() {
-            self.play_splash(cx);
-        }
+        self.play_splash(cx);
         window.focus(&self.focus, cx);
     }
 
@@ -797,6 +845,12 @@ impl VzApp {
     /// not yet sent stay in the linked copy for next time.
     pub(crate) fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.take() else { return };
+        // Nothing of the team stays open for the next person.
+        self.crew.drawer = None;
+        self.crew.open = None;
+        // The next person's account answers afresh (the web remounts its sync).
+        self.palette_sync = Default::default();
+        self.midnight_note_due = None;
         if let Some(stored) = vault::load(&cloud.endpoints.cloud) {
             let ep = cloud.endpoints.clone();
             cx.background_spawn(async move { auth::sign_out(&ep, &stored.session) }).detach();
@@ -824,6 +878,9 @@ impl VzApp {
 
     /// Switches this PC to a business's copy of the books.
     pub(crate) fn link_business(&mut self, business_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Another business has another team.
+        self.crew.drawer = None;
+        self.crew.open = None;
         let opened = replica::path_for(business_id).and_then(Store::open);
         let store = match opened {
             Ok(s) => s,
@@ -842,6 +899,10 @@ impl VzApp {
             c.linked = Some(business_id.to_string());
             c.last = None;
             c.messages.clear();
+            c.messages_known = false;
+            c.bell_rings = 0;
+            c.synced_at = None;
+            c.accepted_here = false;
             c.team.clear();
             c.worker.open(business_id);
         }
@@ -909,6 +970,10 @@ impl VzApp {
             c.linked = None;
             c.last = None;
             c.messages.clear();
+            c.messages_known = false;
+            c.bell_rings = 0;
+            c.synced_at = None;
+            c.accepted_here = false;
             c.team.clear();
         }
         let mut local = match self.local_books() {
@@ -931,12 +996,31 @@ impl VzApp {
     }
 
     fn swap_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
+        let look = self.settings().clone();
         self.store = store;
         self.history.clear();
         self.route = super::Route::Overview;
         self.reload(cx);
+        self.carry_look(&look, cx);
         self.reset_setting_inputs(window, cx);
-        crate::ui::theme::apply(self.settings().theme, cx);
+        self.apply_theme(cx);
+    }
+
+    /// The look is this PC's (and the colour theme the person's), not a
+    /// business's: every business's copy keeps its own settings, so the one
+    /// just opened takes light, dark or Auto, the colour theme and the
+    /// Midnight note from the one before.
+    fn carry_look(&mut self, from: &crate::services::settings::Settings, cx: &mut Context<Self>) {
+        let mut s = self.snap.settings.clone();
+        s.carry_look(from);
+        if s == self.snap.settings {
+            return;
+        }
+        // This PC's own settings: kept here, never sent as the business's.
+        match self.store.save_settings(&s) {
+            Ok(()) => self.reload(cx),
+            Err(e) => log::warn!("the look wasn't kept for this business's copy: {e:#}"),
+        }
     }
 
     // ----- saving -----------------------------------------------------------
@@ -1212,6 +1296,7 @@ impl VzApp {
                     return;
                 }
                 c.last = Some(snap);
+                c.synced_at = Some(chrono::Local::now());
                 self.apply_last(window, cx);
                 let Some(c) = &self.cloud else { return };
                 if let Some(snap) = &c.last {
@@ -1221,7 +1306,13 @@ impl VzApp {
                     }
                 }
             }
-            Event::Messages(list) => c.messages = list,
+            Event::Messages(list) => {
+                if rings(c.messages_known, &c.messages, &list) {
+                    c.bell_rings += 1;
+                }
+                c.messages_known = true;
+                c.messages = list;
+            }
             Event::Team(list) => c.team = list,
             Event::Downloaded { file, bytes } => {
                 if c.linked.is_some() {
@@ -1402,6 +1493,9 @@ impl VzApp {
         };
         match &outcome {
             Outcome::Accepted(result) => {
+                if here && let Some(c) = &mut self.cloud {
+                    c.accepted_here = true;
+                }
                 if here && result["photoNotSaved"] == true {
                     self.notify_error(
                         t(
@@ -1519,6 +1613,25 @@ impl VzApp {
         self.pump(window, cx);
     }
 
+    /// Discard asks first (the web's, P1-9a 3A): a refused payment or client
+    /// would otherwise be gone at one click.
+    pub(crate) fn ask_discard(&mut self, op_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (app, op_id) = (cx.entity().downgrade(), op_id.to_string());
+        let act: super::dialogs::ConfirmAct = std::rc::Rc::new(move |window, cx| {
+            let _ = app.update(cx, |app, cx| app.discard_refused(&op_id, window, cx));
+        });
+        super::dialogs::open_confirm(
+            window,
+            cx,
+            t("Discard this change?", "¿Descartar este cambio?"),
+            t("It will not be sent to the server, and it can't be brought back.", "No se enviará al servidor y no se podrá recuperar.")
+                .to_string(),
+            t("Discard", "Descartar"),
+            true,
+            act,
+        );
+    }
+
     /// Drops a refused change for good.
     pub(crate) fn discard_refused(&mut self, op_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.store.outbox_discard(op_id) {
@@ -1529,11 +1642,39 @@ impl VzApp {
     }
 }
 
+/// Whether a new list of messages rings the bell: more unread than before,
+/// once the business's messages have arrived at least once (never at launch
+/// or right after switching business).
+fn rings(known: bool, before: &[crate::sync::wire::Message], now: &[crate::sync::wire::Message]) -> bool {
+    let unread = |l: &[crate::sync::wire::Message]| l.iter().filter(|m| m.read_at.is_none()).count();
+    known && unread(now) > unread(before)
+}
+
 #[cfg(test)]
 mod tests {
     // The test macro's own name, and GPUI's crate name for `#[gpui::test]`.
     use ::gpui;
     use core::prelude::v1::test;
+
+    #[test]
+    fn more_unread_messages_ring_the_bell_but_not_the_first_list() {
+        let m = |read: bool| crate::sync::wire::Message {
+            id: String::new(),
+            kind: "collected".into(),
+            client_names: Vec::new(),
+            from_name: String::new(),
+            amount: None,
+            due_on: None,
+            reason: None,
+            pending_id: None,
+            created_at: 0,
+            read_at: read.then_some(1),
+        };
+        assert!(!super::rings(false, &[], &[m(false), m(false)]), "the first list never rings");
+        assert!(super::rings(true, &[m(false)], &[m(false), m(false)]));
+        assert!(!super::rings(true, &[m(false), m(false)], &[m(true), m(false)]), "fewer unread is quiet");
+        assert!(!super::rings(true, &[m(false)], &[m(false), m(true)]), "a read one arriving is quiet");
+    }
 
     use super::*;
     use crate::sync::change::Op;

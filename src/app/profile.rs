@@ -168,7 +168,9 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).name.focus_handle(cx);
             crate::ui::forms::focus_once(&first, &handle, window, cx);
-            dialog.title(t("Your profile", "Tu perfil")).w(px(480.)).child(form.clone())
+            let p = crate::ui::theme::palette(cx);
+            crate::ui::forms::sheet::frame(dialog, t("Your profile", "Tu perfil"), 480., &p)
+                .child(crate::ui::forms::sheet::body(form.clone(), &p))
         });
     }
 }

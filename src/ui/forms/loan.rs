@@ -13,9 +13,9 @@ use gpui_kit::*;
 use super::client::{ClientForm, OnCreated};
 use super::date_field::{DateChanged, DateField};
 use super::schedule::{COLUMN_GAP, COLUMNS, ScheduleChanged, ScheduleEditor, schedule_header, schedule_row};
+use super::sheet;
 use super::{
-    body_room, choice_tile, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, panel, picked_date, reason_input,
-    value,
+    body_room, choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, panel, picked_date, reason_input, value,
 };
 use crate::app::{Route, VzApp};
 use crate::domain::installments::{self, FeeMode, Installment};
@@ -29,8 +29,11 @@ use crate::sync::change::Change;
 use crate::sync::change::LoanChoices;
 use crate::tr;
 use crate::ui::components::{icon, kv, num};
-use crate::ui::kit::{Button, Segmented, Stat};
-use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, text};
+use crate::ui::kit::Saved;
+use crate::ui::kit::{Button, PickRow, Segmented, Stat};
+use crate::ui::pick_rows::client_row;
+use crate::ui::probe::Probe as _;
+use crate::ui::theme::{Palette, Typeset as _, palette, space, text};
 
 /// Narrowest the terms column gets beside the preview; it widens to fit
 /// the payment-period control.
@@ -48,7 +51,21 @@ fn preview_min() -> f32 {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub id: i64,
+    /// What the field shows once chosen, and what a screen reader reads.
     pub title: SharedString,
+    /// The choice on two lines in the list (P1-7a); one line when none.
+    pub row: Option<PickRow>,
+}
+
+impl Choice {
+    pub fn new(id: i64, title: impl Into<SharedString>) -> Self {
+        Self { id, title: title.into(), row: None }
+    }
+
+    /// A choice on two lines; the field shows `title`.
+    pub fn rich(id: i64, title: impl Into<SharedString>, row: PickRow) -> Self {
+        Self { id, title: title.into(), row: Some(row) }
+    }
 }
 
 impl SearchableListItem for Choice {
@@ -56,16 +73,37 @@ impl SearchableListItem for Choice {
     fn title(&self) -> SharedString {
         self.title.clone()
     }
+    /// The chosen one shows on two lines in the field too, as on the web.
+    fn display_title(&self) -> Option<AnyElement> {
+        self.row.clone().map(IntoElement::into_any_element)
+    }
+    fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        match &self.row {
+            Some(row) => row.clone().into_any_element(),
+            None => self.title.clone().into_any_element(),
+        }
+    }
+    fn matches(&self, typed: &str) -> bool {
+        match &self.row {
+            Some(row) => row.finds(typed),
+            None => self.title.to_lowercase().contains(&typed.to_lowercase()),
+        }
+    }
     fn value(&self) -> &i64 {
         &self.id
     }
 }
 
 pub struct LoanForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     client: Entity<SelectState<Vec<Choice>>>,
     client_id: Option<i64>,
+    /// A client was chosen in the picker: it counts as typing (item 6).
+    pub(crate) chose: bool,
     principal: Entity<InputState>,
     method: Method,
     /// A preset rate, or `None` for a custom rate typed in `custom_rate`.
@@ -122,10 +160,17 @@ fn facts_for(terms: &LoanTerms) -> LoanFacts {
 /// The clients a loan can go to, by name. Archived clients can't get new
 /// loans, but a loan being edited keeps its client (`keep`).
 pub fn client_choices(snap: &Snapshot, keep: Option<i64>) -> Vec<Choice> {
+    let mut open_loans: std::collections::HashMap<i64, usize> = std::collections::HashMap::new();
+    for l in snap.book.loans.iter().filter(|l| l.facts.status == ContractStatus::Active) {
+        *open_loans.entry(l.client_id).or_default() += 1;
+    }
     snap.clients
         .iter()
         .filter(|c| !c.is_archived() || Some(c.id) == keep)
-        .map(|c| Choice { id: c.id, title: c.full_name.clone().into() })
+        .map(|c| {
+            let open = open_loans.get(&c.id).copied().unwrap_or(0);
+            Choice::rich(c.id, c.full_name.clone(), client_row(&c.full_name, snap.client_label(c.id), open))
+        })
         .collect()
 }
 
@@ -236,6 +281,7 @@ impl LoanForm {
         let fee_rate = existing.as_ref().map_or(snap.settings.late_fee_rate, |l| l.terms.late_fee_rate);
         let late_fee = cx.new(|cx| InputState::new(window, cx).default_value(fee_rate.percent_label().trim_end_matches('%').to_string()));
         let start = date_field(existing.as_ref().map_or(crate::utils::dates::today(), |l| l.terms.start_date), window, cx);
+        start.update(cx, |d, _| d.tall = true);
         let notes = cx.new(|cx| {
             let s = TextareaState::new(window, cx).rows(2).placeholder(t("Purpose, collateral, agreement", "Motivo, garantía, acuerdo"));
             match &existing {
@@ -260,6 +306,7 @@ impl LoanForm {
         let mut subs = vec![
             cx.subscribe_in(&client, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.client_id = *v;
                 cx.notify();
             }),
@@ -273,10 +320,12 @@ impl LoanForm {
             }));
         }
         let mut form = Self {
+            done: None,
             app,
             snap: snap.clone(),
             client,
             client_id,
+            chose: false,
             principal,
             method,
             preset,
@@ -472,6 +521,10 @@ impl LoanForm {
     /// Saves; `add_capital` > 0 adds that much capital on the loan's date in
     /// the same save ("Lend and add capital", 0.15).
     fn submit_with(&mut self, add_capital: Cents, window: &mut Window, cx: &mut Context<Self>) {
+        // Saved and holding: "Lend and add capital" comes here too (P1-7b).
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let parsed = self.parse(cx);
         let (Some(client_id), Some(terms), None) = (self.client_id, parsed.terms, parsed.start_err) else {
@@ -515,23 +568,27 @@ impl LoanForm {
         });
         match result {
             Ok(Ok(id)) => {
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    if editing.is_some() {
-                        app.notify_success(
-                            t("Loan updated. Its payments were worked out again.", "Préstamo actualizado. Sus pagos se recalcularon."),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    let name = app.snap.client_name(client_id).to_string();
-                    let amount = app.settings().money().format(terms.principal);
-                    app.notify_success(tr!("Loan of {amount} to {name} created", "Préstamo de {amount} a {name} creado"), window, cx);
-                    app.open_saved(Route::Loan(id), window, cx);
-                    if print {
-                        app.loan_receipt_after_save(id, window, cx);
-                    }
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        if editing.is_some() {
+                            app.notify_success(
+                                t("Loan updated. Its payments were worked out again.", "Préstamo actualizado. Sus pagos se recalcularon."),
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
+                        let name = app.snap.client_name(client_id).to_string();
+                        let amount = app.settings().money().format(terms.principal);
+                        app.notify_success(tr!("Loan of {amount} to {name} created", "Préstamo de {amount} a {name} creado"), window, cx);
+                        app.open_saved(Route::Loan(id), window, cx);
+                        if print {
+                            app.loan_receipt_after_save(id, window, cx);
+                        }
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -730,19 +787,13 @@ impl LoanForm {
                 }),
         )
         .when(self.terms_moved, |d| {
-            d.child(
-                div()
-                    .px(px(space::M))
-                    .py(px(space::S))
-                    .rounded(px(RADIUS_CONTROL))
-                    .bg(p.warning_tint)
-                    .text_color(p.warning)
-                    .typeset(text::CAPTION)
-                    .child(t(
-                        "The terms changed after you edited the schedule. Your edits were kept; use the calculated schedule to start over.",
-                        "Los términos cambiaron después de editar el calendario. Se conservaron tus cambios; usa el calendario calculado para empezar de nuevo.",
-                    )),
-            )
+            d.child(crate::ui::kit::Banner::new(
+                crate::ui::kit::BannerTone::Warn,
+                t(
+                    "The terms changed after you edited the schedule. Your edits were kept; use the calculated schedule to start over.",
+                    "Los términos cambiaron después de editar el calendario. Se conservaron tus cambios; usa el calendario calculado para empezar de nuevo.",
+                ),
+            ))
         })
         .child(
             v_flex()
@@ -887,33 +938,51 @@ impl Render for LoanForm {
         });
         let rate_control = v_flex()
             .gap(px(space::S))
-            .child(h_flex().flex_wrap().gap(px(space::S)).child(rate_presets).when(self.preset.is_none(), |d| {
-                d.child(div().w(px(92.)).child(Input::new(&self.custom_rate).suffix(div().text_color(p.muted).child("%"))))
+            .child(h_flex().flex_wrap().gap(px(space::S)).child(sheet::choice_inline(rate_presets, &p)).when(self.preset.is_none(), |d| {
+                let custom = Input::new(&self.custom_rate).suffix(div().text_color(p.muted).child("%"));
+                d.child(div().w(px(92.)).child(sheet::tall(custom, &p)))
             }))
-            .child(self.period_control("per", self.interest_period, true, cx));
+            .child(sheet::choice(self.period_control("per", self.interest_period, true, cx), &p));
         let rate_label = {
             let per = self.interest_period.per();
             tr!("Interest rate · {per}", "Tasa de interés · {per}")
         };
 
+        let reinvest = Segmented::pick(
+            "loan-reinvest",
+            [(0u8, t("Keep as profit", "Dejar como ganancia")), (100, t("Reinvest", "Reinvertir")), (50, t("Split", "Dividir"))],
+            match self.reinvest {
+                0 => 0,
+                100 => 100,
+                _ => 50,
+            },
+            cx,
+            |this: &mut Self, k, _, cx| {
+                this.reinvest = k;
+                cx.notify();
+            },
+        );
         let terms = v_flex()
             .gap(px(space::M + 2.))
             .map(|d| if side_by_side { d.w(px(column)).flex_none() } else { d.w_full() })
             .children(error_banner(&p, &self.error))
-            .child(field(
+            .child(sheet::field(
                 &p,
                 t("Client", "Cliente"),
                 h_flex()
                     .gap(px(space::S))
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Select::new(&self.client)
-                                .placeholder(t("Choose a client", "Elige un cliente"))
-                                .search_placeholder(t("Search clients", "Buscar clientes")),
+                        div().flex_1().min_w_0().probe("loan-client").child(
+                            sheet::tall(
+                                Select::new(&self.client)
+                                    .placeholder(t("Choose a client", "Elige un cliente"))
+                                    .search_placeholder(t("Search clients", "Buscar clientes")),
+                                &p,
+                            ),
                         ),
                     )
                     .child(
-                        Button::new("add-client")
+                        sheet::beside_field(Button::new("add-client"), &p)
                             .icon(IconName::Plus)
                             .label(t("Add new client", "Agregar cliente nuevo"))
                             .tooltip(t("Add a client without leaving this loan", "Agrega un cliente sin salir de este préstamo"))
@@ -925,10 +994,10 @@ impl Render for LoanForm {
                 client_err,
             ))
             .child(
-                field(
+                sheet::field(
                     &p,
                     t("Amount lent", "Monto prestado"),
-                    Input::new(&self.principal).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                    sheet::tall(Input::new(&self.principal).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
                     principal_hint,
                     principal_err,
                 )
@@ -954,24 +1023,24 @@ impl Render for LoanForm {
                     )
                 }),
             )
-            .child(field(
+            .child(sheet::field(
                 &p,
                 t("Loan type", "Tipo de préstamo"),
                 h_flex().gap(px(space::S)).items_stretch().children(Method::ALL.map(|m| self.method_tile(&p, m, cx).into_any_element())),
                 Some(self.method.suits().to_string()),
                 None,
             ))
-            .child(field(&p, &rate_label, rate_control, None, rate_err))
-            .child(field(
+            .child(sheet::field(&p, &rate_label, rate_control, None, rate_err))
+            .child(sheet::field(
                 &p,
                 t("Payments due", "Pagos"),
-                self.period_control("every", self.frequency, false, cx),
+                sheet::choice(self.period_control("every", self.frequency, false, cx), &p),
                 installment_loan.then(|| t("How often installments fall due", "Cada cuánto vencen las cuotas").to_string()),
                 None,
             ))
             .child(
                 field_row()
-                    .child(grow_field(field(
+                    .child(grow_field(sheet::field(
                         &p,
                         t("Loan date", "Fecha del préstamo"),
                         self.start.clone(),
@@ -979,45 +1048,33 @@ impl Render for LoanForm {
                         parsed.start_err.clone().filter(|_| show),
                     )))
                     .when(installment_loan, |d| {
-                        d.child(div().w(px(110.)).flex_none().child(field(
+                        d.child(div().w(px(110.)).flex_none().child(sheet::field(
                             &p,
                             t("Installments", "Cuotas"),
-                            Input::new(&self.installments),
+                            sheet::tall(Input::new(&self.installments), &p),
                             None,
                             parsed.count_err.clone(),
                         )))
-                        .child(div().w(px(130.)).flex_none().child(field(
+                        .child(div().w(px(130.)).flex_none().child(sheet::field(
                             &p,
                             t("Late fee", "Cargo por mora"),
-                            Input::new(&self.late_fee).suffix(div().text_color(p.muted).child("%")),
+                            sheet::tall(Input::new(&self.late_fee).suffix(div().text_color(p.muted).child("%")), &p),
                             Some(self.fee_mode.label().to_string()),
                             parsed.fee_err.clone(),
                         )))
                     }),
             )
-            .child(field(
+            .child(sheet::field(
                 &p,
                 t("Interest collected", "Interés cobrado"),
                 h_flex()
                     .gap(px(space::S))
                     .items_center()
                     .flex_wrap()
-                    .child(Segmented::pick(
-                        "loan-reinvest",
-                        [(0u8, t("Keep as profit", "Dejar como ganancia")), (100, t("Reinvest", "Reinvertir")), (50, t("Split", "Dividir"))],
-                        match self.reinvest {
-                            0 => 0,
-                            100 => 100,
-                            _ => 50,
-                        },
-                        cx,
-                        |this: &mut Self, k, _, cx| {
-                            this.reinvest = k;
-                            cx.notify();
-                        },
-                    ))
+                    .child(sheet::choice_inline(reinvest, &p))
                     .when(self.reinvest > 0 && self.reinvest < 100, |d| {
-                        d.child(div().w(px(90.)).child(Input::new(&self.reinvest_pct).suffix(div().text_color(p.muted).child("%"))))
+                        let pct = Input::new(&self.reinvest_pct).suffix(div().text_color(p.muted).child("%"));
+                        d.child(div().w(px(90.)).child(sheet::tall(pct, &p)))
                             .child(div().typeset(text::CAPTION).text_color(p.muted).child(t("reinvested", "reinvertido")))
                     }),
                 Some(
@@ -1033,7 +1090,7 @@ impl Render for LoanForm {
                 ),
                 None,
             ))
-            .child(field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
+            .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
             .when(self.editing.is_none(), |d| {
                 d.child(
                     h_flex()
@@ -1052,10 +1109,10 @@ impl Render for LoanForm {
             })
             .when_some(self.editing, |d, id| {
                 let n = self.snap.payments_for_loan(id).filter(|x| !x.is_reversed()).count();
-                d.child(field(
+                d.child(sheet::field(
                     &p,
                     t("Reason for the change", "Motivo del cambio"),
-                    Input::new(&self.reason),
+                    sheet::tall(Input::new(&self.reason), &p),
                     (n > 0).then(|| {
                         let n = crate::i18n::count(n, "payment", "payments", "pago", "pagos");
                         tr!("Its {n} will be worked out again.", "Sus {n} se volverán a calcular.")
@@ -1068,20 +1125,22 @@ impl Render for LoanForm {
             .gap(px(space::S))
             .map(|d| if side_by_side { d.flex_1().min_w_0().self_stretch() } else { d.w_full() })
             .child(div().typeset(text::LABEL).child(t("Review before saving", "Revisa antes de guardar")))
-            .child(div().when(side_by_side, |d| d.flex_1()).child(self.preview(&p, parsed.terms.as_ref(), window, cx)))
-            .child(footer(
-                &p,
-                if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Create loan", "Crear préstamo") },
-                can_submit,
-                false,
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ));
-
-        if side_by_side {
+            .child(div().when(side_by_side, |d| d.flex_1()).child(self.preview(&p, parsed.terms.as_ref(), window, cx)));
+        // The footer under both columns, in view however short the window
+        // (the web's sheet, P1-12a); the columns scroll above it.
+        let footer = sheet::save_footer(
+            &p,
+            if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Create loan", "Crear préstamo") },
+            can_submit,
+            self.done,
+            cx.listener(|this, _, window, cx| this.submit(window, cx)),
+        );
+        let columns = if side_by_side {
             h_flex().items_start().gap(px(space::XL)).child(terms).child(review)
         } else {
             v_flex().gap(px(space::XL)).child(terms).child(review)
-        }
+        };
+        sheet::pinned(columns, footer, window)
     }
 }
 
@@ -1096,6 +1155,7 @@ mod tests {
     use crate::database::repositories::clients::ClientInput;
     use crate::domain::portfolio::CapitalKind;
     use crate::services::Store;
+    use crate::ui::probe::drawn;
 
     /// The app in a test window over an in-memory database with one client
     /// and money to lend, and the New loan form open.
@@ -1128,6 +1188,13 @@ mod tests {
             let f = form.read(cx);
             (value(&f.principal, cx), f.notes.read(cx).value().to_string())
         })
+    }
+
+    /// Past the Save button's "Saved" (P1-7b), when the form closes by itself.
+    fn hold_over(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Saved::pause(false) + std::time::Duration::from_millis(50));
+        cx.run_until_parked();
     }
 
     /// How many dialogs are open, found by closing them one by one.
@@ -1167,7 +1234,7 @@ mod tests {
             })
         });
         cx.update(|window, cx| client.update(cx, |f, cx| f.submit(window, cx)));
-        cx.run_until_parked();
+        hold_over(cx);
         let all = clients(&app, cx);
         assert_eq!(all.iter().filter(|(_, n)| n == "Bruno Díaz").count(), 1);
         let bruno = all.iter().find(|(_, n)| n == "Bruno Díaz").unwrap().0;
@@ -1179,10 +1246,43 @@ mod tests {
 
         // The loan is created for the new client.
         cx.update(|window, cx| form.update(cx, |f, cx| f.submit(window, cx)));
-        cx.run_until_parked();
+        hold_over(cx);
         let loans: Vec<_> = cx.update(|_, cx| app.read(cx).snap.loans.iter().map(|l| (l.client_id, l.terms.principal)).collect());
         assert_eq!(loans, vec![(bruno, 250_000)]);
         assert_eq!(close_all(cx), 0, "both forms closed");
+    }
+
+    /// Saved and holding (P1-7b): neither Save nor "Lend and add capital"
+    /// saves again, and the form closes by itself after the hold.
+    #[gpui::test]
+    fn a_held_loan_form_lends_and_adds_capital_once(cx: &mut TestAppContext) {
+        let (app, form, cx) = loan_form(cx);
+        let ana = clients(&app, cx)[0].0;
+        // 150,000 asked with 100,000 there: 50,000 short.
+        cx.update(|window, cx| {
+            form.update(cx, |f, cx| {
+                f.client_added(ana, window, cx);
+                f.principal.update(cx, |s, cx| s.set_value("150000", window, cx));
+            })
+        });
+        let short = 5_000_000;
+        cx.update(|window, cx| {
+            form.update(cx, |f, cx| {
+                f.submit_with(short, window, cx);
+                assert!(f.done.is_some(), "saved: {:?}", f.error);
+                f.submit_with(short, window, cx);
+                f.submit(window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the form holds");
+        hold_over(cx);
+        let (loans, capital) = cx.update(|_, cx| {
+            let s = &app.read(cx).snap;
+            (s.loans.len(), s.capital.len())
+        });
+        assert_eq!((loans, capital), (1, 2), "one loan, one capital added to the first");
+        assert_eq!(close_all(cx), 0, "the form closed by itself");
     }
 
     #[gpui::test]
@@ -1197,6 +1297,30 @@ mod tests {
         assert_eq!(cx.update(|_, cx| form.read(cx).client_id()), None);
         assert_eq!(typed(&form, cx), ("2500".into(), "Motorcycle".into()));
         assert_eq!(close_all(cx), 1, "the loan form is still open");
+    }
+
+    /// Item 6 on Windows (P1-7a): Escape closes only the open list, and a
+    /// client chosen there counts as typing, so Escape then asks first.
+    #[gpui::test]
+    fn escape_closes_the_list_and_a_choice_counts_as_typing(cx: &mut TestAppContext) {
+        let (_, form, cx) = loan_form(cx);
+        let field = drawn(cx, "loan-client").expect("the client field is drawn").bounds;
+        cx.simulate_click(field.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "Escape closed only the list");
+        assert!(!cx.update(|_, cx| form.read(cx).chose));
+
+        cx.simulate_click(field.center(), Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| form.read(cx).chose), "the client was chosen");
+        assert!(cx.update(|_, cx| form.read(cx).client_id()).is_some());
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(close_all(cx), 2, "the form stayed open and asks before throwing the choice away");
     }
 
     #[gpui::test]
