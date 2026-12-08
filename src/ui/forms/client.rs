@@ -8,8 +8,7 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::sheet;
-use super::{error_banner, field_row, grow_field, value};
+use super::{error_banner, field, field_row, footer, grow_field, value};
 use crate::app::{Route, VzApp};
 use crate::database::repositories::clients::{Client, ClientInput};
 use crate::i18n::t;
@@ -18,7 +17,6 @@ use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::icon;
 use crate::ui::kit::Button;
-use crate::ui::kit::Saved;
 use crate::ui::theme::{RADIUS_CONTROL, Typeset as _, palette, space, text};
 
 /// Side of the photo preview in the form.
@@ -29,9 +27,6 @@ const PREVIEW: f32 = 72.0;
 pub type OnCreated = Rc<dyn Fn(i64, &mut Window, &mut App)>;
 
 pub struct ClientForm {
-    /// The save was kept and the button says so; the form closes by
-    /// itself (P1-7b, `sheet::hold_then`).
-    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     editing: Option<i64>,
     pub name: Entity<InputState>,
@@ -102,7 +97,6 @@ impl ClientForm {
             }));
         }
         Self {
-            done: None,
             app,
             editing: e.map(|c| c.id),
             name,
@@ -215,9 +209,6 @@ impl ClientForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.done.is_some() {
-            return;
-        }
         if self.saved || self.reading_photo {
             return;
         }
@@ -244,26 +235,22 @@ impl ClientForm {
         match result {
             Ok(Ok(id)) => {
                 self.saved = true;
-                self.done = Some(super::saved_answer(&self.app, cx));
-                cx.notify();
-                sheet::hold_then(window, cx, move |this, window, cx| {
-                    window.close_dialog(cx);
-                    let name = input.full_name.trim().to_string();
-                    let on_created = this.on_created.clone().filter(|_| editing.is_none());
-                    let _ = this.app.update(cx, |app, cx| {
-                        app.notify_success(
-                            if editing.is_some() { tr!("Saved {name}", "{name} guardado") } else { tr!("Added {name}", "{name} agregado") },
-                            window,
-                            cx,
-                        );
-                        if editing.is_none() && on_created.is_none() {
-                            app.open_saved(Route::Client(id), window, cx);
-                        }
-                    });
-                    if let Some(f) = on_created {
-                        f(id, window, cx);
+                window.close_dialog(cx);
+                let name = input.full_name.trim().to_string();
+                let on_created = self.on_created.clone().filter(|_| editing.is_none());
+                let _ = self.app.update(cx, |app, cx| {
+                    app.notify_success(
+                        if editing.is_some() { tr!("Saved {name}", "{name} guardado") } else { tr!("Added {name}", "{name} agregado") },
+                        window,
+                        cx,
+                    );
+                    if editing.is_none() && on_created.is_none() {
+                        app.open_saved(Route::Client(id), window, cx);
                     }
                 });
+                if let Some(f) = on_created {
+                    f(id, window, cx);
+                }
             }
             Ok(Err(msg)) => {
                 self.error = Some(msg);
@@ -327,12 +314,12 @@ impl ClientForm {
             .items_start()
             .child(drop)
             .child(v_flex().flex_1().min_w_0().gap(px(space::S)).child(buttons).child(hint));
-        sheet::field(&p, t("Photo or ID document", "Foto o documento de identidad"), control, None, self.photo_error.clone())
+        field(&p, t("Photo or ID document", "Foto o documento de identidad"), control, None, self.photo_error.clone())
     }
 }
 
 impl Render for ClientForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let input = self.input(cx);
         let name_error = (self.show_errors && input.full_name.trim().is_empty())
@@ -340,49 +327,28 @@ impl Render for ClientForm {
         let email = input.email.trim();
         let email_error = (!email.is_empty() && self.show_errors && !email.contains('@'))
             .then(|| t("Enter a valid email address", "Escribe un correo válido").to_string());
-        sheet::pinned(
-            v_flex()
-                .gap(px(space::L))
-                .children(error_banner(&p, &self.error))
-                .child(sheet::field(&p, t("Full name", "Nombre completo"), sheet::tall(Input::new(&self.name), &p), None, name_error))
-                .child(
-                    field_row()
-                        .child(grow_field(sheet::field(
-                            &p,
-                            t("ID number", "Número de identificación"),
-                            sheet::tall(Input::new(&self.id_number), &p),
-                            None,
-                            None,
-                        )))
-                        .child(grow_field(sheet::field(&p, t("Phone", "Teléfono"), sheet::tall(Input::new(&self.phone), &p), None, None))),
-                )
-                .child(
-                    field_row()
-                        .child(grow_field(sheet::field(
-                            &p,
-                            t("Address", "Dirección"),
-                            sheet::tall(Input::new(&self.address), &p),
-                            None,
-                            None,
-                        )))
-                        .child(grow_field(sheet::field(
-                            &p,
-                            t("Email", "Correo"),
-                            sheet::tall(Input::new(&self.email), &p),
-                            None,
-                            email_error,
-                        ))),
-                )
-                .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
-                .child(sheet::field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None)),
-            sheet::save_footer(
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.error))
+            .child(field(&p, t("Full name", "Nombre completo"), Input::new(&self.name), None, name_error))
+            .child(
+                field_row()
+                    .child(grow_field(field(&p, t("ID number", "Número de identificación"), Input::new(&self.id_number), None, None)))
+                    .child(grow_field(field(&p, t("Phone", "Teléfono"), Input::new(&self.phone), None, None))),
+            )
+            .child(
+                field_row()
+                    .child(grow_field(field(&p, t("Address", "Dirección"), Input::new(&self.address), None, None)))
+                    .child(grow_field(field(&p, t("Email", "Correo"), Input::new(&self.email), None, email_error))),
+            )
+            .when(self.photos_allowed, |d| d.child(self.photo_field(cx)))
+            .child(field(&p, t("Notes", "Notas"), Textarea::new(&self.notes), None, None))
+            .child(footer(
                 &p,
                 if self.editing.is_some() { t("Save changes", "Guardar cambios") } else { t("Add client", "Agregar cliente") },
                 !self.reading_photo,
-                self.done,
+                self.saved,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ),
-            window,
-        )
+            ))
     }
 }

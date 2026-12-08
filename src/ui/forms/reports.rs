@@ -14,8 +14,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::sheet;
-use super::{DATE_WIDTH, date_field, field_row, panel, picked_date};
+use super::{DATE_WIDTH, date_field, field, field_row, panel, picked_date};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::Snapshot;
@@ -61,11 +60,8 @@ impl ReportsForm {
         // Early in a month, last month's statement is the one wanted.
         let month = if chrono::Datelike::day(&today) <= 5 && months.len() > 1 { months[1] } else { months[0] };
         let from = date_field(month_start(today), window, cx);
-        from.update(cx, |d, _| d.tall = true);
         let to = date_field(today, window, cx);
-        to.update(cx, |d, _| d.tall = true);
         let as_of = date_field(today, window, cx);
-        as_of.update(cx, |d, _| d.tall = true);
         let subs = [&from, &to, &as_of].map(|d| cx.subscribe(d, |_, _, _: &DateChanged, cx| cx.notify())).into_iter().collect();
         Self { app, snap, today, collectors, months, month, from, to, by: By::Client, as_of, band: Band::All, _subs: subs }
     }
@@ -182,7 +178,7 @@ impl Render for ReportsForm {
                 "Valor del portafolio, capital que entra y sale, interés cobrado y el saldo de cada préstamo en un mes.",
             ),
         )
-        .child(sheet::field(&p, t("Month", "Mes"), div().w(px(220.)).child(month_pick), None, None))
+        .child(field(&p, t("Month", "Mes"), div().w(px(220.)).child(month_pick), None, None))
         .child(self.actions("rp-statement", move |f, _| Some(reports::monthly_statement(&f.ctx(), month)), None, cx));
 
         // Collections: a period and how to group it.
@@ -217,9 +213,9 @@ impl Render for ReportsForm {
         )
         .child(
             field_row()
-                .child(sheet::field(&p, t("From", "Desde"), date_box(&self.from), None, None))
-                .child(sheet::field(&p, t("To", "Hasta"), date_box(&self.to), None, None))
-                .child(sheet::field(&p, t("Group by", "Agrupar por"), group, None, None)),
+                .child(field(&p, t("From", "Desde"), date_box(&self.from), None, None))
+                .child(field(&p, t("To", "Hasta"), date_box(&self.to), None, None))
+                .child(field(&p, t("Group by", "Agrupar por"), group, None, None)),
         )
         .child(self.actions(
             "rp-collections",
@@ -249,7 +245,7 @@ impl Render for ReportsForm {
                 "Cada préstamo vencido en una fecha, con los días de atraso, el monto atrasado y el total adeudado.",
             ),
         )
-        .child(field_row().child(sheet::field(&p, t("As of", "Al"), date_box(&self.as_of), None, None)).child(sheet::field(
+        .child(field_row().child(field(&p, t("As of", "Al"), date_box(&self.as_of), None, None)).child(field(
             &p,
             t("Days late", "Días de atraso"),
             bands,

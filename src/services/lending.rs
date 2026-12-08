@@ -314,7 +314,6 @@ impl Store {
             }
             ensure_available(c, terms.start_date, None, terms.principal)?;
             let id = loans::insert(c, client_id, terms, &schedule, edited, notes)?;
-            super::numbering::number_new_loan(c, id, client_id)?;
             loans::set_status(c, id, ContractStatus::Active, terms.start_date, "Loan disbursed")?;
             check_cash(c)?;
             Ok(id)

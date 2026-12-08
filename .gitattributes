@@ -1,3 +1,0 @@
-# The receipt stylesheet is the web app's, byte for byte (a test checks its hash).
-src/services/receipt.css text eol=lf
-*.woff2 binary

@@ -10,6 +10,8 @@
 //! is src/ui/support.tsx.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -18,9 +20,9 @@ use crate::i18n::t;
 use crate::sync::outbox::Outcome;
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::sel;
-use crate::ui::kit::{Banner, BannerTone, Button};
-use crate::ui::theme::Palette;
+use crate::ui::components::{Tone, icon, sel, tone_colors};
+use crate::ui::kit::Button;
+use crate::ui::theme::{Palette, RADIUS_CONTROL, space};
 
 /// How often the Owner's and Admins' view of support access is asked again.
 const SUPPORT_REFRESH_MS: i64 = 5 * 60 * 1000;
@@ -128,7 +130,7 @@ impl VzApp {
     /// The Overview's notice while support can look (P1: the business is
     /// told while access is active), for the Owner and Admins; the Owner can
     /// end it from here.
-    pub(crate) fn support_banner(&self, _p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn support_banner(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let until = self.support.until.filter(|_| self.support.on() && self.can(Need::Settings))?;
         let style = self.settings().date_style;
         let until = until_label(until, style);
@@ -139,23 +141,30 @@ impl VzApp {
             line.push(' ');
             line.push_str(&tr!("Last opened {when}.", "Abiertos por última vez el {when}."));
         }
+        let (bg, ink) = tone_colors(p, Tone::Warning);
         let owner = self.can(Need::Owner);
         let online = self.cloud.as_ref().is_some_and(|c| c.online);
-        let banner = Banner::new(BannerTone::Warn, sel(line)).icon(IconName::Eye);
-        Some(if owner {
-            banner
-                .action(
-                    Button::new("support-end-now")
-                        .small()
-                        .label(t("End now", "Terminar ahora"))
-                        .loading(self.support.busy)
-                        .disabled(!online)
-                        .on_click(cx.listener(|this, _, w, cx| this.set_support(false, w, cx))),
-                )
-                .into_any_element()
-        } else {
-            banner.into_any_element()
-        })
+        Some(
+            h_flex()
+                .gap(px(space::M))
+                .px(px(space::L))
+                .py(px(space::M))
+                .rounded(px(RADIUS_CONTROL))
+                .bg(bg)
+                .child(icon(IconName::Eye, ink, 16.))
+                .child(div().flex_1().min_w_0().text_color(ink).child(sel(line)))
+                .when(owner, |d| {
+                    d.child(
+                        Button::new("support-end-now")
+                            .small()
+                            .label(t("End now", "Terminar ahora"))
+                            .loading(self.support.busy)
+                            .disabled(!online)
+                            .on_click(cx.listener(|this, _, w, cx| this.set_support(false, w, cx))),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     /// Turns support access on for the length picked, or ends it.

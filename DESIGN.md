@@ -35,49 +35,49 @@ colors:
   dark-ledger-violet: "#6E5BF6"
 typography:
   display:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter Display, Inter, sans-serif"
     fontSize: "30px"
     fontWeight: 600
     lineHeight: "36px"
-    fontFeature: "'tnum' 1"
+    fontFeature: "'tnum' 1, 'cv11' 1"
   title:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter Display, Inter, sans-serif"
     fontSize: "24px"
     fontWeight: 600
     lineHeight: "30px"
   figure:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter Display, Inter, sans-serif"
     fontSize: "22px"
     fontWeight: 500
     lineHeight: "28px"
-    fontFeature: "'tnum' 1"
+    fontFeature: "'tnum' 1, 'cv11' 1"
   heading:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "15px"
     fontWeight: 600
     lineHeight: "20px"
   body:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "13.5px"
     fontWeight: 400
     lineHeight: "20px"
   body-strong:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "13.5px"
     fontWeight: 500
     lineHeight: "20px"
   label:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "13px"
     fontWeight: 500
     lineHeight: "18px"
   caption:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: "16px"
   micro:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Inter, sans-serif"
     fontSize: "11px"
     fontWeight: 500
     lineHeight: "14px"
@@ -234,20 +234,19 @@ them is wrong.
 
 ## Typography
 
-**Font:** Manrope (with the system sans), as on the web (Visual Evolution
-P1-2b, 2026-12-06; Inter and Inter Display before).
+**Display Font:** Inter Display (with Inter)
+**Body Font:** Inter (with the system sans)
 
-**Character:** One variable family, weights 200 to 800, for everything. It
-is the web's own `Manrope-latin.woff2` (the receipts carry the same file):
-Windows' DirectWrite unpacks it at start-up and names it after its default
-instance, "Manrope ExtraLight" (`theme::font`). GPUI has no letter-spacing,
-so large type is not tracked in as the web's is.
+**Character:** One family in two optical cuts. Inter sets everything up to
+18px; Inter Display, drawn tighter for large sizes, sets titles and headline
+figures. GPUI has no letter-spacing control, so the display cut is how large
+type gets its tighter tracking.
 
 ### Hierarchy
-- **Display** (600, 30/36px): the single figure a screen is about (total
-  portfolio value).
-- **Title** (600, 24/30px): page titles.
-- **Figure** (500, 22/28px): KPI values.
+- **Display** (600, 30/36px, Inter Display): the single figure a screen is
+  about (total portfolio value).
+- **Title** (600, 24/30px, Inter Display): page titles.
+- **Figure** (500, 22/28px, Inter Display): KPI values.
 - **Heading** (600, 15/20px): card and section headings.
 - **Body** (400, 13.5/20px) and **Body Strong** (500): running text, table
   cells, the leading name or amount of a row.
@@ -259,8 +258,8 @@ Roles are applied with `.typeset(text::ROLE)`, which sets family, size,
 line height and weight together.
 
 ### Named Rules
-**The Tabular Rule.** Every number uses tabular figures (`tnum`), so columns
-of money line up digit for digit.
+**The Tabular Rule.** Every number uses tabular figures (`tnum`, plus `cv11`
+for the single-storey a), so columns of money line up digit for digit.
 
 **The Right Edge Rule.** Amounts in lists, tables and side-by-side columns
 are right-aligned. Labels stay left. A KPI's figure stays left-aligned under

@@ -5,8 +5,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 
-use super::sheet;
-use super::{error_banner, value};
+use super::{danger_footer, error_banner, field, value};
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::tr;
@@ -79,24 +78,22 @@ impl ResetForm {
 }
 
 impl Render for ResetForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let w = word();
-        let fields = v_flex()
-        .gap(px(space::L))
-        .children(error_banner(&p, &self.error))
-        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-            "Every client, loan, payment, capital entry, expense and the change history will be deleted. Settings, the receipt name and the logo are kept. A complete copy is saved in the backups folder first, so it can be restored.",
-            "Se borrarán todos los clientes, préstamos, pagos, movimientos de capital, gastos y el historial de cambios. La configuración, el nombre de los recibos y el logo se conservan. Antes se guarda una copia completa en la carpeta de copias, para poder restaurarla.",
-        )))
-        .child(sheet::field(&p, &tr!("Type {w} to confirm", "Escribe {w} para confirmar"), sheet::tall(Input::new(&self.confirm), &p), None, None));
-        let footer = sheet::danger_footer(
-            &p,
-            "reset",
-            t("Delete all data", "Borrar todo"),
-            self.confirmed(cx),
-            cx.listener(|this, _, w, cx| this.submit(w, cx)),
-        );
-        sheet::pinned(fields, footer, window)
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.error))
+            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+                "Every client, loan, payment, capital entry, expense and the change history will be deleted. Settings, the receipt name and the logo are kept. A complete copy is saved in the backups folder first, so it can be restored.",
+                "Se borrarán todos los clientes, préstamos, pagos, movimientos de capital, gastos y el historial de cambios. La configuración, el nombre de los recibos y el logo se conservan. Antes se guarda una copia completa en la carpeta de copias, para poder restaurarla.",
+            )))
+            .child(field(&p, &tr!("Type {w} to confirm", "Escribe {w} para confirmar"), Input::new(&self.confirm), None, None))
+            .child(danger_footer(
+                "reset",
+                t("Delete all data", "Borrar todo"),
+                self.confirmed(cx),
+                cx.listener(|this, _, w, cx| this.submit(w, cx)),
+            ))
     }
 }

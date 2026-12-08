@@ -11,7 +11,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::interact::{faded, hover_state, mix, reach, reach_pad, scoped};
+use super::interact::{faded, hover_state, mix, scoped};
 use super::{Button, ButtonKind, ButtonSize, ClickHandler, Overlay, OverlayAlign};
 use crate::ui::components::icon;
 use crate::ui::theme::{RADIUS_CHIP, Typeset as _, motion, palette, space, text};
@@ -78,7 +78,6 @@ pub struct Dropdown {
     align: OverlayAlign,
     tooltip: Option<SharedString>,
     rest_ink: Option<Hsla>,
-    reach: bool,
     items: Vec<DropdownItem>,
 }
 
@@ -93,7 +92,6 @@ impl Dropdown {
             align: OverlayAlign::Start,
             tooltip: None,
             rest_ink: None,
-            reach: false,
             items: Vec::new(),
         }
     }
@@ -116,12 +114,6 @@ impl Dropdown {
         self
     }
 
-    /// The trigger's size (a form field's 44px with `ButtonSize::Large`).
-    pub fn size(mut self, size: ButtonSize) -> Self {
-        self.size = size;
-        self
-    }
-
     pub fn small(mut self) -> Self {
         self.size = ButtonSize::Small;
         self
@@ -135,12 +127,6 @@ impl Dropdown {
 
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tooltip = Some(tip.into());
-        self
-    }
-
-    /// A 44 × 44 area around an icon-only trigger (see `Button::reach`).
-    pub fn reach(mut self) -> Self {
-        self.reach = true;
         self
     }
 
@@ -202,7 +188,6 @@ impl RenderOnce for Dropdown {
             }
         };
 
-        let square = self.label.is_none();
         let mut trigger = Button::new(scoped(&self.id, "button")).kind(self.kind).size(self.size).selected(open).on_click(toggle);
         if let Some(i) = self.icon {
             trigger = trigger.icon(i);
@@ -215,11 +200,6 @@ impl RenderOnce for Dropdown {
         }
         if let Some(ink) = self.rest_ink {
             trigger = trigger.rest_ink(ink);
-        }
-        // Only a square trigger reaches; its area counts as the trigger too.
-        let pad = if self.reach && square { reach_pad(self.size.height()) } else { 0. };
-        if pad > 0. {
-            trigger = trigger.reach();
         }
         if let Some(t) = self.tooltip.filter(|_| !open) {
             trigger = trigger.tooltip(t);
@@ -320,14 +300,6 @@ impl RenderOnce for Dropdown {
 
         // A row of its own so the trigger keeps its width when a column
         // parent stretches this wrapper.
-        let wrap = h_flex().id(scoped(&self.id, "trigger")).relative().flex_none().child(trigger);
-        // Pressing the wider area counts as pressing the trigger too.
-        let wrap = if pad > 0. {
-            let side = self.size.height();
-            wrap.child(reach(scoped(&self.id, "trigger-reach"), side, side).on_hover(on_trigger_hover))
-        } else {
-            wrap.on_hover(on_trigger_hover)
-        };
-        wrap.children(menu)
+        h_flex().id(scoped(&self.id, "trigger")).relative().flex_none().on_hover(on_trigger_hover).child(trigger).children(menu)
     }
 }

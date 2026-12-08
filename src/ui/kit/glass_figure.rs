@@ -114,16 +114,15 @@ impl RenderOnce for GlassFigure {
             .px(px(if self.compact { 16. } else { 18. }))
             .pt(px(if self.compact { 14. } else { 16. }))
             .pb(px(if self.compact { 14. } else { 15. }))
-            .rounded(px(p.card_radius()))
+            .rounded(px(18.))
             .bg(h.fill)
             // The clean look: flat cards with a thin edge, no shadow.
-            .shadow(elevation(&p, Elevation::Raised))
+            .when(!self.compact, |d| d.shadow(elevation(&p, Elevation::Raised)))
             .border_1()
             .border_color(h.edge)
             .text_color(h.ink)
             .when_some(self.label.zip(self.value), |d, (label, value)| {
                 let (whole, cents) = split_cents(&value);
-                let cents_ink = h.cents;
                 d.child(
                     h_flex()
                         .gap(px(6.))
@@ -133,16 +132,16 @@ impl RenderOnce for GlassFigure {
                         .child(div().min_w_0().truncate().child(sel(label)))
                         .children(self.action.map(|a| div().flex_none().h(px(18.)).flex().items_center().child(a))),
                 )
-                .child(div().mt(px(4.)).typeset(text::HERO_FIGURE).font_features(tabular()).whitespace_nowrap().child(
-                    // A new amount wipes in from the left (P1-8b 4A).
-                    super::Wipe::new(scoped(&id, "big"), value.clone(), move || {
-                        h_flex()
-                            .items_baseline()
-                            .child(sel(whole.clone()))
-                            .child(div().text_color(cents_ink).child(cents.clone()))
-                            .into_any_element()
-                    }),
-                ))
+                .child(
+                    h_flex()
+                        .mt(px(4.))
+                        .items_baseline()
+                        .typeset(text::HERO_FIGURE)
+                        .font_features(tabular())
+                        .whitespace_nowrap()
+                        .child(sel(whole))
+                        .child(div().text_color(h.cents).child(cents)),
+                )
             })
             .when(!self.rows.is_empty(), |d| {
                 d.child(v_flex().mt(px(12.)).gap(px(7.)).children(self.rows.into_iter().map(|(label, value, tone)| {
@@ -190,7 +189,7 @@ impl RenderOnce for GlassFigure {
                 let t = t.0.clamp(0., 1.);
                 let card = card.when(link, |c| c.child(opens_arrow(arrow, t, 12., 10.)));
                 if compact {
-                    d.relative().top(px(-3. * t)).child(card.shadow(elevation_between(&p, Elevation::Raised, Elevation::Lifted, t)))
+                    d.relative().top(px(-3. * t)).child(card.shadow(elevation_between(&p, Elevation::Flat, Elevation::Lifted, t)))
                 } else {
                     d.child(card)
                 }

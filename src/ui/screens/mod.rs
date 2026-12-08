@@ -2,26 +2,14 @@
 
 pub mod analytics;
 pub mod calendar;
-pub mod calendar_next;
-pub mod client_next;
 pub mod clients;
-pub mod clients_next;
 pub mod collect;
 mod customize;
-pub mod history_next;
 mod installments;
-pub mod loan_next;
 pub mod loans;
-pub mod loans_next;
-pub mod money_next;
-pub mod next_parts;
 pub mod overview;
-pub mod overview_next;
-pub mod payments_next;
-pub mod portfolio_next;
+pub mod payments;
 pub mod settings;
-pub mod settings_next;
-mod setup_card;
 mod sign_in;
 pub mod team;
 mod today;
@@ -142,6 +130,7 @@ pub fn status_detail_pill(p: &Palette, status: DisplayStatus, q: &Delinquency, t
             if d == 1 { t("1 day overdue", "1 día de atraso").to_string() } else { tr!("{d} days overdue", "{d} días de atraso") }
         }
         DisplayStatus::DueSoon => match q.next_due.map(|n| days_between(today, n)) {
+            Some(0) => t("Due today", "Vence hoy").to_string(),
             Some(1) => t("Due tomorrow", "Vence mañana").to_string(),
             Some(n) => tr!("Due in {n} days", "Vence en {n} días"),
             None => t("Due soon", "Vence pronto").to_string(),
@@ -204,9 +193,10 @@ mod tests {
     use crate::domain::portfolio::CapitalKind;
     use crate::services::Store;
     use crate::ui::screens::clients::ClientColumn;
+    use crate::ui::screens::loans::LoanColumn;
 
-    /// Clients draws with a search and a sort applied, the sort flips on a
-    /// second click, and Loans draws with a search.
+    /// Clients and Loans draw with a search and a sort applied, and the sort
+    /// flips on a second click.
     #[gpui::test]
     fn lists_draw_searched_and_sorted(cx: &mut TestAppContext) {
         let today = crate::utils::dates::today();
@@ -229,10 +219,12 @@ mod tests {
         cx.update(|window, cx| {
             app.update(cx, |a, cx| {
                 a.loan_search.update(cx, |s, cx| s.set_value("ruiz", window, cx));
+                a.loan_sort = a.loan_sort.toggle(LoanColumn::Lent);
                 a.navigate(Route::Loans, window, cx);
             })
         });
         cx.run_until_parked();
-        assert_eq!(cx.update(|_, cx| app.read(cx).route), Route::Loans);
+        let sort = cx.update(|_, cx| app.read(cx).loan_sort);
+        assert_eq!((sort.column, sort.descending), (Some(LoanColumn::Lent), false));
     }
 }

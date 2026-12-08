@@ -7,8 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
 
-use super::sheet;
-use super::{error_banner, value};
+use super::{danger_footer, error_banner, field, footer, value};
 use crate::app::VzApp;
 use crate::i18n::{is_es, t};
 use crate::sync::outbox::Outcome;
@@ -18,7 +17,7 @@ use crate::ui::theme::{Typeset as _, palette, space, text};
 
 /// Sends `mutation` and hands the answer back to the form (`NotSent` when
 /// not signed in).
-pub(super) fn send<F: 'static>(
+fn send<F: 'static>(
     app: &WeakEntity<VzApp>,
     mutation: &'static str,
     args: serde_json::Value,
@@ -37,7 +36,7 @@ pub(super) fn send<F: 'static>(
     .detach();
 }
 
-pub(super) fn changed<F: 'static>(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<F>) -> Subscription {
+fn changed<F: 'static>(input: &Entity<InputState>, window: &mut Window, cx: &mut Context<F>) -> Subscription {
     cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
         if let InputEvent::Change = ev {
             cx.notify()
@@ -94,24 +93,23 @@ impl NewBusinessForm {
 }
 
 impl Render for NewBusinessForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let fields = v_flex()
-        .gap(px(space::L))
-        .children(error_banner(&p, &self.error))
-        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-            "A new, empty business in the cloud. You'll be its admin and can invite others from the phone app. It starts with this business's currency and time zone.",
-            "Un negocio nuevo y vacío en la nube. Serás su administrador y podrás invitar a otros desde la app del teléfono. Empieza con la moneda y la zona horaria de este negocio.",
-        )))
-        .child(sheet::field(&p, t("Business name", "Nombre del negocio"), sheet::tall(Input::new(&self.name), &p), None, None));
-        let footer = sheet::footer(
-            &p,
-            t("Create business", "Crear negocio"),
-            !self.typed(cx).is_empty(),
-            self.busy,
-            cx.listener(|this, _, w, cx| this.submit(w, cx)),
-        );
-        sheet::pinned(fields, footer, window)
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.error))
+            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+                "A new, empty business in the cloud. You'll be its admin and can invite others from the phone app. It starts with this business's currency and time zone.",
+                "Un negocio nuevo y vacío en la nube. Serás su administrador y podrás invitar a otros desde la app del teléfono. Empieza con la moneda y la zona horaria de este negocio.",
+            )))
+            .child(field(&p, t("Business name", "Nombre del negocio"), Input::new(&self.name), None, None))
+            .child(footer(
+                &p,
+                t("Create business", "Crear negocio"),
+                !self.typed(cx).is_empty(),
+                self.busy,
+                cx.listener(|this, _, w, cx| this.submit(w, cx)),
+            ))
     }
 }
 
@@ -183,7 +181,7 @@ impl BusinessDetailsForm {
 }
 
 impl Render for BusinessDetailsForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let mut zones: Vec<String> = ZONES.iter().map(|z| z.to_string()).collect();
         if !zones.contains(&self.timezone) {
@@ -202,27 +200,24 @@ impl Render for BusinessDetailsForm {
             )
             .selected(selected)
         }));
-        sheet::pinned(
-            v_flex()
-                .gap(px(space::L))
-                .children(error_banner(&p, &self.error))
-                .child(sheet::field(&p, t("Business name", "Nombre del negocio"), sheet::tall(Input::new(&self.name), &p), None, None))
-                .child(sheet::field(
-                    &p,
-                    t("Time zone", "Zona horaria"),
-                    menu,
-                    Some(t("“Today” for due dates and late fees.", "El “hoy” de vencimientos y mora.").to_string()),
-                    None,
-                )),
-            sheet::footer(
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.error))
+            .child(field(&p, t("Business name", "Nombre del negocio"), Input::new(&self.name), None, None))
+            .child(field(
+                &p,
+                t("Time zone", "Zona horaria"),
+                menu,
+                Some(t("“Today” for due dates and late fees.", "El “hoy” de vencimientos y mora.").to_string()),
+                None,
+            ))
+            .child(footer(
                 &p,
                 t("Save", "Guardar"),
                 !value(&self.name, cx).trim().is_empty(),
                 self.busy,
                 cx.listener(|this, _, w, cx| this.submit(w, cx)),
-            ),
-            window,
-        )
+            ))
     }
 }
 
@@ -304,7 +299,7 @@ impl Render for DeleteAccountForm {
             let when = when.zip(ds).map(|(d, s)| s.format(d)).unwrap_or_default();
             return body
                 .child(div().typeset(text::BODY).child(tr!("Your account will be deleted on {when}.", "Tu cuenta se borrará el {when}.")))
-                .child(sheet::footer(
+                .child(footer(
                     &p,
                     t("Keep my account", "Conservar mi cuenta"),
                     true,
@@ -323,7 +318,7 @@ impl Render for DeleteAccountForm {
             "After 30 days your sign-in and personal details are deleted and you leave every business. We email you when you ask, 7 days before and 1 day before; until then, signing in lets you keep your account or download your data. The records you made stay with each business, shown as “Former team member”. Encrypted backups expire within 90 days.",
             "Después de 30 días se borran tu acceso y tus datos personales y sales de todos los negocios. Te escribimos al pedirlo, 7 días antes y 1 día antes; hasta entonces, al iniciar sesión puedes conservar tu cuenta o descargar tus datos. Los registros que hiciste quedan en cada negocio, como “Antiguo miembro del equipo”. Los respaldos cifrados vencen en 90 días.",
         )))
-        .child(sheet::danger_footer(&p, "delete-account", t("Delete my account", "Borrar mi cuenta"), !self.busy, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+        .child(danger_footer("delete-account", t("Delete my account", "Borrar mi cuenta"), !self.busy, cx.listener(|this, _, w, cx| this.submit(w, cx))))
     }
 }
 
@@ -370,25 +365,23 @@ impl DeleteBusinessForm {
 }
 
 impl Render for DeleteBusinessForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let name = &self.name;
-        let fields = v_flex()
-        .gap(px(space::L))
-        .children(error_banner(&p, &self.error))
-        .child(div().typeset(text::BODY).text_color(p.muted).child(tr!(
-            "All of {name}'s clients, loans, payments, money records, photos and members are deleted for everyone, on every device. This can't be undone. The books kept on this PC itself aren't touched.",
-            "Se eliminan para todos y en todos los dispositivos los clientes, préstamos, pagos, movimientos de dinero, fotos y miembros de {name}. No se puede deshacer. Los registros guardados en esta PC no se tocan."
-        )))
-        .child(sheet::field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), sheet::tall(Input::new(&self.confirm), &p), None, None));
-        let footer = sheet::danger_footer(
-            &p,
-            "delete-business",
-            if self.busy { t("Deleting…", "Eliminando…") } else { t("Delete for everyone", "Eliminar para todos") },
-            self.confirmed(cx) && !self.busy,
-            cx.listener(|this, _, w, cx| this.submit(w, cx)),
-        );
-        sheet::pinned(fields, footer, window)
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.error))
+            .child(div().typeset(text::BODY).text_color(p.muted).child(tr!(
+                "All of {name}'s clients, loans, payments, money records, photos and members are deleted for everyone, on every device. This can't be undone. The books kept on this PC itself aren't touched.",
+                "Se eliminan para todos y en todos los dispositivos los clientes, préstamos, pagos, movimientos de dinero, fotos y miembros de {name}. No se puede deshacer. Los registros guardados en esta PC no se tocan."
+            )))
+            .child(field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), Input::new(&self.confirm), None, None))
+            .child(danger_footer(
+                "delete-business",
+                if self.busy { t("Deleting…", "Eliminando…") } else { t("Delete for everyone", "Eliminar para todos") },
+                self.confirmed(cx) && !self.busy,
+                cx.listener(|this, _, w, cx| this.submit(w, cx)),
+            ))
     }
 }
 

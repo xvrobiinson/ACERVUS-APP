@@ -3,7 +3,7 @@
 //!
 //! The current language is a process-wide setting, applied from the user's
 //! settings on every reload. Call sites keep both strings side by side:
-//! `t("Loans", "Préstamos")`, or `tr!("Loan {id}", "Préstamo {id}")` for
+//! `t("Loans", "Préstamos")`, or `tr!("Loan #{id}", "Préstamo #{id}")` for
 //! formatted text, so a screen reads naturally in either language.
 
 use std::collections::HashMap;
@@ -276,11 +276,15 @@ mod tests {
         "Example: {ten} at 10% a month is {i} of interest a month; paying {pay} one month leaves the next interest at {next}.",
         "Find anyone by name, phone or loan number. Settings, Help and this tour are in your account menu.",
         "For open-ended loans: the client pays interest and repays the capital when they can.",
+        "Hi {client}, a friendly reminder that your installment of {amount} on loan #{loan} is due tomorrow, {date}.",
+        "Hi {client}, loan #{loan} has {amount} past due since {date}. Please get in touch with us to bring it up to date.",
+        "Hi {client}, your installment of {amount} on loan #{loan} is due today, {date}.",
         "How the money has grown, month by month, and where it is now.",
         "Includes {late} that is already late. Please pay it as soon as you can.",
         "Letter, or the roll of a receipt printer. Rolls always print the next payment; loan receipts stay on Letter.",
         "Nothing matches \"{q}\". Try a name, a phone number or a loan number.",
         "On installment loans, the day after a due date the part of that installment still unpaid gets the loan's late fee, once. It can be waived on the loan's page. Interest-only loans have no automatic late fee; you can add a charge to a payment.",
+        "Point at the i beside each card's name on the Overview for what it means.",
         "Press + whenever a client pays you. Choose the loan, type the amount, done.",
         "Record a payment in seconds, then send the receipt or a reminder on WhatsApp.",
         "Remind opens WhatsApp with today's reminder written (the day before a due date, on the day, or once late); a receipt button sends the receipt as text. You press Send in WhatsApp, from your own number.",
@@ -291,8 +295,11 @@ mod tests {
         "The + button: a client, a loan, a payment, money in or out.",
         "The people assigned to you, with their loans and what each one owes.",
         "The same payment every time, easy for the client to remember.",
+        "What the business has, what is lent out and what is late. Point at the i on a card for what it means.",
+        "What to deal with today: late loans, payments to confirm and what falls due this week.",
         "What was paid and what to pay next, on one short page. Also the receipt sent on WhatsApp.",
         "What you collect counts once the office confirms the money reached them. Until then the client's receipt says “Pending confirmation”.",
+        "What you have, what is lent out and what is late. Point at the i on any card for what it means.",
         "Worked out again after a change to the loan or its payments",
         "{who} pays about {each} {often} for {span}, {all} in all, the first on {when}.",
         "{who} pays {each} {often} for {span}, {all} in all, the first on {when}.",

@@ -247,16 +247,13 @@ reprint of an old receipt shows the same figures.
   fully covered. Days overdue count from the oldest unpaid due date.
 - **Next payment** = the next due date (today or later) and everything that must
   be paid by then to be current, including any overdue interest.
-- **Due today** = the next payment is due today and nothing is overdue
-  (owner pick D1, 2026-12-01). Unpaid, it is overdue tomorrow.
-- **Due soon** = the next payment is due in the next 5 days, not today.
-  The Overview's "Due soon" count includes loans due today (owner pick D2).
+- **Due soon** = the next payment is due within 5 days.
 
 ## Loan status
 
 The contractual status is stored (`active`, `paid_off`, `defaulted`,
-`restructured`) with a dated history in `loan_status_events`. *Due today*,
-*Due soon* and *Overdue* are calculated and never stored.
+`restructured`) with a dated history in `loan_status_events`. *Due soon* and
+*Overdue* are calculated and never stored.
 
 ## The two cash accounts
 

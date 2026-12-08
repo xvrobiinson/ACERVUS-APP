@@ -48,9 +48,6 @@ pub enum ThemePref {
     #[default]
     Light,
     Dark,
-    /// Follows Windows' own light or dark (the web's Auto; native
-    /// Settings, 2026-11-27).
-    System,
 }
 
 impl ThemePref {
@@ -58,97 +55,6 @@ impl ThemePref {
         match self {
             ThemePref::Light => "light",
             ThemePref::Dark => "dark",
-            ThemePref::System => "system",
-        }
-    }
-
-    /// Light or Dark: Auto becomes what Windows shows.
-    pub fn resolved(self, system_dark: bool) -> ThemePref {
-        match self {
-            ThemePref::System if system_dark => ThemePref::Dark,
-            ThemePref::System => ThemePref::Light,
-            other => other,
-        }
-    }
-}
-
-/// The colour theme (the web's Appearance Studio, owner 2026-11-30; Visual
-/// Evolution Q01): Midnight is Acervus's own and the default, Emerald and
-/// Graphite are the person's to pick. It follows the person: kept with their
-/// account as `palette` (`app::prefs`), this PC keeping a copy. Light, dark
-/// or Auto stays this PC's own (`ThemePref`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ColorTheme {
-    #[default]
-    Midnight,
-    Emerald,
-    Graphite,
-}
-
-impl ColorTheme {
-    pub const ALL: [ColorTheme; 3] = [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite];
-
-    /// The name stored here and sent to the account (the web's `Palette`).
-    pub fn key(self) -> &'static str {
-        match self {
-            ColorTheme::Midnight => "midnight",
-            ColorTheme::Emerald => "emerald",
-            ColorTheme::Graphite => "graphite",
-        }
-    }
-
-    /// A stored or sent name; anything else is none.
-    pub fn from_key(v: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| t.key() == v)
-    }
-
-    /// Proper names, the same in every language.
-    pub fn name(self) -> &'static str {
-        match self {
-            ColorTheme::Midnight => "Midnight",
-            ColorTheme::Emerald => "Emerald",
-            ColorTheme::Graphite => "Graphite",
-        }
-    }
-}
-
-/// The one-time note on the Overview when Acervus turns Midnight (the web's
-/// D12, `src/lib/midnight-note.ts`): not decided yet, retired for someone new
-/// (who never had Emerald), or seen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum MidnightNote {
-    #[default]
-    Undecided,
-    New,
-    Seen,
-}
-
-impl MidnightNote {
-    pub fn key(self) -> &'static str {
-        match self {
-            MidnightNote::Undecided => "",
-            MidnightNote::New => "new",
-            MidnightNote::Seen => "seen",
-        }
-    }
-
-    /// On the Overview's first view this session: whether to show the note
-    /// now, and what to keep. Shown once to someone who used Acervus before
-    /// (their tour finished or skipped, `tour_settled`) and still has
-    /// Midnight; someone new is marked so, and never sees it.
-    pub fn due(self, tour_settled: bool, theme: ColorTheme) -> (bool, Option<MidnightNote>) {
-        match self {
-            MidnightNote::Undecided if !tour_settled => (false, Some(MidnightNote::New)),
-            MidnightNote::Undecided => (theme == ColorTheme::Midnight, None),
-            _ => (false, None),
-        }
-    }
-
-    fn from_key(v: &str) -> Self {
-        match v {
-            "new" => MidnightNote::New,
-            "seen" => MidnightNote::Seen,
-            _ => MidnightNote::Undecided,
         }
     }
 }
@@ -214,6 +120,15 @@ impl Paper {
             Paper::Roll58 => "58 mm",
             Paper::Roll80 => "80 mm",
             Paper::Roll112 => "112 mm",
+        }
+    }
+    /// A roll's width and the width its head prints, in millimetres.
+    pub fn roll(self) -> Option<(f32, f32)> {
+        match self {
+            Paper::Letter => None,
+            Paper::Roll58 => Some((58., 48.)),
+            Paper::Roll80 => Some((80., 72.)),
+            Paper::Roll112 => Some((112., 104.)),
         }
     }
 }
@@ -383,16 +298,6 @@ impl Default for ReceiptCompanyFields {
     }
 }
 
-/// The privacy screen's choices, in minutes without use; 0 is off (V2 slice 5).
-pub const PRIVACY_MINUTES: [u8; 5] = [0, 1, 2, 5, 10];
-/// The privacy screen covers after 2 minutes unless this PC chose otherwise.
-pub const DEFAULT_PRIVACY_MINUTES: u8 = 2;
-
-/// A saved privacy choice, or the default for a missing or unknown one.
-fn privacy_minutes(saved: Option<&str>) -> u8 {
-    saved.and_then(|v| v.parse().ok()).filter(|m| PRIVACY_MINUTES.contains(m)).unwrap_or(DEFAULT_PRIVACY_MINUTES)
-}
-
 /// Company details printed on a receipt (see `Settings::receipt_company_lines`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompanyLines {
@@ -438,14 +343,7 @@ pub struct Settings {
     pub default_reinvest: u8,
     /// The paper this PC prints receipts on (this PC's own).
     pub receipt_paper: Paper,
-    /// The privacy screen's minutes without use before it covers the app
-    /// (this PC's own; V2 slice 5): one of [`PRIVACY_MINUTES`], 0 is off.
-    pub privacy_minutes: u8,
     pub theme: ThemePref,
-    /// The colour theme, this PC's copy of the account's ([`ColorTheme`]).
-    pub color_theme: ColorTheme,
-    /// Whether the one-time Midnight note was shown here ([`MidnightNote`]).
-    pub midnight_note: MidnightNote,
     pub chart_range: ChartRange,
     pub show_interest_line: bool,
     /// What the Overview shows and in what order (this PC's own).
@@ -457,9 +355,6 @@ pub struct Settings {
     pub clients_filter: super::list_filters::ClientsBy,
     /// The Team column folded to a strip of faces (this PC's own; 2026-11-11).
     pub team_folded: bool,
-    /// The Overview's welcome card in the theme's deep colour instead of
-    /// light (this PC's own, as the web keeps it on the device; P1-5).
-    pub welcome_colored: bool,
     /// The period Interest earned shows on the Overview (the person's,
     /// kept with their account; this is this PC's copy).
     pub interest_period: crate::domain::periods::Period,
@@ -499,10 +394,7 @@ impl Default for Settings {
             late_fee_mode: crate::domain::installments::FeeMode::Installment,
             default_reinvest: 0,
             receipt_paper: Paper::Letter,
-            privacy_minutes: DEFAULT_PRIVACY_MINUTES,
             theme: ThemePref::Light,
-            color_theme: ColorTheme::Midnight,
-            midnight_note: MidnightNote::Undecided,
             chart_range: ChartRange::SixMonths,
             show_interest_line: true,
             overview_layout: OverviewLayout::default(),
@@ -510,7 +402,6 @@ impl Default for Settings {
             loans_filter: Default::default(),
             clients_filter: Default::default(),
             team_folded: false,
-            welcome_colored: false,
             interest_period: crate::domain::periods::Period::Month,
             hero_figures: String::new(),
             wa_sent: Vec::new(),
@@ -521,16 +412,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Takes this PC's look from another business's copy (`swap_store`):
-    /// light, dark or Auto, the colour theme, the Midnight note and the
-    /// welcome card's look.
-    pub fn carry_look(&mut self, from: &Settings) {
-        self.theme = from.theme;
-        self.color_theme = from.color_theme;
-        self.midnight_note = from.midnight_note;
-        self.welcome_colored = from.welcome_colored;
-    }
-
     pub fn from_map(m: &HashMap<String, String>) -> Self {
         let d = Settings::default();
         let get = |k: &str| m.get(k).map(String::as_str);
@@ -574,15 +455,10 @@ impl Settings {
             late_fee_mode: get("late_fee_mode").map(crate::domain::installments::FeeMode::from_key).unwrap_or_default(),
             default_reinvest: get("default_reinvest").and_then(|v| v.parse::<u8>().ok()).unwrap_or(0).min(100),
             receipt_paper: get("receipt_paper").map(Paper::from_key).unwrap_or_default(),
-            privacy_minutes: privacy_minutes(get("privacy_minutes")),
             theme: match get("theme") {
                 Some("dark") => ThemePref::Dark,
-                Some("system") => ThemePref::System,
                 _ => ThemePref::Light,
             },
-            // Nothing saved yet (every PC before Visual Evolution) is Midnight, the default.
-            color_theme: get("palette").and_then(ColorTheme::from_key).unwrap_or_default(),
-            midnight_note: get("midnight_note").map(MidnightNote::from_key).unwrap_or_default(),
             chart_range: get("chart_range").map(ChartRange::from_key).unwrap_or(d.chart_range),
             show_interest_line: flag("show_interest_line", d.show_interest_line),
             overview_layout: get("overview_layout2").map(OverviewLayout::from_key).unwrap_or_default(),
@@ -590,7 +466,6 @@ impl Settings {
             loans_filter: super::list_filters::from_setting(get("filters_loans").unwrap_or_default()),
             clients_filter: super::list_filters::from_setting(get("filters_clients").unwrap_or_default()),
             team_folded: flag("team_folded", d.team_folded),
-            welcome_colored: flag("welcome_colored", d.welcome_colored),
             interest_period: get("interest_period").map(crate::domain::periods::Period::from_key).unwrap_or_default(),
             hero_figures: get("hero_figures").unwrap_or_default().to_string(),
             wa_sent: get("wa_sent").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
@@ -625,10 +500,7 @@ impl Settings {
             ("late_fee_mode", self.late_fee_mode.key().into()),
             ("default_reinvest", self.default_reinvest.to_string()),
             ("receipt_paper", self.receipt_paper.key().into()),
-            ("privacy_minutes", self.privacy_minutes.to_string()),
             ("theme", self.theme.key().into()),
-            ("palette", self.color_theme.key().into()),
-            ("midnight_note", self.midnight_note.key().into()),
             ("chart_range", self.chart_range.key().into()),
             ("show_interest_line", b(self.show_interest_line)),
             // "2": the clean look's blocks (2026-11-09) start everyone on its arrangement.
@@ -637,7 +509,6 @@ impl Settings {
             ("filters_loans", super::list_filters::to_setting(&self.loans_filter)),
             ("filters_clients", super::list_filters::to_setting(&self.clients_filter)),
             ("team_folded", b(self.team_folded)),
-            ("welcome_colored", b(self.welcome_colored)),
             ("interest_period", self.interest_period.key().into()),
             ("hero_figures", self.hero_figures.clone()),
             ("wa_sent", self.wa_sent.join(",")),
@@ -668,117 +539,5 @@ impl Settings {
 
     pub fn money(&self) -> MoneyFormat {
         MoneyFormat { symbol: currency(&self.currency_code).symbol.to_string(), style: self.number_style }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use core::prelude::v1::test;
-
-    fn stored(theme: &str) -> ThemePref {
-        Settings::from_map(&HashMap::from([("theme".to_string(), theme.to_string())])).theme
-    }
-
-    #[test]
-    fn auto_is_stored_and_read_back_and_anything_else_reads_as_light() {
-        for pref in [ThemePref::Light, ThemePref::Dark, ThemePref::System] {
-            let saved = Settings { theme: pref, ..Settings::default() }.to_pairs();
-            let value = saved.iter().find(|(k, _)| *k == "theme").map(|(_, v)| v.clone()).unwrap_or_default();
-            assert_eq!(stored(&value), pref);
-        }
-        assert_eq!(stored("sepia"), ThemePref::Light);
-        assert_eq!(Settings::from_map(&HashMap::new()).theme, ThemePref::Light);
-    }
-
-    /// The colour theme and the Midnight note are saved for this PC and read
-    /// back; nothing saved, or a name not offered, is Midnight, undecided.
-    #[test]
-    fn the_colour_theme_is_saved_and_starts_at_midnight() {
-        for theme in ColorTheme::ALL {
-            let pairs = Settings { color_theme: theme, ..Settings::default() }.to_pairs();
-            let map: HashMap<String, String> = pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-            assert_eq!(Settings::from_map(&map).color_theme, theme);
-        }
-        let read = |k: &str, v: &str| Settings::from_map(&HashMap::from([(k.to_string(), v.to_string())]));
-        assert_eq!(read("palette", "sepia").color_theme, ColorTheme::Midnight);
-        assert_eq!(Settings::from_map(&HashMap::new()).color_theme, ColorTheme::Midnight);
-        for note in [MidnightNote::Undecided, MidnightNote::New, MidnightNote::Seen] {
-            assert_eq!(read("midnight_note", note.key()).midnight_note, note);
-        }
-        assert_eq!(read("midnight_note", "later").midnight_note, MidnightNote::Undecided);
-        // The web's names, sent to the account as they are.
-        assert_eq!(ColorTheme::ALL.map(ColorTheme::key), ["midnight", "emerald", "graphite"]);
-        assert_eq!(ColorTheme::from_key("emerald"), Some(ColorTheme::Emerald));
-    }
-
-    #[test]
-    fn a_business_copy_takes_this_pcs_look_and_nothing_else() {
-        let from = Settings {
-            theme: ThemePref::Dark,
-            color_theme: ColorTheme::Graphite,
-            midnight_note: MidnightNote::Seen,
-            welcome_colored: true,
-            receipt_name: "A".into(),
-            tour: "done:1".into(),
-            ..Settings::default()
-        };
-        let mut s = Settings { receipt_name: "B".into(), ..Settings::default() };
-        s.carry_look(&from);
-        assert_eq!((s.theme, s.color_theme, s.midnight_note), (ThemePref::Dark, ColorTheme::Graphite, MidnightNote::Seen));
-        assert!(s.welcome_colored);
-        assert_eq!((s.receipt_name.as_str(), s.tour.as_str()), ("B", ""));
-    }
-
-    // The web's midnight-note.test.ts rules.
-    #[test]
-    fn the_midnight_note_is_for_people_who_had_emerald_and_shows_once() {
-        use ColorTheme::*;
-        // Someone new (tour not settled) is marked and never sees it.
-        assert_eq!(MidnightNote::Undecided.due(false, Midnight), (false, Some(MidnightNote::New)));
-        // Someone who used Acervus before sees it while on Midnight only.
-        assert_eq!(MidnightNote::Undecided.due(true, Midnight), (true, None));
-        assert_eq!(MidnightNote::Undecided.due(true, Emerald), (false, None));
-        // Decided once: never again.
-        for n in [MidnightNote::New, MidnightNote::Seen] {
-            assert_eq!(n.due(true, Midnight), (false, None));
-        }
-    }
-
-    /// The welcome card's look (Visual Evolution P1-5) is saved for this PC
-    /// and read back; nothing saved is the light card.
-    #[test]
-    fn the_welcome_card_is_saved_for_this_pc_and_starts_light() {
-        for on in [true, false] {
-            let saved = Settings { welcome_colored: on, ..Settings::default() }.to_pairs();
-            let map: HashMap<String, String> = saved.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-            assert_eq!(Settings::from_map(&map).welcome_colored, on);
-        }
-        assert!(!Settings::from_map(&HashMap::new()).welcome_colored);
-    }
-
-    #[test]
-    fn auto_becomes_what_windows_shows() {
-        assert_eq!(ThemePref::System.resolved(true), ThemePref::Dark);
-        assert_eq!(ThemePref::System.resolved(false), ThemePref::Light);
-        assert_eq!(ThemePref::Light.resolved(true), ThemePref::Light);
-        assert_eq!(ThemePref::Dark.resolved(false), ThemePref::Dark);
-    }
-
-    /// The privacy screen's minutes (V2 slice 5): each choice is saved and
-    /// read back; nothing saved, or a value not offered, reads as 2.
-    #[test]
-    fn the_privacy_screen_is_saved_for_this_pc_and_starts_at_two_minutes() {
-        for m in PRIVACY_MINUTES {
-            let saved = Settings { privacy_minutes: m, ..Settings::default() }.to_pairs();
-            let map: HashMap<String, String> = saved.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-            assert_eq!(Settings::from_map(&map).privacy_minutes, m);
-        }
-        assert_eq!(Settings::default().privacy_minutes, 2);
-        assert_eq!(Settings::from_map(&HashMap::new()).privacy_minutes, 2);
-        for odd in ["3", "-1", "300", "two"] {
-            let map = HashMap::from([("privacy_minutes".to_string(), odd.to_string())]);
-            assert_eq!(Settings::from_map(&map).privacy_minutes, 2, "{odd}");
-        }
     }
 }

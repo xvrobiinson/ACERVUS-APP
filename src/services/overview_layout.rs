@@ -24,28 +24,11 @@ pub enum Block {
     Today,
     /// The clean look: the loans in each state, as a bar and a list.
     Status,
-    /// The redesign (WD-2): the web's Loans and
-    /// capital and Clients cards, a quarter of a row each.
-    Capital,
-    Clients,
-    /// A collector's own collected payments (the web's `mine`, 2026-11-29).
-    Mine,
 }
 
 impl Block {
-    pub const ALL: [Block; 11] = [
-        Block::Figures,
-        Block::Growth,
-        Block::Today,
-        Block::Status,
-        Block::Recent,
-        Block::Attention,
-        Block::Money,
-        Block::Reminders,
-        Block::Capital,
-        Block::Clients,
-        Block::Mine,
-    ];
+    pub const ALL: [Block; 8] =
+        [Block::Figures, Block::Growth, Block::Today, Block::Status, Block::Recent, Block::Attention, Block::Money, Block::Reminders];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -57,9 +40,6 @@ impl Block {
             Block::Reminders => "reminders",
             Block::Today => "today",
             Block::Status => "status",
-            Block::Capital => "capital",
-            Block::Clients => "clients",
-            Block::Mine => "mine",
         }
     }
 
@@ -73,9 +53,6 @@ impl Block {
             Block::Reminders => t("WhatsApp reminders", "Recordatorios por WhatsApp"),
             Block::Today => t("Needs attention today", "Requiere atención hoy"),
             Block::Status => t("Loans by status", "Préstamos por estado"),
-            Block::Capital => t("Loans and capital", "Préstamos y capital"),
-            Block::Clients => t("Clients", "Clientes"),
-            Block::Mine => t("My recent payments", "Mis cobros recientes"),
         }
     }
 
@@ -312,31 +289,7 @@ mod tests {
     use super::*;
     use Block::*;
 
-    /// The blocks the shipped look shows (the native redesign adds Capital and Clients).
-    const ALL: [Block; 8] = [Figures, Growth, Today, Status, Recent, Attention, Money, Reminders];
-
-    #[test]
-    fn the_redesign_blocks_leave_the_shipped_layout_alone() {
-        // A layout saved before Capital and Clients existed still reads as the default...
-        let old = "blocks=figures,growth,today,status,recent,attention,money,reminders;hidden=;half=growth,today,status,recent,attention,money;figures=;hidden_figures=";
-        let l = OverviewLayout::from_key(old);
-        assert_eq!(l.blocks, OverviewLayout::default().blocks);
-        // ...and without them allowed, its rows are the shipped ones.
-        assert_eq!(l.rows(&ALL), OverviewLayout::default().rows(&ALL));
-        assert_eq!([Block::Capital.key(), Block::Clients.key()], ["capital", "clients"]);
-    }
-
-    #[test]
-    fn a_layout_saved_before_my_recent_payments_gains_it_at_the_end() {
-        let saved = "blocks=recent,figures,growth,today,status,attention,money,reminders,capital,clients;hidden=money;half=growth;figures=;hidden_figures=";
-        let l = OverviewLayout::from_key(saved);
-        assert_eq!(l.blocks.last(), Some(&Mine));
-        assert_eq!(l.blocks[..2], [Recent, Figures]);
-        assert_eq!((l.hidden.clone(), l.half.clone()), (vec![Money], vec![Growth]));
-        // Saved again, it reads back the same, the new block included.
-        assert_eq!(OverviewLayout::from_key(&l.key()), l);
-        assert_eq!(Mine.key(), "mine");
-    }
+    const ALL: [Block; 8] = Block::ALL;
 
     #[test]
     fn default_rows_match_the_shipped_overview() {
@@ -359,7 +312,7 @@ mod tests {
         assert_eq!(OverviewLayout::from_key(""), OverviewLayout::default());
         // Unknown and repeated names are dropped; missing ones come back.
         let odd = OverviewLayout::from_key("blocks=recent,nope,recent;half=figures,money");
-        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders, Capital, Clients, Mine]);
+        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders]);
         assert_eq!(odd.half, vec![Money]);
     }
 
@@ -379,11 +332,11 @@ mod tests {
         let mut l = OverviewLayout::default();
         l.set_shown(Recent, false);
         l.nudge(Attention, -1, &ALL);
-        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders, Capital, Clients, Mine]);
+        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders]);
         let mut l = OverviewLayout::default();
         l.drop_onto(Figures, Money);
-        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
+        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders]);
         l.drop_onto(Recent, Growth);
-        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
+        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders]);
     }
 }
