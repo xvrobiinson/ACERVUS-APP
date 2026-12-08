@@ -1,12 +1,18 @@
-//! How a person arranged their Overview: which blocks and figures show, in
-//! what order, and which blocks take half the width (two half blocks in a
-//! row sit side by side on wide windows). It is this PC's own setting, like
-//! the theme, so every person keeps their own on their own PC.
+//! How a person arranged their Overview: which cards show, in what order and
+//! how wide (Small, Medium or Large: a quarter, half or the whole of a row of
+//! four columns, Project 02 pick 4A), and the figures' order. It is kept per
+//! business: in that business's books on this PC, and for a cloud business
+//! with the account too (`app::overview_cards`, the web's `overviewPrefs`).
+//! `services::overview_web` is the format both apps share.
 //!
-//! Stored as one line, e.g.
-//! `blocks=figures,growth,money,attention,recent;hidden=;half=growth,money;figures=…;hidden_figures=`.
-//! Unknown names are skipped and anything missing comes back at the end, so
-//! an older or newer app reads the line without losing a block.
+//! The line this PC kept before Project 02 (`overview_layout2`, e.g.
+//! `blocks=figures,growth,…;hidden=;half=growth,money;figures=…;hidden_figures=`)
+//! is still written beside it for an older build, and read to carry an
+//! arranged layout over once (pick 7A). Unknown names are skipped and
+//! anything missing comes back at the end, so an older or newer app reads it
+//! without losing a block.
+
+use std::collections::HashMap;
 
 use crate::i18n::t;
 
@@ -16,13 +22,15 @@ pub enum Block {
     Figures,
     Growth,
     Money,
+    /// "Late and due soon": no longer shown (WD-2), no web card.
     Attention,
     Recent,
     /// Today's WhatsApp reminders (2026-11-09).
     Reminders,
     /// The clean look (2026-11-09): up to three things to deal with today.
+    /// The web's `attention` card.
     Today,
-    /// The clean look: the loans in each state, as a bar and a list.
+    /// The clean look: the loans in each state. No longer shown, no web card.
     Status,
     /// The redesign (WD-2): the web's Loans and
     /// capital and Clients cards, a quarter of a row each.
@@ -33,6 +41,7 @@ pub enum Block {
 }
 
 impl Block {
+    /// Every block, in the order the older line completes a layout with.
     pub const ALL: [Block; 11] = [
         Block::Figures,
         Block::Growth,
@@ -47,6 +56,8 @@ impl Block {
         Block::Mine,
     ];
 
+    /// Its name in the older line (`overview_layout2`); the shared format
+    /// has its own names (`overview_web::web_name`).
     pub fn key(self) -> &'static str {
         match self {
             Block::Figures => "figures",
@@ -79,9 +90,73 @@ impl Block {
         }
     }
 
-    /// Whether it can take half the width (the figures always span it).
+    /// The sizes it takes, smallest first (the plan's card table): the
+    /// single-figure cards Small or Medium, charts and lists Medium or Large.
+    /// The figures always span the row.
+    pub fn sizes(self) -> &'static [Size] {
+        match self {
+            Block::Capital | Block::Clients => &[Size::S, Size::M],
+            Block::Figures => &[Size::L],
+            _ => &[Size::M, Size::L],
+        }
+    }
+
+    /// Whether it can take more than one size.
     pub fn sizable(self) -> bool {
-        self != Block::Figures
+        self.sizes().len() > 1
+    }
+
+    /// The size it ships at: the reminders a whole row, the rest their
+    /// smallest.
+    pub fn usual_size(self) -> Size {
+        match self {
+            Block::Reminders | Block::Figures => Size::L,
+            b => b.sizes()[0],
+        }
+    }
+
+    /// The largest size it takes.
+    fn largest(self) -> Size {
+        *self.sizes().last().unwrap_or(&Size::L)
+    }
+}
+
+/// How wide a card is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Size {
+    S,
+    M,
+    L,
+}
+
+impl Size {
+    /// Its share of a row of four columns.
+    pub fn units(self) -> usize {
+        match self {
+            Size::S => 1,
+            Size::M => 2,
+            Size::L => 4,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Size::S => "s",
+            Size::M => "m",
+            Size::L => "l",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Size> {
+        [Size::S, Size::M, Size::L].into_iter().find(|s| s.key() == key)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Size::S => t("Small", "Pequeño"),
+            Size::M => t("Medium", "Mediano"),
+            Size::L => t("Large", "Grande"),
+        }
     }
 }
 
@@ -125,28 +200,47 @@ impl Figure {
     }
 }
 
+/// The new default's order (P2 pick 6A): Needs attention today beside
+/// Payments (a collector's own payments take that place: they can't see
+/// Payments on the web), then the chart beside where the money is, then
+/// Loans and capital, Clients and the rest. The last two are never shown.
+pub const DEFAULT_ORDER: [Block; 11] = [
+    Block::Figures,
+    Block::Today,
+    Block::Mine,
+    Block::Recent,
+    Block::Growth,
+    Block::Money,
+    Block::Capital,
+    Block::Clients,
+    Block::Reminders,
+    Block::Attention,
+    Block::Status,
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverviewLayout {
     /// Every block, in the order shown (hidden ones keep their place).
     pub blocks: Vec<Block>,
     pub hidden: Vec<Block>,
-    /// Blocks at half width.
-    pub half: Vec<Block>,
+    /// Every block's size.
+    pub size: HashMap<Block, Size>,
     /// Every figure, in the order shown.
     pub figures: Vec<Figure>,
     pub hidden_figures: Vec<Figure>,
+    /// Cards this version doesn't know (a newer app's), kept as they came.
+    pub other: super::overview_web::Unknown,
 }
 
 impl Default for OverviewLayout {
-    /// The Overview as the app ships: figures, then the chart beside the
-    /// money card, then the two lists side by side.
     fn default() -> Self {
         Self {
-            blocks: Block::ALL.to_vec(),
+            blocks: DEFAULT_ORDER.to_vec(),
             hidden: Vec::new(),
-            half: vec![Block::Growth, Block::Today, Block::Status, Block::Recent, Block::Attention, Block::Money],
+            size: Block::ALL.into_iter().map(|b| (b, b.usual_size())).collect(),
             figures: Figure::ALL.to_vec(),
             hidden_figures: Vec::new(),
+            other: Default::default(),
         }
     }
 }
@@ -168,7 +262,7 @@ fn join<T: Copy>(xs: &[T], key: fn(T) -> &'static str) -> String {
 }
 
 /// `order` with anything missing from `all` added at the end.
-fn complete<T: Copy + PartialEq>(mut order: Vec<T>, all: &[T]) -> Vec<T> {
+pub(super) fn complete<T: Copy + PartialEq>(mut order: Vec<T>, all: &[T]) -> Vec<T> {
     for x in all {
         if !order.contains(x) {
             order.push(*x);
@@ -178,29 +272,53 @@ fn complete<T: Copy + PartialEq>(mut order: Vec<T>, all: &[T]) -> Vec<T> {
 }
 
 impl OverviewLayout {
+    /// Reads the older line. Half becomes the block's smallest size (the
+    /// single-figure cards drew a quarter, the rest half), full its largest.
     pub fn from_key(text: &str) -> Self {
-        let d = Self::default();
         let part = |name: &str| text.split(';').find_map(|p| p.trim().strip_prefix(name)?.strip_prefix('='));
         let blocks = |name: &str| part(name).map(|v| names(&Block::ALL, Block::key, v));
         let figures = |name: &str| part(name).map(|v| names(&Figure::ALL, Figure::key, v));
+        // The half blocks the older build shipped with.
+        let half = blocks("half")
+            .unwrap_or_else(|| vec![Block::Growth, Block::Today, Block::Status, Block::Recent, Block::Attention, Block::Money]);
         Self {
-            blocks: complete(blocks("blocks").unwrap_or(d.blocks), &Block::ALL),
-            hidden: blocks("hidden").unwrap_or(d.hidden),
-            half: blocks("half").unwrap_or(d.half).into_iter().filter(|b| b.sizable()).collect(),
-            figures: complete(figures("figures").unwrap_or(d.figures), &Figure::ALL),
-            hidden_figures: figures("hidden_figures").unwrap_or(d.hidden_figures),
+            blocks: complete(blocks("blocks").unwrap_or_default(), &Block::ALL),
+            hidden: blocks("hidden").unwrap_or_default(),
+            size: Block::ALL.into_iter().map(|b| (b, if half.contains(&b) { b.sizes()[0] } else { b.largest() })).collect(),
+            figures: complete(figures("figures").unwrap_or_default(), &Figure::ALL),
+            hidden_figures: figures("hidden_figures").unwrap_or_default(),
+            other: Default::default(),
         }
     }
 
+    /// The older line, for an older build on this PC: a block below its
+    /// largest size reads there as half.
     pub fn key(&self) -> String {
+        let half: Vec<Block> = self.blocks.iter().copied().filter(|b| b.sizable() && self.size_of(*b) != b.largest()).collect();
         format!(
             "blocks={};hidden={};half={};figures={};hidden_figures={}",
             join(&self.blocks, Block::key),
             join(&self.hidden, Block::key),
-            join(&self.half, Block::key),
+            join(&half, Block::key),
             join(&self.figures, Figure::key),
             join(&self.hidden_figures, Figure::key),
         )
+    }
+
+    /// What a PC that kept only the older line starts with (pick 7A): that
+    /// layout if its cards were arranged, else the new default; its figures
+    /// either way.
+    pub fn carried(legacy: Option<&str>) -> Self {
+        let Some(old) = legacy.map(Self::from_key) else { return Self::default() };
+        if !old.same_cards(&Self::from_key("")) {
+            return old;
+        }
+        Self { figures: old.figures, hidden_figures: old.hidden_figures, ..Self::default() }
+    }
+
+    /// The same cards, order, hidden ones and sizes (the figures aside).
+    pub fn same_cards(&self, other: &Self) -> bool {
+        super::overview_web::to_text(self) == super::overview_web::to_text(other)
     }
 
     pub fn shows(&self, b: Block) -> bool {
@@ -211,27 +329,26 @@ impl OverviewLayout {
         !self.hidden_figures.contains(&f)
     }
 
-    pub fn is_half(&self, b: Block) -> bool {
-        self.half.contains(&b)
+    pub fn size_of(&self, b: Block) -> Size {
+        self.size.get(&b).copied().unwrap_or(b.usual_size())
     }
 
-    /// The shown blocks among `allowed`, in rows: two half blocks next to
-    /// each other share a row, everything else gets its own. A half block
-    /// with no half partner fills its row.
+    /// The shown blocks among `allowed`, in rows of four columns (the web's
+    /// `layoutRows`): blocks share a row while they fit, a half and two
+    /// quarters, or two halves.
     pub fn rows(&self, allowed: &[Block]) -> Vec<Vec<Block>> {
-        let shown: Vec<Block> = self.blocks.iter().copied().filter(|b| allowed.contains(b) && self.shows(*b)).collect();
-        let mut rows = Vec::new();
-        let mut i = 0;
-        while i < shown.len() {
-            let pair = shown.get(i + 1).filter(|next| self.is_half(shown[i]) && self.is_half(**next));
-            match pair {
-                Some(next) => {
-                    rows.push(vec![shown[i], *next]);
-                    i += 2;
+        let mut rows: Vec<Vec<Block>> = Vec::new();
+        let mut used = 0;
+        for b in self.blocks.iter().copied().filter(|b| allowed.contains(b) && self.shows(*b)) {
+            let units = self.size_of(b).units();
+            match rows.last_mut() {
+                Some(row) if used + units <= 4 => {
+                    row.push(b);
+                    used += units;
                 }
-                None => {
-                    rows.push(vec![shown[i]]);
-                    i += 1;
+                _ => {
+                    rows.push(vec![b]);
+                    used = units;
                 }
             }
         }
@@ -277,10 +394,10 @@ impl OverviewLayout {
         }
     }
 
-    pub fn set_half(&mut self, b: Block, half: bool) {
-        self.half.retain(|x| *x != b);
-        if half && b.sizable() {
-            self.half.push(b);
+    /// Sets a block's size; one it doesn't take is ignored.
+    pub fn set_size(&mut self, b: Block, size: Size) {
+        if b.sizes().contains(&size) {
+            self.size.insert(b, size);
         }
     }
 }
@@ -312,78 +429,74 @@ mod tests {
     use super::*;
     use Block::*;
 
-    /// The blocks the shipped look shows (the native redesign adds Capital and Clients).
-    const ALL: [Block; 8] = [Figures, Growth, Today, Status, Recent, Attention, Money, Reminders];
+    /// What an admin's Overview may show (`overview_blocks`), the figures aside.
+    const ADMIN: [Block; 8] = [Growth, Today, Recent, Money, Reminders, Capital, Clients, Figures];
+    /// A collector's.
+    const COLLECTOR: [Block; 5] = [Today, Recent, Reminders, Clients, Mine];
 
     #[test]
-    fn the_redesign_blocks_leave_the_shipped_layout_alone() {
-        // A layout saved before Capital and Clients existed still reads as the default...
-        let old = "blocks=figures,growth,today,status,recent,attention,money,reminders;hidden=;half=growth,today,status,recent,attention,money;figures=;hidden_figures=";
-        let l = OverviewLayout::from_key(old);
-        assert_eq!(l.blocks, OverviewLayout::default().blocks);
-        // ...and without them allowed, its rows are the shipped ones.
-        assert_eq!(l.rows(&ALL), OverviewLayout::default().rows(&ALL));
-        assert_eq!([Block::Capital.key(), Block::Clients.key()], ["capital", "clients"]);
-    }
-
-    #[test]
-    fn a_layout_saved_before_my_recent_payments_gains_it_at_the_end() {
-        let saved = "blocks=recent,figures,growth,today,status,attention,money,reminders,capital,clients;hidden=money;half=growth;figures=;hidden_figures=";
-        let l = OverviewLayout::from_key(saved);
-        assert_eq!(l.blocks.last(), Some(&Mine));
-        assert_eq!(l.blocks[..2], [Recent, Figures]);
-        assert_eq!((l.hidden.clone(), l.half.clone()), (vec![Money], vec![Growth]));
-        // Saved again, it reads back the same, the new block included.
-        assert_eq!(OverviewLayout::from_key(&l.key()), l);
-        assert_eq!(Mine.key(), "mine");
-    }
-
-    #[test]
-    fn default_rows_match_the_shipped_overview() {
+    fn the_new_default_puts_attention_and_payments_first() {
         let l = OverviewLayout::default();
-        assert_eq!(l.rows(&ALL), vec![vec![Figures], vec![Growth, Today], vec![Status, Recent], vec![Attention, Money], vec![Reminders]]);
-        // A collector has no chart or money card: the rest still pair up.
-        let collector = [Figures, Today, Status, Attention, Recent];
-        assert_eq!(l.rows(&collector), vec![vec![Figures], vec![Today, Status], vec![Recent, Attention]]);
+        assert_eq!(l.rows(&ADMIN), vec![vec![Figures], vec![Today, Recent], vec![Growth, Money], vec![Capital, Clients], vec![Reminders]]);
+        // A collector's own payments take Payments' place.
+        assert_eq!(l.rows(&COLLECTOR), vec![vec![Today, Mine], vec![Recent, Clients], vec![Reminders]]);
+        assert_eq!((l.size_of(Capital), l.size_of(Reminders), l.size_of(Today)), (Size::S, Size::L, Size::M));
     }
 
     #[test]
-    fn round_trips_and_survives_odd_lines() {
-        let mut l = OverviewLayout::default();
-        l.set_shown(Money, false);
-        l.set_half(Growth, false);
-        l.drop_onto(Recent, Figures);
-        l.set_figure_shown(Figure::Overdue, false);
-        l.nudge_figure(Figure::LentOut, -1, &Figure::ALL);
+    fn an_older_line_reads_with_sizes() {
+        // Half is the smallest size, full the largest the card takes.
+        let l = OverviewLayout::from_key("blocks=recent,figures;hidden=money;half=growth,capital;figures=;hidden_figures=");
+        assert_eq!(l.blocks[..2], [Recent, Figures]);
+        assert_eq!(l.blocks.last(), Some(&Mine));
+        assert_eq!(l.hidden, vec![Money]);
+        assert_eq!([l.size_of(Growth), l.size_of(Capital), l.size_of(Clients), l.size_of(Today)], [Size::M, Size::S, Size::M, Size::L]);
+        // The line written for an older build reads back the same.
         assert_eq!(OverviewLayout::from_key(&l.key()), l);
-        assert_eq!(OverviewLayout::from_key(""), OverviewLayout::default());
-        // Unknown and repeated names are dropped; missing ones come back.
-        let odd = OverviewLayout::from_key("blocks=recent,nope,recent;half=figures,money");
-        assert_eq!(odd.blocks, vec![Recent, Figures, Growth, Today, Status, Attention, Money, Reminders, Capital, Clients, Mine]);
-        assert_eq!(odd.half, vec![Money]);
     }
 
     #[test]
-    fn a_lone_half_block_fills_its_row() {
+    fn only_an_arranged_layout_is_carried_over() {
+        assert_eq!(OverviewLayout::carried(None), OverviewLayout::default());
+        // The shipped one, saved before Capital, Clients and Mine existed, with only its figures changed.
+        let shipped = "blocks=figures,growth,today,status,recent,attention,money,reminders;hidden=;half=growth,today,status,recent,attention,money;figures=overdue;hidden_figures=lent_out";
+        let l = OverviewLayout::carried(Some(shipped));
+        assert!(l.same_cards(&OverviewLayout::default()));
+        assert_eq!((l.figures[0], l.hidden_figures.clone()), (Figure::Overdue, vec![Figure::LentOut]));
+        // Moving Late and due soon or Loans by status (never shown) isn't arranging.
+        let moved = "blocks=status,attention;half=growth,today,status,recent,attention,money";
+        assert!(OverviewLayout::carried(Some(moved)).same_cards(&OverviewLayout::default()));
+        // A real change is kept.
+        let arranged = "blocks=figures,recent,growth;hidden=money";
+        assert_eq!(OverviewLayout::carried(Some(arranged)), OverviewLayout::from_key(arranged));
+    }
+
+    #[test]
+    fn rows_pack_quarters_and_halves() {
         let mut l = OverviewLayout::default();
-        l.set_shown(Recent, false);
-        assert_eq!(l.rows(&ALL), vec![vec![Figures], vec![Growth, Today], vec![Status, Attention], vec![Money], vec![Reminders]]);
-        // Halves pair with the next half, whatever they are.
-        let mut l = OverviewLayout::default();
-        l.set_shown(Money, false);
-        assert_eq!(l.rows(&ALL), vec![vec![Figures], vec![Growth, Today], vec![Status, Recent], vec![Attention], vec![Reminders]]);
+        l.set_size(Recent, Size::L);
+        assert_eq!(l.rows(&ADMIN)[1..3], [vec![Today], vec![Recent]]);
+        // Sizes a card doesn't take are ignored.
+        l.set_size(Capital, Size::L);
+        l.set_size(Figures, Size::S);
+        assert_eq!((l.size_of(Capital), l.size_of(Figures)), (Size::S, Size::L));
+        l.set_size(Growth, Size::L);
+        l.set_size(Clients, Size::M);
+        assert_eq!(l.rows(&ADMIN)[3..], [vec![Growth], vec![Money, Capital], vec![Clients], vec![Reminders]]);
     }
 
     #[test]
     fn moving_skips_hidden_blocks_and_drops_land_in_place() {
         let mut l = OverviewLayout::default();
         l.set_shown(Recent, false);
-        l.nudge(Attention, -1, &ALL);
-        assert_eq!(l.blocks, vec![Figures, Growth, Today, Attention, Recent, Status, Money, Reminders, Capital, Clients, Mine]);
+        l.nudge(Growth, -1, &ADMIN);
+        assert_eq!(l.blocks[..5], [Figures, Growth, Mine, Recent, Today]);
         let mut l = OverviewLayout::default();
         l.drop_onto(Figures, Money);
-        assert_eq!(l.blocks, vec![Growth, Today, Status, Recent, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
-        l.drop_onto(Recent, Growth);
-        assert_eq!(l.blocks, vec![Recent, Growth, Today, Status, Attention, Money, Figures, Reminders, Capital, Clients, Mine]);
+        assert_eq!(l.blocks[..6], [Today, Mine, Recent, Growth, Money, Figures]);
+        l.drop_onto(Recent, Today);
+        assert_eq!(l.blocks[..3], [Recent, Today, Mine]);
+        l.nudge_figure(Figure::LentOut, -1, &Figure::ALL);
+        assert_eq!(l.figures[..2], [Figure::LentOut, Figure::PortfolioValue]);
     }
 }

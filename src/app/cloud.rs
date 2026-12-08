@@ -907,6 +907,8 @@ impl VzApp {
             c.worker.open(business_id);
         }
         self.pump(window, cx);
+        // Offline, it asks when the cloud comes back.
+        self.load_overview(window, cx);
     }
 
     /// Sends a call about businesses themselves (creating or deleting one);
@@ -1256,6 +1258,7 @@ impl VzApp {
                     self.maybe_drive_backup(window, cx);
                     self.maybe_check_update(cx);
                     self.load_prefs(window, cx);
+                    self.load_overview(window, cx);
                     self.load_profile(window, cx);
                 }
             }

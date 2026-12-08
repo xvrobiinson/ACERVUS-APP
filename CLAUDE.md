@@ -130,9 +130,29 @@ with what each means on hover, no "i". Settings › Appearance has "Welcome
 card: Light / Colored", this PC's `welcome_colored` (off by default, not
 sent to the cloud): colored, the Overview's top card takes the theme's deep
 colour (`Palette::welcome_card`, `WelcomeCard`; its tools take those
-colours through `head_tools(h)`). The Overview's layout still stays on this
-PC; syncing it with the account waits until the web's `userPrefs.overview`
-is live.
+colours through `head_tools(h)`).
+
+Overview cards per business (Project 02 P2-5a, the owner's picks "P2: all
+A", 2026-12-08): the layout is kept in the format both apps share
+(`services::overview_web`, the PWA's `convex/overview.ts`: JSON blocks,
+hidden, size), sizes Small, Medium or Large (a quarter, half or whole row;
+`Size`, `Block::sizes`: Loans and capital and Clients S or M, the rest M or
+L, reminders L), in the business's own settings (`overview_cards`; the
+older `overview_layout2` line is still written for an older build). This
+app's Needs attention today is the web's `attention`; Late and due soon,
+Loans by status and the figures have no web card. Cards a newer app has
+keep their place, hidden state and size through a save here. The new
+default: Needs attention today beside Payments (a collector's own payments
+in that place), then the chart beside where the money is, then Loans and
+capital, Clients and the rest. On a cloud business the cards go with the
+account per person and business (`app/overview_cards.rs`:
+`overview:mine` when the business opens or the cloud comes back,
+`overview:save` on Done); a change waits as its author's (their email,
+`overview_pending`, "Saved on this PC") until the account takes it, so a
+shared PC never sends one person's as another's; otherwise the account's
+copy wins. The first time a person opens a business with nothing there,
+this PC's layout goes up if it was arranged, else the default (pick 7A,
+`OverviewLayout::carried`). Books kept only on this PC send nothing.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
@@ -503,7 +523,8 @@ session with "Keep my account" (`app/profile.rs`, `tell_deletion`).
 
 Motion and Customize (2026-11-03, approved and rolled out): the Overview can
 be arranged (blocks shown, hidden, reordered, half or full width; figures
-shown, hidden, reordered), saved as this PC's `overview_layout` setting.
+shown, hidden, reordered), saved as this PC's `overview_layout` setting
+(sizes and the account since P2-5a, above).
 Lists rise in (`kit::motion::row_in`, a just-recorded payment glows),
 confirmed or rejected collector payments fold away, Settings pages slide,
 loan paid-back bars fill (`components::filling_bar`), both growth charts are

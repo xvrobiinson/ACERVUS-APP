@@ -23,6 +23,7 @@ pub(crate) use hero::{greeting, short_day};
 mod hero;
 pub(crate) mod links;
 pub(crate) mod motion;
+mod overview_cards;
 mod prefs;
 mod privacy;
 mod profile;
