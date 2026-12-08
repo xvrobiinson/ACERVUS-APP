@@ -18,7 +18,9 @@ use crate::domain::installments::{Applied, Instruction, PlanState};
 use crate::domain::ledger::{Allocation, ContractStatus, PaymentError, Position, owed_at_payment};
 use crate::domain::money::{Cents, MoneyFormat, parse_money};
 use crate::i18n::t;
-use crate::services::{Snapshot, installment_state_before, loan_facts, payments_before, preview_installment_payment, preview_payment};
+use crate::services::{
+    Snapshot, chosen_split_text, installment_state_before, loan_facts, payments_before, preview_installment_payment, preview_payment,
+};
 use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::{Tone, kv, pill, th};
@@ -356,6 +358,14 @@ impl PaymentForm {
         let fee_text = value(&self.fee, cx);
         let fee = if fee_text.trim().is_empty() { Ok(0) } else { parse_money(&fee_text).map_err(|e| e.to_string()) };
         (amount, fee)
+    }
+
+    /// Whether the amount, charge or date of a payment whose split was chosen
+    /// in the web app was changed here: they change there.
+    fn split_locked(&self, cx: &App) -> bool {
+        let Some(p) = self.editing.and_then(|id| self.snap.payment(id)) else { return false };
+        let (Ok(amount), Ok(fee)) = self.amounts(cx) else { return false };
+        picked_date(&self.date, cx).is_some_and(|on| crate::services::split_locked(p, amount, fee, on))
     }
 
     fn optional_money(state: &Entity<InputState>, cx: &App) -> Result<Cents, String> {
@@ -950,8 +960,10 @@ impl Render for PaymentForm {
         // What the client owes on the chosen date, for the quick-fill buttons.
         let owed = self.owed(picked.unwrap_or(today));
         let later = self.later_payments(picked.unwrap_or(today));
+        let locked = self.split_locked(cx);
 
         let amount_err = match (&amount, &preview) {
+            _ if locked => Some(chosen_split_text().to_string()),
             (Err(e), _) if self.show_errors => Some(e.clone()),
             (_, Some(Err(PaymentError::Overpayment { payoff }))) => {
                 let payoff = money.format(*payoff);
@@ -1055,7 +1067,7 @@ impl Render for PaymentForm {
                 })
         });
 
-        let can_submit = matches!(preview, Some(Ok(_))) && fee.is_ok();
+        let can_submit = matches!(preview, Some(Ok(_))) && fee.is_ok() && !locked;
         let editing = self.editing.is_some();
         sheet::pinned(
             v_flex()

@@ -429,9 +429,13 @@ the data export).
 Loan references (V2 slice 4, the owner's picks R1–R6 and W1–W3,
 2026-12-05; replaces "worked out on the device, nothing stored" above):
 each client has a permanent number from 0100 and each loan its number for
-that client and a frozen reference, "PA-0128-03" (migration 13:
+that client and a frozen reference, "PA-0128-03" (migration 14:
 `clients.client_number`/`next_loan_number`, `loans.loan_number`/`ref`;
 the rule is `domain::references`, the web's `shared/references.ts`).
+It was 13 until 0.17.2's chosen splits (`payments.split_choice`) took 13
+on `main` and were merged in (2026-12-07); a file a pre-release build left
+at 13 with the references gets the split column and is recorded as 14
+(`repair_pre_release_v2` in `database/mod.rs`).
 Counters only go forward, so a deleted loan leaves a gap; a reference once
 given never changes, not even when the letters do (new loans only). A
 linked business takes its numbers from the cloud (`sync::replica`; its

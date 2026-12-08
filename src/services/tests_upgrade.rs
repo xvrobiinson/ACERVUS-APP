@@ -55,11 +55,15 @@ fn columns(conn: &Connection) -> BTreeMap<String, Vec<String>> {
 }
 
 /// Books as 0.16.2 leaves them: a copy from the cloud, with `queue`'s
-/// changes on top, in 0.16's schema (10).
-fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) {
+/// changes on top, in 0.16's schema (10). Returns their figures, read
+/// before the columns 0.16 lacks go (this version reads every payment
+/// with its chosen split and every loan reference, which 0.16's file has
+/// no columns for).
+fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) -> crate::domain::portfolio::Balances {
     let mut s = Store::open(path.to_path_buf()).unwrap();
     s.apply_cloud(&snap(book())).unwrap();
     queue(&mut s);
+    let figures = s.snapshot().unwrap().book.balances_on(today());
     // What 0.16.2's schema lacks.
     s.conn()
         .execute_batch(
@@ -69,10 +73,12 @@ fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) {
              ALTER TABLE clients DROP COLUMN next_loan_number;
              ALTER TABLE loans DROP COLUMN loan_number;
              ALTER TABLE loans DROP COLUMN \"ref\";
+             ALTER TABLE payments DROP COLUMN split_choice;
              DELETE FROM schema_migrations WHERE version > 10;",
         )
         .unwrap();
     assert_eq!(crate::database::schema_version(s.conn()).unwrap(), 10);
+    figures
 }
 
 #[test]
@@ -80,10 +86,7 @@ fn books_from_0_16_keep_every_record_and_queued_change() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("data").join("biz1.db");
     // Two changes waiting to be sent, one waiting behind them, one refused.
-    // The figures are read before 0.16's schema is put back: this version's
-    // snapshot reads the loan reference columns (schema 13).
-    let mut figures_before = None;
-    made_by_0_16(&path, |s| {
+    let figures_before = made_by_0_16(&path, |s| {
         let client =
             CloudChange::NewClient { input: ClientInput { full_name: "Nuevo".into(), ..Default::default() }, photo: PhotoChange::Keep };
         let payment = CloudChange::NewPayment {
@@ -108,9 +111,7 @@ fn books_from_0_16_keep_every_record_and_queued_change() {
         }
         let refused = s.outbox_waiting().unwrap().remove(2);
         s.outbox_finish(&refused, &Outcome::Refused(json!({ "code": "insufficient_cash", "available": 0 }))).unwrap();
-        figures_before = Some(s.snapshot().unwrap().book.balances_on(today()));
     });
-    let figures_before = figures_before.unwrap();
     let old = Connection::open(&path).unwrap();
     let before_columns = columns(&old);
     assert_eq!(before_columns["outbox"], ["id", "op_id", "kind", "args", "created_at", "refused_at", "error"], "the outbox as 0.16 has it");

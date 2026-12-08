@@ -80,7 +80,17 @@ pub fn describe(e: &Value, s: &Settings) -> String {
             );
         }
         "payment" | "plan" => {
-            let (amount, when) = (money("amount"), day("paidOn"));
+            let (amount, date) = (money("amount"), day("paidOn"));
+            // Windows 0.17.2: why a split chosen in the web app doesn't fit.
+            if e["code"] == "payment"
+                && let Some(why) = chosen_split_problem(&e["error"], s)
+            {
+                return tr!(
+                    "The payment of {amount} on {date} no longer fits: {why}",
+                    "El pago de {amount} del {date} ya no cuadra: {why}"
+                );
+            }
+            let when = date;
             return tr!(
                 "The payment of {amount} on {when} no longer fits the loan. Review the loan's payments.",
                 "El pago de {amount} del {when} ya no cuadra con el préstamo. Revisa los pagos del préstamo."
@@ -124,6 +134,35 @@ pub fn describe(e: &Value, s: &Settings) -> String {
         ),
     };
     text.to_string()
+}
+
+/// The engine's reason (`error` of a `payment` refusal) when it is about a
+/// split chosen in the web app; none for the reasons this version always knew.
+fn chosen_split_problem(error: &Value, s: &Settings) -> Option<String> {
+    use crate::domain::installments::Part;
+    use crate::domain::ledger::PaymentError;
+    let cents = |k: &str| error[k].as_i64().unwrap_or(0);
+    let e = match error["code"].as_str()? {
+        "split_mismatch" => PaymentError::SplitMismatch { allocated: cents("allocated"), amount: cents("amount") },
+        "exceeds_part" => {
+            let part = match error["part"].as_str()? {
+                "interest" => Part::Interest,
+                "principal" => Part::Principal,
+                _ => Part::Fee,
+            };
+            PaymentError::ExceedsPart { part, owed: cents("owed") }
+        }
+        "chosen_split_method" => PaymentError::ChosenSplitMethod,
+        "extra_too_large" => {
+            let most = s.money().format(cents("most"));
+            return Some(tr!(
+                "Extra to capital can take at most {most} on this date. To pay the loan off, use Automatic.",
+                "El abono a capital admite como máximo {most} en esta fecha. Para saldar el préstamo, usa Automático."
+            ));
+        }
+        _ => return None,
+    };
+    Some(crate::services::chosen_split_problem(&e, &s.money()))
 }
 
 /// A change the person's role doesn't allow.
@@ -198,6 +237,19 @@ fn invalid(e: &Value) -> String {
         "confirm_name" | "name" => t("Type the business name exactly as shown", "Escribe el nombre del negocio tal como aparece"),
         "logo" => t("Use a PNG, JPEG or WebP picture under 1 MB", "Usa una imagen PNG, JPEG o WebP de menos de 1 MB"),
         "collector_payment_waiting" => return waiting(e),
+        // Windows 0.17.2: splits chosen in the web app (Extra to capital, By hand).
+        "chosen_split" => crate::services::chosen_split_text(),
+        "choices_off" => t(
+            "This way of applying payments is turned off for now, so nothing changed.",
+            "Esta forma de aplicar pagos está desactivada por ahora, así que nada cambió.",
+        ),
+        "collector_auto" => {
+            t("Collectors record interest-only payments as Automatic", "Los cobradores registran los pagos de solo interés en automático")
+        }
+        "split_choice_mode" => t(
+            "A payment's chosen split can't be read. Nothing was sent; contact Acervus support.",
+            "No se puede leer el reparto elegido de un pago. No se envió nada; contacta al soporte de Acervus.",
+        ),
         "too_large" => match e["operation"].as_str() {
             // A Move or a restore that wouldn't fit in one cloud step.
             Some("move") => t(
@@ -325,6 +377,39 @@ mod tests {
         assert_eq!(large("undo"), restoring, "the undo right after a restore is part of it");
         assert_eq!(large("read"), restoring);
         assert_ne!(says(json!({ "code": "invalid", "reason": "too_large" })), check, "a value too large");
+    }
+
+    /// Windows 0.17.2: the cloud's refusals about splits chosen in the web app.
+    #[test]
+    fn payment_choices_have_their_own_sentences() {
+        let check = says(json!({ "code": "invalid" }));
+        let unknown = says(json!({ "code": "something_new" }));
+        let generic = says(json!({ "code": "payment", "amount": 17500, "paidOn": "2026-12-02" }));
+        let invalid = |reason: &str| says(json!({ "code": "invalid", "field": "instruction", "reason": reason }));
+        let payment =
+            |error: serde_json::Value| says(json!({ "code": "payment", "amount": 17500, "paidOn": "2026-12-02", "error": error }));
+        let texts = [
+            invalid("chosen_split"),
+            invalid("choices_off"),
+            invalid("collector_auto"),
+            says(json!({ "code": "invalid", "field": "payment", "reason": "split_choice_mode" })),
+            payment(json!({ "code": "split_mismatch", "allocated": 18000, "amount": 17500 })),
+            payment(json!({ "code": "exceeds_part", "part": "interest", "owed": 5625 })),
+            payment(json!({ "code": "extra_too_large", "most": 25000 })),
+            payment(json!({ "code": "chosen_split_method" })),
+        ];
+        for text in &texts {
+            assert!(text != &check && text != &unknown && text != &generic, "{text}");
+        }
+        let distinct: std::collections::HashSet<&String> = texts.iter().collect();
+        assert_eq!(distinct.len(), texts.len(), "{texts:#?}");
+        assert_eq!(texts[0], crate::services::chosen_split_text(), "the same words as this PC's own refusal");
+        assert!(texts[4].contains("180.00") && texts[4].contains("175.00"), "{}", texts[4]);
+        assert!(texts[5].contains("56.25") && texts[5].contains("interest"), "{}", texts[5]);
+        assert!(texts[6].contains("250.00"), "{}", texts[6]);
+        assert!(texts[7].contains("175.00"), "names the payment: {}", texts[7]);
+        // A payment refusal for any other reason keeps its sentence.
+        assert_eq!(payment(json!({ "code": "overpayment", "payoff": 100 })), generic);
     }
 
     #[test]

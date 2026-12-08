@@ -471,6 +471,11 @@ pub struct Payment {
     /// How it was paid; none on older payments.
     #[serde(default)]
     pub paid_with: Option<String>,
+    /// Set when its split was chosen in the web app ("extra_principal",
+    /// "by_hand"): kept as recorded, never worked out again. None on older
+    /// payments and older clouds.
+    #[serde(default)]
+    pub split_choice: Option<String>,
     /// Who recorded it (a user id), for the collections report.
     #[serde(default)]
     pub created_by: String,
@@ -561,6 +566,23 @@ mod tests {
         assert_eq!(p.paid_on.0, chrono::NaiveDate::from_ymd_opt(2026, 10, 1).unwrap());
         assert_eq!(p.targets.unwrap()[0], Target { seq: 1, amount: 300000 });
         assert_eq!(p.target_seq, None);
+    }
+
+    /// Windows 0.17.2: a split chosen in the web app is marked with
+    /// `splitChoice`; payments from older clouds have none.
+    #[test]
+    fn a_chosen_split_reads_and_older_payments_still_read() {
+        let mut v = json!({
+            "_id": "p20", "businessId": "b1", "loanId": "l5", "recordNo": 20.0, "paidOn": "2026-12-02", "amount": 17500.0,
+            "notes": "", "mode": "custom", "custom": { "principal": 10000.0, "interest": 7500.0, "fee": 0.0 }, "feeInput": 0.0,
+            "principal": 10000.0, "interest": 7500.0, "fee": 0.0, "applied": [], "splitChoice": "by_hand",
+            "recordedOffline": false, "createdAt": 1.0, "createdBy": "u", "updatedAt": 1.0, "version": 2.0
+        });
+        let p: Payment = serde_json::from_value(normalize(v.clone())).unwrap();
+        assert_eq!((p.mode.as_str(), p.split_choice.as_deref()), ("custom", Some("by_hand")));
+        v.as_object_mut().unwrap().remove("splitChoice");
+        let old: Payment = serde_json::from_value(normalize(v)).unwrap();
+        assert_eq!(old.split_choice, None);
     }
 
     #[test]

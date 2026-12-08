@@ -1,4 +1,5 @@
--- Acervus Finance schema v13 (V2 slice 4, owner picks R1–R6 and W1–W3):
+-- Acervus Finance schema v14 (V2 slice 4, owner picks R1–R6 and W1–W3;
+-- numbered 13 in pre-release builds, until 0.17.2 took 13 for the split choice):
 -- permanent loan references. A client's number ("0128") with its loan
 -- counter, and a loan's number for its client with its reference as text
 -- ("PA-0128-03"), stored once and never worked out again. Empty until the

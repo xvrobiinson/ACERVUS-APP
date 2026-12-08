@@ -47,6 +47,7 @@ use crate::domain::portfolio::{Account, Book, LoanBook, Shortfall};
 use crate::i18n::t;
 use crate::sync::change::{Change as CloudChange, Saved};
 use crate::sync::outbox::{self, Queued};
+pub(crate) use lending::chosen_split_problem;
 use picture::PhotoChange;
 use settings::Settings;
 
@@ -909,7 +910,9 @@ pub fn payments_before(snap: &Snapshot, loan_id: i64, editing: Option<i64>, on: 
 }
 
 /// How a payment would be split if recorded now, or, when `editing`, if
-/// that payment were changed. Later payments are split again on save.
+/// that payment were changed. Later payments are split again on save. A
+/// payment whose split was chosen in the web app shows that split while
+/// what it depends on is unchanged.
 pub fn preview_payment(
     snap: &Snapshot,
     loan_id: i64,
@@ -925,7 +928,24 @@ pub fn preview_payment(
         facts.status = ContractStatus::Active;
         facts.closed_on = None;
     }
-    Some(allocate(&facts, &payments_before(snap, loan_id, editing, on), amount, fee, on, today))
+    let split = editing.and_then(|id| snap.payment(id)).filter(|p| !split_locked(p, amount, fee, on)).and_then(Payment::chosen_split);
+    Some(allocate(&facts, &payments_before(snap, loan_id, editing, on), amount, fee, on, today, split))
+}
+
+/// Whether saving `amount`, `fee` and `on` would change what a split chosen
+/// in the web app depends on (the cloud keeps it only while they stay: its
+/// `keepsChoice`). Never for a payment without a choice.
+pub fn split_locked(p: &Payment, amount: Cents, fee: Cents, on: NaiveDate) -> bool {
+    p.split_choice.is_some() && (p.amount, p.fee, p.paid_on) != (amount, fee, on)
+}
+
+/// Said when a payment whose split was chosen in the web app would change
+/// here, and when the cloud refuses that change (`chosen_split`).
+pub fn chosen_split_text() -> &'static str {
+    t(
+        "This payment's split was chosen in the web app (Extra to capital or By hand). Change its amount, charge or date there.",
+        "El reparto de este pago se eligió en la app web (Abono a capital o Manual). Cambia allí su monto, cargo o fecha.",
+    )
 }
 
 /// An installment loan as it stands right before a payment dated `on` (or
@@ -984,6 +1004,8 @@ pub fn preview_installment_payment(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_chosen_splits;
 #[cfg(test)]
 mod tests_clients;
 #[cfg(test)]
