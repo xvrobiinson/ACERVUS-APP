@@ -26,17 +26,6 @@ date picker's hand-built toggle.
 Redesign (2026-10-30, approved): `StatCards` (replaced the old
 `StatStrip`) and boxed `ListRow`s on Overview.
 
-Switch-over (0.17.0, the owner approved 2026-11-29): the web app's look is
-the only look in every build. The rail and page tools (`app/frame.rs`), the
-`*_next` screens, the web palettes (`ui/theme/web.rs`, `Palette::light()`/
-`dark()`, `web_cards` true) and the sheet forms (`ui/forms/sheet.rs`); the
-`ACERVUS_LOOK=preview` switch is gone. The signed-out screens keep their V1
-look on the clean colors (`Palette::signed_out`, `web_cards` false). The
-Overview's Arrange editor still uses `render_overview`. The hero look, clean
-look header and Team column described below are history: the Team opens in
-the drawer at every size. Master Design Artifact:
-https://claude.ai/artifact/LMyTLBZKSCHwJeJgj68wcN.
-
 Hero look (2026-11-06, approved and rolled out; the web app's): no sidebar.
 Every screen has the hero header (`app/hero.rs`) over the fog picture
 (light) or the streaks (dark), `assets/hero/`: the section nav (Settings is
@@ -99,240 +88,14 @@ new messages on the bell.
 
 Brand (2026-11-07): the ring-and-dot mark everywhere (`kit::Logo`,
 `kit::paint_mark`, the web's `public/logo.svg` on its 512 grid); the app
-icon `assets/icons/acervus.ico` is made from that SVG and is also the setup
-program's icon. The installer is Option D (Visual Evolution P1-11,
-2026-12-06): "Acervus Finance Setup", a white wizard (`WizardBackColor`,
-Inno Setup 6.7 or newer, checked at compile time), opening on "Welcome to
-Acervus" / "Lending, organized."; its side area is light neutral (#F4F6F9)
-with the ring in Midnight and ACERVUS FINANCE under it, the pages between
-show the ring alone on white. `scripts/make-installer-art.ps1` draws them
-from `assets/logo.svg` (a copy of the web's `public/logo.svg`; copy it again
-when the mark changes). Next stays Windows' own button (a Midnight one needs
-a custom style file). VZ Labs stays the publisher in the version info and
-Windows › Apps only. The launch splash (Visual Evolution P1-4b,
-2026-12-06; replaced "Orbit") is the web's (`public/splash.js`, `#boot`):
-on the colour theme's Mist (`Palette::boot`) the ring draws, the dot lands
-and Acervus rolls up; a light sweeps the name if the app is still loading
-1.85 s in, "Still loading…" after 10 s; once ready (`ready_to_show`: the
-businesses' list has come and the books are on this PC or the cloud copy has
-arrived; never later than 20 s) the screen fades in while the logo flies to
-the rail's ring (`Motion::rail_mark`), else fades. Its timing is
-`kit::SplashPlan`, run each frame by `tick_splash`; with Windows' animation
-effects off it shows still and fades in 250 ms. The sign-in screen and the business welcome show one solid card
+icon `assets/icons/acervus.ico` is made from that SVG (the installer's own
+artwork stays VZ Labs'). The launch splash is "Orbit" over the hero's
+picture: the dot circles the ring and lands, the name rises, then the ring
+grows past the window's corners while the picture fades ("through the
+ring"). The sign-in screen and the business welcome show one solid card
 on a wash (below).
 
-Overview look (Visual Evolution P1-5, 2026-12-07, the owner's picks 1A 2A
-3A): the six figures have their lines again under the amount, as on the
-web (gain on what was invested, share of the portfolio, loans out,
-expenses, earned vs the period before, loans behind; `Caption`, arrows
-`ArrowUpRight`/`ArrowDownRight`); their names are dotted (`kit::NameTip`)
-with what each means on hover, no "i". Settings › Appearance has "Welcome
-card: Light / Colored", this PC's `welcome_colored` (off by default, not
-sent to the cloud): colored, the Overview's top card takes the theme's deep
-colour (`Palette::welcome_card`, `WelcomeCard`; its tools take those
-colours through `head_tools(h)`). The Overview's layout still stays on this
-PC; syncing it with the account waits until the web's `userPrefs.overview`
-is live.
-
-Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
-profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
-replaced the account menu) and the Team drawer (`app/team.rs`) are
-`kit::GlassDrawer`s: full height, the profile panel 560 wide from the rail,
-the Team drawer 470 from the right, in the drawers' glass
-(`Palette::glass`: the surface at 92%, since Windows can't blur behind it;
-the web is 76% with a blur), the inner edge fading into the page over 84px
-and the whole window faded towards the ground (62%) behind, rail included.
-The panel: who you are (Edit profile, Close); Sync with how the app is
-doing and each problem under it with its button (opens Settings › Data),
-Help, Change history (not collectors), Reports (those who may); Businesses; This app (Back up database for
-those who could before, Take the tour, Sign out with the version); a bar with
-New business (online), light/dark (this PC's, System stays in Appearance) and
-Settings. Change history has its own page since P1-8a (below). No
-soft light in the corner (GPUI has no radial gradient). Debug starts:
-`account`, `team-drawer-open`.
-
-Pickers (Visual Evolution P1-7a, 2026-12-07, the owner's picks 1A 2B): the
-web's item 6 rows. Record payment's loan and installment and New loan's
-client stay gpui-component `Select`s (search, keys, Escape closing only the
-list) whose choices draw on two lines (`kit::PickRow`; the wording is
-`ui::pick_rows`, the web's `src/lib/pick-rows.ts`): the name with the
-amount that pays it off, then the reference and its status in words (red
-late, amber due); "#3 · Dec 4" with what it owes; "Client #0104 · 2 open
-loans". The chosen one shows the same two lines in the field. One typed
-letter finds the names starting with it, more finds the name or the
-reference. A choice counts as typing (`Changed::ask_or`, the forms'
-`chose`). The loans stay A–Z by client (2B, not the web's overdue first).
-The collector menu lists No collector, you, then the others A–Z, each with
-their clients (`collector_people`, counted once per screen); the Clients
-filter lists the people in the same order.
-
-Sheets and saving (Visual Evolution P1-7b, 2026-12-07, the owner's picks
-3A–6A): the six money forms (client, loan, payment, capital, entry, adjust)
-confirm on their Save button: it turns into a check with "Saved" in the
-positive colour, or "Saved here" in the accent while the app is offline
-(`forms::saved_answer`, `kit::Saved`, `Button::saved`, `sheet::save_footer`),
-holds `Saved::pause` (about 1.2 s; the hold alone with reduced motion) and
-the form closes by itself (`sheet::hold_then`); the payment's Undo toast comes
-after. Saves here are instant, so there is no spinning phase. While it holds,
-the form takes no second save (the guard is in the loan's `submit_with`, so
-"Lend and add capital" too), no clicks or keys (`Changed::watch_held`, so
-nothing opens over it before `hold_then` closes the dialog on top), and
-Escape and Cancel wait (`dialogs::Held`, `Changed::ask_form`). If the window
-goes away during the hold, the save is kept and only its message and
-follow-ups are skipped. The payment's Undo takes its operation id at the
-save, not after the hold. The old centre "Payment saved" check (`SavedCheck`) is
-gone: the button says it. Every dialog rises in (`FadeSlide`, the receipt
-window too) over the window faded towards the page colour, as behind the
-drawers (the gpui theme's `overlay` is `Palette::glass().fade`; the
-Settings veil too); "grow from where you tapped" is a recorded Windows
-difference. The B3 dialogs (Drive key, Drive trash, Backup key) take the
-sheet look (`sheet::frame`, `sheet::tall` fields), words and behaviour
-unchanged. Small controls take clicks over a 44 × 44 area without changing
-how they look (the web's U8): `kit::interact::reach`, an invisible absolute
-layer that carries the click, tooltip and cursor (not negative margins: a
-row sized to its content counts such a child as nothing wide), and
-`Button::reach`/`Dropdown::reach` for icon-only buttons (the face keeps
-Enter and Space, the area takes the pointer). Used on the
-Overview calendar's arrows (now 12 apart, so their areas don't overlap), the
-interest-period button, and search, Team and the bell.
-
-Lists and screens (Visual Evolution P1-8a, 2026-12-07, the owner's picks
-1A 2A): Change history (`Route::History`, `ui/screens/history_next.rs`; the
-web's `history.tsx`) opens from the profile panel for everyone but
-collectors, on a cloud business. It reads the cloud's `data:changes` 40 at a
-time with Load more (the change log on this PC has no "who"), names records
-from the books on this PC by their cloud ids (`Store::cloud_ids`) and the
-team from `businesses:members`, and writes each change in plain words with
-`ui::history_text` (a port of the web's `history-text.ts`; the app's own late
-fee updates on a loan fold into one row). Created / Changed / Deleted, old →
-new, date · who, the reason. While the first page loads, `kit::Skeleton`
-rows show (only past 300 ms, then at least 400 ms: `SkeletonClock`); offline
-or unreachable, "The history needs a connection." (an unreachable read gets
-Try again); a refusal says so with Try again; none yet, "No changes yet.".
-Opened offline, it reads once the app is back online. The one-off empty and
-notice blocks are gone: `kit::Empty` (the web's `.empty`: a faded glyph, an
-optional title, the words, an optional action) and `kit::Banner` with the
-web's five tones (`BannerTone`: Offline, Warn, Error, Info, Ok; an icon,
-the words, an optional action) on every screen and form (`forms::error_banner`
-is a Banner), words and buttons unchanged. Debug starts: `history`,
-`history-demo` (made-up changes), `history-skeleton` (still loading),
-`history-offline` (the page with no answer from the cloud); the last three
-only in the isolated demo.
-Motion and small matches (P1-8b, the owner's picks 3A–6A): the + crossfades
-into a × (each turning a quarter, no blur: `fab::swap_icon`) and its choices
-come up out of the button, the nearest first, 30 ms apart (`motion::arrival`;
-GPUI can't scale a box, so they rise and fade without growing). When an
-Overview figure changes after it first showed, the new amount is uncovered
-from the left over 640 ms (`kit::Wipe`, the web's `.mask-wipe`: clipped twice
-for a soft edge; `CountUp::wipe` on the six, `GlassFigure` on the four); the
-first showing still counts up. When the unread messages rise, the bell swings
-0.8 s and its count pops (`Cloud::bell_rings`; never for the first list after
-launch or a business switch). All of these are still with reduced motion.
-Small matches: the Calendar page's arrows take the 44 px reach; an archived
-client's page says "Archived client."; deleting a client says only clients
-without loans can be deleted and the deletion stays in the history; the
-Spanish Money tabs are Entradas/Salidas and Portfolio says "rendimiento";
-To confirm, empty, says "No payments waiting for confirmation.".
-Sync and updates (P1-9a, the owner's picks 1A 3A 4A): only what is shown
-changed; sending, retrying and refusing stay as they were. A banner over
-every page says how sync stands (the web's `StatusBanner`,
-`sync_banner`/`banner_says` in `ui/screens/sync.rs`): offline (with what
-waits; a hairline, since its grey is the page's ground), "Syncing n
-change(s)…" with a turning icon (`Banner::spinning`) and View, "Up to date.
-Your changes reached the server." for 2 s once nothing waits and the cloud
-accepted one of them for this business (`SyncStatus::waiting`, offline ones
-included; `Cloud::accepted_here`, so a switch or Undo of an unsent change
-never says it), or changes to review with Review; nothing while all is well, before a business is chosen or
-when the version is too old (the profile panel says that). Settings › Data
-says when the copy last came ("Connected. Last sync …",
-`Cloud::synced_at`), lists "Needs your review" and "Waiting to sync" (each
-change with what it is and Pending, or Sending… while online), and Discard
-asks first (`ask_discard`). The update download lives in the app
-(`Updates::download`/`download_error`), so Settings › About shows the same
-bar and closing the update window loses nothing; only one runs. The app
-closes for the installer only while the update window is open, as before;
-closed, a form may hold unsaved work, so it says the installer is open and
-leaves closing to the person. The review banner says "need your review"
-without the web's "made offline": on Windows refused changes aren't only
-offline ones. Debug starts (isolated demo): `sync-offline`, `sync-sending`,
-`sync-review`, `sync-done` (made-up waiting changes, `Store::demo_outbox`)
-and `about-download`.
-Row markers (P1-9b, the owner's pick 2A): on a linked business, a client,
-payment or money entry the cloud's copy hasn't got yet (no `remote_ids` row:
-`replica::not_in_cloud`, `Store::not_in_cloud(entity)`, each screen asking
-for its own) shows an amber "Pending" on
-its row in Clients, Payments and Money (`pending_mark`; a click opens
-Settings › Data, not the row) and "Saved on this PC · not synced yet" in
-place of the contact on Clients, "not synced" after the other details on
-Payments and Money. It goes when the next copy from the cloud has it, not at
-the answer. Refused changes aren't replayed here, so their rows don't show:
-the banner and Settings › Data cover them. Books kept only on this PC never
-show it. Debug start (isolated demo): `sync-pending` (`Store::demo_as_replica`
-marks the demo's books as the cloud's copy, then a client, payment and
-expense are saved here, offline, with nothing in the outbox; the demo
-helpers refuse a database not marked synthetic). Money marks only its
-entries: a new payment shows Pending on Payments, not on Money.
-
-Quick look (Visual Evolution P1-10a, the owner's pick 1A; the web's
-`src/first-run.css`): the tour (`kit::Tour`) dims the page
-(`Palette::tour_dim`, navy at 55% in every theme) with a rounded hole around
-what a step explains, a soft glow and a 3px ring in `Palette::primary`
-(Ocean in Midnight), all drawn as paths since GPUI's shadows fill their
-box; a line draws from the card's nearest side to it (420 ms, the card
-marks itself as `tour-card` so the line knows where it is); the card sits
-beside the target on windows 700 wide or more, else under or over it
-(kept inside the window, so it may cover part of a very tall target). Each
-middle step shows its group as a chip ("Your numbers", "Doing things", "Finding things", "Your work", "After you collect", `TourStep::group`)
-and the steps as linked groups of dots (`kit::tour::chain`, the web's), with
-Skip tutorial in the actions row on the welcome, under the card on the middle
-steps and none on the last. Nothing behind takes clicks while it shows, but
-the page still scrolls under the dim; Escape skips it on the Overview when no
-settings popup or dialog is open. "Needs attention today" on the Overview is
-a target again (`today`). With reduced motion the line is drawn at once. Debug start:
-`tour-<n>` (the tour at step n).
-
-First sign-in (Visual Evolution P1-10b, the owner's picks 2A–5A; the web's
-`src/screens/setup-card.tsx`, `src/lib/first-run.ts`): while the setup waits
-(`setup_waits`: someone who may add capital and lend, so the Owner and
-Admins; online; a business with no loan, once its copy from the cloud has
-come, so a business just opened on this PC never flashes it), the tour opens on a new owner's
-welcome ("Welcome, {first}", the two parts linked, Set up your book marked
-Must do, "Skip to the setup"; `kit::TourWelcome`) and ends on "Now, set up
-your book" / "On to the setup" (`kit::TourFinish`). The old checklist in
-the Arrange editor is gone: the Overview shows "Set up your lending book"
-after the banners (`ui/screens/setup_card.rs`): Your money (capital) and
-Your first loan (client, loan), "n of 3 done", the next step lit with the
-primary button, done ones with a check, a dashed line through the numbers
-that fills to the next step (700 ms). Ending or skipping the tour, or once a
-start for someone who has seen it (1.4 s after the Overview opens), brings
-it forward as a must-do: the page dims around the card as the tour lights a
-step (`kit::spotlight_only`; only the card takes clicks, the page still
-scrolls), with "Do it later" (until the next start) and Escape. Its forms
-open over it. The first loan saved on that business while it showed brings
-"Your book is ready" once ("Go to my Overview", Escape; `setup_after`). The web shows the
-setup to Managers too; here they can't add capital, so they don't see it.
-Debug starts (isolated demo): `setup` (the card over the demo's books, the
-loan to do), `setup-must`, `setup-ready`; with `sync-pending+setup+tour-0`
-the welcome, `tour-7` the last card.
-
-Window sizes (Visual Evolution P1-12a, 2026-12-07, the owner's picks 1A–5A;
-measured by logical window size on a 100% screen, not on real 125–200%
-screens): under 660px of window height the rail keeps its sections and the
-profile face, Help and Settings stay in the profile panel
-(`frame::rail_has_foot`). Money's top row is the web's (`TopFit`): under 700
-of content, Cash on hand across the row and the two accounts side by side;
-amounts never wrap and shrink to fit. Sheet forms keep Cancel and Save in
-view: the fields scroll above the footer (`sheet::pinned(fields, footer,
-window)`, `fields_room`, sized for a sheet opened over another; the footer
-carries the `sheet-footer` debug selector). Every sheet form with a footer
-uses it except Delete my account and the Drive key's last step, left as they
-were (short). The Loans table shows Next and then Lent with Paid back only
-while the client's name keeps 160px (`loan_columns`). The six figures' lines
-wrap at their spaces only (GPUI also breaks after "(" and "+"); a Settings
-row puts its control under the words when they'd get less than 200px.
-
-Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2; its
-colors replaced by Midnight in P1-4a, end of this paragraph): the
+Signed-out look (V1, 2026-11-25, the owner's D51; ships as 0.16.2): the
 sign-in screen and the business welcome take the web sign-in's colors,
 `Palette::signed_out(dark)` (Deep Emerald on a sage wash, `Palette::wash`;
 mint in dark), the mark on a Deep Emerald tile (`Logo::colors`), soft
@@ -345,10 +108,6 @@ page after Google (`sync::google_page`, D48) has the same look in the app's
 light or dark: one self-contained page, a check that draws once (amber when
 it didn't finish), and every reply from the local port carries a CSP that
 loads nothing else (`auth::CSP`).
-Midnight since Visual Evolution P1-4a (2026-12-06): `Palette::signed_out` and
-the Google page take the web's `.auth` colors (navy #101D35 on the Mist,
-a two-colour wash here; #1E2F4A tile in dark), whatever colour theme the
-person picked; their buttons stay navy, not the app's Ocean.
 
 Clean look (2026-11-09, the owner's pick from a drawing; replaces the
 hero picture and glass): a plain grey page (#F2F2F0; #0E1012 in dark) with
@@ -372,8 +131,7 @@ at the end of `src/clean.css`, with its screens fading instead of sliding.
 Usability round (2026-11-10, the owner approved all 14 review items and a
 welcome tour; both apps): status words explain themselves (`DisplayStatus::hint`,
 a tooltip on the loan page, a line for defaulted or restructured loans); the
-six cards' names say what each means under the pointer (`six_hint`;
-a dotted underline, `kit::NameTip`, since Visual Evolution P1-5); the payment form
+six cards have an "i" with what each means (`six_hint`); the payment form
 starts with oldest first and says in plain words what the amount pays
 (`covers_line`), the other ways under "Apply it another way", the charge
 under "+ Add a charge"; the loan form says the loan in one sentence
@@ -398,8 +156,8 @@ and the photo (`StatusAvatar::photo`), from `account:profile`; Edit profile
 changes them. Icons are bundled one by one (`icon_assets!` in main.rs): a new
 `IconName` draws nothing until it is listed there. WhatsApp buttons show
 WhatsApp's own mark in its green (`ui::pictures::whatsapp`,
-`assets/whatsapp.svg`). Settings › Receipts and messages, under the receipt settings for the Owner
-and Admins (`ui/forms/wa_text.rs`): the business's own wording, `ReceiptText.wa` by
+`assets/whatsapp.svg`). Settings › WhatsApp messages (`SettingsPanel::WhatsApp`,
+`ui/forms/wa_text.rs`): the business's own wording, `ReceiptText.wa` by
 `WaMsg`, stored as `receipt_wa_*` with the receipt wording (every form that
 saves `ReceiptText` must keep `wa`). Cloud sync is a status band and a
 Google Drive card (`ui/screens/sync.rs`); the businesses list shows only
@@ -423,31 +181,8 @@ Loan numbers and count-up (2026-11-10, the owner's call; for the next
 update, both apps): a loan is named by its number among its client's loans
 (#01, #02…, `Snapshot::loan_no`, `number_loans`; the PWA's `numberLoans`),
 never the record number, which would tell a client how many loans the
-business has. The loan id stays the key everywhere else (routes, sync,
-the data export).
-
-Loan references (V2 slice 4, the owner's picks R1–R6 and W1–W3,
-2026-12-05; replaces "worked out on the device, nothing stored" above):
-each client has a permanent number from 0100 and each loan its number for
-that client and a frozen reference, "PA-0128-03" (migration 14:
-`clients.client_number`/`next_loan_number`, `loans.loan_number`/`ref`;
-the rule is `domain::references`, the web's `shared/references.ts`).
-It was 13 until 0.17.2's chosen splits (`payments.split_choice`) took 13
-on `main` and were merged in (2026-12-07); a file a pre-release build left
-at 13 with the references gets the split column and is recorded as 14
-(`repair_pre_release_v2` in `database/mod.rs`).
-Counters only go forward, so a deleted loan leaves a gap; a reference once
-given never changes, not even when the letters do (new loans only). A
-linked business takes its numbers from the cloud (`sync::replica`; its
-letters are app setting `ref_prefix`, and it has no counter here). Books
-kept only on this PC number themselves (`services::numbering`): in the
-transaction that saves the client or loan, and once for older books when
-they open or are restored (oldest first, so each loan keeps its "#02").
-Their counter is app setting `next_client_number`; their letters are
-`ref_prefix` if set, else from the business name. Moving them to the cloud
-sends the numbers and `numbering` (`sync::import`; numbers the cloud would
-refuse are left for it to give). No MIN_DESKTOP_VERSION raise: older
-builds ignore the new fields. The figures on the
+business has. Worked out on the device, nothing stored; the loan id stays
+the key everywhere else (routes, sync, the data export). The figures on the
 client and loan pages, Portfolio, and the Loans and Payments headers count
 up like the Overview's (`Stat::counting_money`, `CountUp`).
 
@@ -477,13 +212,7 @@ see only the Owner, Admins and Managers), ordered and worded by
 is in front, `team:leave` when it goes to the back. Edit profile has the
 phone teams see (Copy number, WhatsApp) and "Show my team when I'm online".
 The web's twin is src/ui/team.tsx. Debug starts: `team` (made-up people),
-`team-open`, `team-drawer`, `team-drawer-open`; `confirm-demo` (Payments › To
-confirm with made-up collected payments; with `+settings-team`, Settings ›
-Team with made-up people; both only in the isolated demo); `collector-demo` and
-`accountant-demo` (the same payments as that role gets them, on the Overview;
-add `+confirm-tab` for Payments › To confirm); `scroll-end` (the page scrolled to
-its end). To confirm is for everyone on a
-cloud business; only those who may confirm get Confirm, Reject, Confirm all.
+`team-open`, `team-sheet`.
 
 Platform administrators (roadmap 46, the owner approved all six decisions
 2026-11-11: https://claude.ai/artifact/6vSuRTf7kHk6C6cPiLX33Q): VZ Labs'
@@ -514,12 +243,7 @@ Kit contents: `Button` (Primary, Secondary, Ghost, Danger, DangerGhost;
 Mini/Small/Medium; `.loading`, `.selected`, `.suffix`, `.prefix` for a mark
 in its own colors, `.wide` for a full-width button, `.rest_ink` for a
 button's ink at rest on a picture or a card; approved 2026-10-30;
-`.palette` for the signed-out screens' colors, 2026-11-25; `.saved` with
-`Saved` for a form's check, `.reach` for a 44 × 44 area, P1-7b),
-`Banner` (a notice in a `BannerTone`, `.icon`, `.glyph`, `.action`), `Empty`
-(an empty list's glyph and words, `.title`, `.action`), `Skeleton` +
-`SkeletonClock` (rows while a cloud page loads, P1-8a), `Wipe` (a changed
-amount uncovered from the left, P1-8b), `Banner::spinning` (P1-9a),
+`.palette` for the signed-out screens' colors, 2026-11-25),
 `Card` (+ `face` for its shaded fill), `Stat` (`.chip`), `GlassFigure`
 (the hero's figures: `.big`, `.row` with a `FigureTone`, `.action`,
 `.body` for other content, `.compact` for the six small cards), `Badge`
@@ -528,15 +252,12 @@ corner), `Logo` (the mark, `.edge` on dark backgrounds, `.colors` for
 another tile and ink),
 `StatCards` (`.lifting` lifts cards under the pointer, `.keys`, `.frame`,
 `.glide`), `ListRow` (`.muted`, `.boxed`, `.rise(i)`, `.fresh`), `Chip`
-(`.spinning`, `.done`), `CountUp`, `GlassDrawer` (a full-height panel from one side in the
-drawers' glass, the window faded behind; `DrawerSide`), `NameTip` (a name with a dotted underline that explains
-itself on hover), `Glide` (slides a block to its new place
-while armed), `Splash` (the launch splash, also after signing
+(`.spinning`, `.done`), `CountUp`, `Glide` (slides a block to its new place
+while armed), `SavedCheck`, `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
 it takes no clicks, so it never blocks a button), `kit::motion` (rise, shake, pop, swing), `Segmented` (`Segmented::pick`, cells
 fit their labels), `Dropdown` + `DropdownItem` (`.danger`, `.disabled`,
-`.hint`), `Overlay`, `PickRow` (a picker's choice on two lines,
-`PickTone`), `SortHeader` + `Sort` (sortable column header, `.right`
+`.hint`), `Overlay`, `SortHeader` + `Sort` (sortable column header, `.right`
 for number columns; used on Clients and Loans, approved 2026-10-27), and
 `kit::interact` (hover state, color mixing) for custom elements that need
 the same springs. Searching and sorting rules live in `ui::lists`.
@@ -583,18 +304,6 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   After changing receipt CSS, measure again so the "continues on the next
   page" note matches the real page count. The loan receipt's note uses
   `LOAN_TEXT_PT` and friends, measured the same way with long custom wording.
-  A receipt opens in the receipt window (V2 slice 3, `app/receipt_window.rs`):
-  its facts, this PC's paper, WhatsApp (payment receipts), Save PDF (headless
-  Edge prints a Letter page, `services/edge_pdf.rs`; the print window when Edge
-  fails) and Print (the browser's print window); nothing prints by itself.
-- The privacy screen (V2 slice 5, `app/privacy.rs`) covers the whole window,
-  popups included, after the minutes without use this PC chose (Settings ›
-  Privacy, 2 by default, Off) and when the window is minimized; not when it
-  only loses focus. Keys are watched with `cx.intercept_keystrokes` (they
-  reach dialogs without passing through the app's tree), and the cover takes
-  the keyboard while it shows: GPUI still hands a stopped key to the first
-  capture listener on the focus path, which would mark an open form as typed
-  in. Its `deferred` priority, 1000, keeps it above popups (100).
 - Form tests run in a GPUI test window (`#[gpui::test]`, dev-dependency
   `gpui-pre` with `test-support`). In a test module that does `use super::*`
   over the kit's glob import, add `use core::prelude::v1::test;` and
@@ -613,8 +322,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
-  `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
-  that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the account menu open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-receipt-look`,
+  `settings-receipt-parts`). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the
   app isn't the foreground window they land in the user's other programs.

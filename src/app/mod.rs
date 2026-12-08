@@ -4,29 +4,19 @@
 mod account;
 mod brand;
 mod cloud;
-mod demo;
 mod derived;
-pub(crate) use demo::active as demo_active;
-pub use demo::guard_before_open as demo_guard_before_open;
 mod dialogs;
-pub(crate) use dialogs::{ConfirmAct, open_confirm};
 mod drive;
 pub use drive::sweep_drive_temp;
 mod drive_old;
 mod drive_plain;
 pub(crate) mod drive_restore;
 pub use drive_restore::{forget_restore_copies, sweep_restore_temp};
-mod frame;
-pub(crate) use frame::TOOLS_ROOM;
-
-pub(crate) use hero::{greeting, short_day};
 mod hero;
 pub(crate) mod links;
 pub(crate) mod motion;
 mod prefs;
-mod privacy;
 mod profile;
-mod receipt_window;
 pub(crate) use profile::initials_of;
 mod search;
 pub(crate) mod support;
@@ -112,11 +102,7 @@ pub enum Route {
     /// What falls due when (2026-11-10).
     Calendar,
     Analytics,
-    /// The Money page (WD-4).
-    Money,
     Settings,
-    /// Change history, read from the cloud (Visual Evolution P1-8a).
-    History,
 }
 
 impl Route {
@@ -154,12 +140,6 @@ pub struct VzApp {
     refreshed_on: NaiveDate,
     /// A Windows file window this app opened and is waiting on, if any.
     pub(crate) file_dialog: Option<&'static str>,
-    /// Save PDF is making a receipt's PDF (V2 slice 3).
-    pub(crate) receipt_pdf_busy: bool,
-    /// The folder the last receipt PDF went to, while the app runs.
-    pub(crate) receipt_pdf_dir: Option<std::path::PathBuf>,
-    /// The privacy screen's cover and last use (V2 slice 5).
-    pub(crate) privacy: Rc<privacy::Privacy>,
     /// Disk facts shown in Settings (backups, folder checks).
     pub(crate) settings_facts: Option<crate::ui::screens::settings::SettingsFacts>,
     /// The Settings category open in a popup, if any.
@@ -170,8 +150,6 @@ pub struct VzApp {
     pub(crate) team_view: Option<Entity<crate::ui::screens::team::TeamView>>,
     /// The Team section (roadmap 58): the open row, teammates' photos.
     pub(crate) crew: team::Crew,
-    /// Change history's pages from the cloud.
-    pub(crate) changes: crate::ui::screens::history_next::ChangesPage,
     /// Whether Acervus support may see the books (Settings › Business, the Owner).
     pub(crate) support: support::Support,
     pub(crate) route: Route,
@@ -181,9 +159,6 @@ pub struct VzApp {
     /// The top bar's search box, and whether it is open (`app/search.rs`).
     pub(crate) global_search: Entity<InputState>,
     pub(crate) search_open: bool,
-    /// The search result Enter opens (the arrows move it), and the words it
-    /// was picked for: new words go back to the first.
-    pub(crate) search_at: (String, usize),
     pub(crate) payment_search: Entity<InputState>,
     pub(crate) currency_select: Entity<SelectState<Vec<Choice>>>,
     pub(crate) receipt_name_input: Entity<InputState>,
@@ -192,6 +167,7 @@ pub struct VzApp {
     pub(crate) loan_search: Entity<InputState>,
     /// Column and direction the Clients and Loans tables are sorted by.
     pub(crate) client_sort: crate::ui::kit::Sort<crate::ui::screens::clients::ClientColumn>,
+    pub(crate) loan_sort: crate::ui::kit::Sort<crate::ui::screens::loans::LoanColumn>,
     pub(crate) loan_filter: LoanFilter,
     /// The calendar's month or week, the day it shows, and the day picked
     /// (None: today).
@@ -208,6 +184,7 @@ pub struct VzApp {
     /// A loan's schedule list (scrolled to its first late row by a card).
     pub(crate) schedule_scroll: ScrollHandle,
     pub(crate) chart_hover: Option<usize>,
+    pub(crate) analytics_hover: Option<usize>,
     pub(crate) load_error: Option<String>,
     /// The business logo, decoded once per upload.
     pub(crate) logo: Option<Arc<Image>>,
@@ -226,10 +203,8 @@ pub struct VzApp {
     derived: derived::Derived,
     /// The Overview is being arranged (Customize).
     pub(crate) customizing: bool,
-    /// The profile panel is open (the face at the rail's foot).
+    /// The account menu (top right) is open.
     pub(crate) account_open: bool,
-    /// The profile panel's focus while it is open (Escape closes it).
-    pub(crate) account_focus: Option<FocusHandle>,
     /// The welcome tour's step while it runs (`app/tour.rs`), whether it was
     /// offered this session, where its targets were drawn, and whether the
     /// account's preferences have answered (so the offer knows).
@@ -240,42 +215,20 @@ pub struct VzApp {
     /// The tour's last move was Back.
     pub(crate) tour_back: bool,
     pub(crate) tour_offered: bool,
-    /// The step shown last and since when, so its line draws in.
-    pub(crate) tour_shown: Option<(usize, std::time::Instant)>,
-    /// The setup card (Visual Evolution P1-10b, `ui/screens/setup_card.rs`):
-    /// brought forward as a must-do; "Do it later" chosen this start; brought
-    /// forward once this start already; the business it showed on (for "Your
-    /// book is ready"); the ready card showing; the step its line last filled
-    /// to and since when; and the isolated demo's stand-in (debug starts).
-    pub(crate) setup_must: bool,
-    pub(crate) setup_later: bool,
-    pub(crate) setup_focused: bool,
-    pub(crate) setup_was: Option<String>,
-    pub(crate) setup_ready: bool,
-    pub(crate) setup_fill: Option<(usize, std::time::Instant)>,
-    pub(crate) setup_demo: bool,
     /// The signed-in person's name and photo (`app/profile.rs`).
     pub(crate) profile: profile::Profile,
     pub(crate) tour_targets: crate::ui::kit::TourTargets,
     pub(crate) prefs_known: bool,
-    /// Where the colour theme stands with the account (`app/prefs.rs`).
-    pub(crate) palette_sync: prefs::PaletteSync,
-    /// The Midnight note, decided on the Overview's first view (None until then).
-    pub(crate) midnight_note_due: Option<bool>,
     /// The business switcher under the sidebar's business name is open.
     pub(crate) brand_open: bool,
     /// Debug start screens only: the "+" button starts open.
     pub(crate) add_open_at_start: bool,
-    /// Debug start screens only: Payments opens on To confirm.
-    pub(crate) show_confirm_tab: bool,
     /// Messages showing at the bottom of the window.
     toasts: Rc<RefCell<Toasts>>,
     /// The last try at the daily copy in the backups folder.
     local_backup_tried: Option<std::time::Instant>,
     /// A newer version, once the Acervus site says so.
     pub(crate) updates: update::Updates,
-    /// The title bar's color and dark mode last asked of Windows (V-1).
-    pub(crate) title_tint: Option<(u32, bool)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -298,7 +251,7 @@ fn logo_image(snap: &Snapshot, current: Option<Arc<Image>>) -> Option<Arc<Image>
 }
 
 fn currency_choices() -> Vec<Choice> {
-    CURRENCIES.iter().enumerate().map(|(i, c)| Choice::new(i as i64, format!("{} · {}", c.code, c.name()))).collect()
+    CURRENCIES.iter().enumerate().map(|(i, c)| Choice { id: i as i64, title: format!("{} · {}", c.code, c.name()).into() }).collect()
 }
 
 impl VzApp {
@@ -379,13 +332,6 @@ impl VzApp {
         let logo = logo_image(&snap, None);
         let local_path = store.path().to_path_buf();
         let sign_in = cloud::SignIn::new(window, cx);
-        // Auto follows Windows' light or dark as it changes.
-        subs.push(cx.observe_window_appearance(window, |this, _, cx| {
-            if this.settings().theme == crate::services::settings::ThemePref::System {
-                this.apply_theme(cx);
-                cx.notify();
-            }
-        }));
         subs.push(cx.subscribe_in(&sign_in.email, window, |this, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.send_sign_in_code(window, cx);
@@ -407,9 +353,6 @@ impl VzApp {
             today,
             refreshed_on: today,
             file_dialog: None,
-            receipt_pdf_busy: false,
-            receipt_pdf_dir: None,
-            privacy: privacy::Privacy::new(focus.clone(), cx),
             settings_facts: None,
             settings_panel: None,
             settings_page: None,
@@ -419,7 +362,6 @@ impl VzApp {
             client_search,
             global_search,
             search_open: false,
-            search_at: (String::new(), 0),
             payment_search,
             currency_select,
             receipt_name_input,
@@ -427,6 +369,7 @@ impl VzApp {
             company_phone_input,
             loan_search,
             client_sort: Default::default(),
+            loan_sort: Default::default(),
             loan_filter: LoanFilter::default(),
             calendar_view: Default::default(),
             calendar_anchor: None,
@@ -437,9 +380,9 @@ impl VzApp {
             schedule_scroll: ScrollHandle::new(),
             team_view: None,
             crew: Default::default(),
-            changes: Default::default(),
             support: Default::default(),
             chart_hover: None,
+            analytics_hover: None,
             load_error,
             logo,
             shown_photo: None,
@@ -450,41 +393,23 @@ impl VzApp {
             derived: Default::default(),
             customizing: false,
             account_open: false,
-            account_focus: None,
             tour_at: None,
             tour_settle: 0,
             tour_back: false,
             tour_offered: false,
-            tour_shown: None,
-            setup_must: false,
-            setup_later: false,
-            setup_focused: false,
-            setup_was: None,
-            setup_ready: false,
-            setup_fill: None,
-            setup_demo: false,
             profile: Default::default(),
             tour_targets: Default::default(),
             prefs_known: false,
-            palette_sync: Default::default(),
-            midnight_note_due: None,
             brand_open: false,
             add_open_at_start: false,
-            show_confirm_tab: false,
             toasts: Default::default(),
             local_backup_tried: None,
             updates: Default::default(),
-            title_tint: None,
             _subscriptions: subs,
         };
         app.apply_language(window, cx);
-        // Debug demo start (ACERVUS_START=demo): decided here, before any stored
-        // sign-in is read; it never reaches resume_cloud.
         // Tests never use the sign-in saved on this PC: it is a real account.
-        if demo::active() {
-            demo::start(&mut app, window, cx);
-        } else if !cfg!(test) {
-            demo::guard_old_recipe();
+        if !cfg!(test) {
             app.resume_cloud(window, cx);
         }
         // The app needs an account. Tests go without, and so do debug builds
@@ -495,10 +420,10 @@ impl VzApp {
             app.sign_in.email.update(cx, |s, cx| s.focus(window, cx));
         }
         // The launch splash, except in tests, for screenshots of a screen
-        // opened at launch, and before signing in (it plays once signed
-        // in). With Windows' animation effects off it is a short fade.
+        // opened at launch, when Windows' animation effects are off, and
+        // before signing in (it plays once signed in).
         let opens_a_screen = cfg!(debug_assertions) && std::env::var_os("ACERVUS_START").is_some();
-        if !cfg!(test) && !opens_a_screen && !app.sign_in.open {
+        if !cfg!(test) && !opens_a_screen && !cx.reduce_motion() && !app.sign_in.open {
             app.play_splash(cx);
         }
         // Debug builds only: ACERVUS_START opens a screen or dialog at
@@ -522,33 +447,7 @@ impl VzApp {
                         "new-loan" => app.open_loan_form(None, window, cx),
                         "new-payment" => app.open_payment_form(None, window, cx),
                         "new-income" => app.open_entry_form(EntryKind::Income, None, window, cx),
-                        // The other money forms, for click-free captures.
-                        "new-client" => app.open_client_form(None, window, cx),
-                        "new-capital" => app.open_capital_form(crate::domain::portfolio::CapitalKind::Contribution, window, cx),
-                        "withdraw" => app.open_capital_form(crate::domain::portfolio::CapitalKind::Withdrawal, window, cx),
-                        "move-money" => app.open_entry_form(EntryKind::Transfer, None, window, cx),
-                        "adjust" => app.open_adjust_form(window, cx),
-                        // The small windows, for click-free captures.
-                        "reason-delete-loan" => app.open_reason_form(crate::ui::forms::reason::ReasonKind::DeleteLoan(1), window, cx),
-                        "reason-defaulted" => app.open_reason_form(crate::ui::forms::reason::ReasonKind::MarkDefaulted(1), window, cx),
-                        "profile" => app.open_profile(window, cx),
-                        "filter-payments" => {
-                            app.navigate(Route::Payments, window, cx);
-                            app.open_filter(crate::ui::forms::filter::FilterPage::Payments, window, cx);
-                        }
-                        "reset" => app.open_reset_form(window, cx),
-                        "business-details" => app.open_business_details(window, cx),
-                        "delete-account" => app.open_delete_account(window, cx),
-                        "new-business" => app.open_new_business(window, cx),
-                        "archive-client" => app.confirm_archive(1, window, cx),
-                        "wording" => {
-                            app.open_receipt_text_form(window, cx);
-                        }
-                        // The question before putting back the built-in wording.
-                        "wording-restore" => {
-                            let form = app.open_receipt_text_form(window, cx);
-                            form.update(cx, |f, cx| f.restore_defaults(window, cx));
-                        }
+                        "wording" => app.open_receipt_text_form(window, cx),
                         "sign-in" | "sign-up" => {
                             app.sign_in.open = true;
                             app.sign_in.required = true;
@@ -556,68 +455,27 @@ impl VzApp {
                         }
                         "payments" => app.navigate(Route::Payments, window, cx),
                         "calendar" => app.navigate(Route::Calendar, window, cx),
-                        "history" => app.open_history(window, cx),
-                        "money" => app.navigate(Route::Money, window, cx),
                         "tour" => app.start_tour(window, cx),
-                        // The setup card over the demo's books (P1-10b; the
-                        // loan step stays to do), brought forward, or "Your
-                        // book is ready"; only in the isolated demo.
-                        "setup" if demo::active() => app.setup_demo = true,
-                        "setup-must" if demo::active() => {
-                            app.setup_demo = true;
-                            app.bring_setup_forward();
-                        }
-                        "setup-ready" if demo::active() => app.setup_ready = true,
-                        // The quick look at one step (P1-10a captures).
-                        s if s.strip_prefix("tour-").is_some_and(|n| n.parse::<usize>().is_ok()) => {
-                            app.start_tour(window, cx);
-                            app.tour_at = s.strip_prefix("tour-").and_then(|n| n.parse().ok());
-                        }
                         "help" => app.open_help(window, cx),
                         // The Team section with made-up people (2026-11-11).
                         "team" => app.crew.demo = Some(team::demo_team()),
-                        // The same with a collector's row open.
-                        "team-open" => {
+                        // The same with a collector's row open; "team-sheet": in its window.
+                        "team-open" | "team-sheet" => {
                             app.crew.demo = Some(team::demo_team());
                             app.crew.open = Some("demo-ana".into());
-                        }
-                        // The native Team drawer (V-2), closed rows or Ana's open.
-                        "team-drawer" | "team-drawer-open" => {
-                            app.crew.demo = Some(team::demo_team());
-                            if start == "team-drawer-open" {
-                                app.crew.open = Some("demo-ana".into());
+                            if start == "team-sheet" {
+                                app.open_team(window, cx);
                             }
-                            app.open_team_drawer(window, cx);
                         }
                         "wa-text" => app.open_wa_text_form(window, cx),
-                        "settings-business"
-                        | "settings-formats"
-                        | "settings-data"
-                        | "settings-account"
-                        | "settings-receipt-look"
-                        | "settings-receipt-parts"
-                        | "settings-lending"
-                        | "settings-whatsapp"
-                        | "settings-appearance"
-                        | "settings-language"
-                        | "settings-about"
-                        | "settings-privacy"
-                        | "settings-keyboard" => {
+                        "settings-business" | "settings-formats" | "settings-data" | "settings-receipt-look" | "settings-receipt-parts" => {
                             use crate::ui::screens::settings::{SettingsPage, SettingsPanel};
                             app.navigate(Route::Settings, window, cx);
                             let (panel, page) = match start {
                                 "settings-business" => (SettingsPanel::Business, None),
                                 "settings-formats" => (SettingsPanel::Formats, None),
                                 "settings-data" => (SettingsPanel::Data, None),
-                                "settings-account" => (SettingsPanel::Account, None),
                                 "settings-receipt-look" => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptLook)),
-                                "settings-lending" => (SettingsPanel::Lending, None),
-                                "settings-whatsapp" => (SettingsPanel::Receipts, None),
-                                "settings-appearance" => (SettingsPanel::Appearance, None),
-                                "settings-language" => (SettingsPanel::Language, None),
-                                "settings-about" => (SettingsPanel::About, None),
-                                "settings-privacy" => (SettingsPanel::Privacy, None),
-                                "settings-keyboard" => (SettingsPanel::Keyboard, None),
                                 _ => (SettingsPanel::Receipts, Some(SettingsPage::ReceiptParts)),
                             };
                             app.settings_panel = Some(panel);
@@ -626,7 +484,7 @@ impl VzApp {
                         "customize" => app.customizing = true,
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
-                        "account" => app.open_account(window, cx),
+                        "account" => app.account_open = true,
                         "brand" => app.brand_open = true,
                         "add" => app.add_open_at_start = true,
                         // The business welcome: no business yet with one invitation,
@@ -634,9 +492,7 @@ impl VzApp {
                         // The offer to move the books on this PC (the demo database).
                         "move-books" => app.open_move_books(window, cx),
                         "welcome" | "choose" | "switcher" | "drive" | "drive-key" | "drive-enter" | "drive-trash" | "drive-trash-old"
-                        | "restore" | "restore-key" | "update" | "bell-demo" | "bell-empty" | "confirm-demo" | "collector-demo"
-                        | "accountant-demo" | "history-demo" | "history-skeleton" | "history-offline" | "sync-offline" | "sync-sending"
-                        | "sync-review" | "sync-done" | "about-download" | "sync-pending" => {
+                        | "restore" | "restore-key" | "update" => {
                             use crate::sync::wire::{Membership, Role};
                             let business = |id: &str, name: &str, role| Membership {
                                 business_id: id.into(),
@@ -647,14 +503,14 @@ impl VzApp {
                             let (list, invites) = if start == "welcome" {
                                 let invite = cloud::PendingInvite {
                                     invite_id: "i1".into(),
-                                    business_name: "Préstamos Aurora".into(),
+                                    business_name: "Préstamos Valdez".into(),
                                     role: Role::Collector,
                                 };
                                 (vec![], vec![invite])
                             } else {
                                 (
                                     vec![
-                                        business("b1", "Préstamos Aurora", Role::Admin),
+                                        business("b1", "Préstamos Valdez", Role::Admin),
                                         business("b2", "Cobros del Este", Role::Collector),
                                     ],
                                     vec![],
@@ -662,7 +518,7 @@ impl VzApp {
                             };
                             app.demo_gate(list, invites, window, cx);
                             // The demo database stands in for the first business.
-                            if start != "welcome" && start != "choose" {
+                            if start == "switcher" || start.starts_with("drive") || start.starts_with("restore") || start == "update" {
                                 if let Some(c) = &mut app.cloud {
                                     c.linked = Some("b1".into());
                                 }
@@ -684,7 +540,7 @@ impl VzApp {
                                         _ if start == "drive-replace" => enter(Source::Replace),
                                         _ => enter(Source::Drive),
                                     };
-                                    app.open_drive_key("b1".into(), "Préstamos Aurora".into(), start, window, cx);
+                                    app.open_drive_key("b1".into(), "Préstamos Valdez".into(), start, window, cx);
                                 }
                                 // Restoring the demo database over itself (give it a
                                 // sync_state row for business b1 first).
@@ -737,84 +593,7 @@ impl VzApp {
                                     });
                                     app.open_update(window, cx);
                                 }
-                                // The sync banner's states and Settings › About
-                                // downloading (P1-9a), with made-up changes
-                                // waiting in the isolated demo's own books.
-                                if start == "sync-pending" && demo::active() {
-                                    let loans: Vec<i64> = app.snap.loans.iter().map(|l| l.id).collect();
-                                    demo_pending(&mut app.store, &loans, app.today);
-                                    app.reload(cx);
-                                    // Saved offline: nothing waits in the demo's outbox.
-                                    if let Some(c) = &mut app.cloud {
-                                        c.online = false;
-                                    }
-                                }
-                                if start.starts_with("sync-") && start != "sync-pending" && demo::active() {
-                                    demo_waiting(&mut app.store, start == "sync-review");
-                                    if let Some(c) = &mut app.cloud {
-                                        c.online = start != "sync-offline";
-                                    }
-                                }
-                                if start == "sync-done" && demo::active() {
-                                    let _ = app.store.demo_outbox(Vec::new(), false);
-                                    // Held long enough to be seen.
-                                    app.motion.up_to_date_until = Some(std::time::Instant::now() + Duration::from_secs(120));
-                                }
-                                if start == "about-download" {
-                                    app.updates.available = Some(crate::sync::update::Release {
-                                        version: "0.18.0".into(),
-                                        sha256: None,
-                                        notes_en: Vec::new(),
-                                        notes_es: Vec::new(),
-                                    });
-                                    app.updates.download = Some(Some(0.42));
-                                    app.navigate(Route::Settings, window, cx);
-                                    app.settings_panel = Some(crate::ui::screens::settings::SettingsPanel::About);
-                                }
-                                // The bell's window with made-up messages (or none).
-                                if start == "bell-demo" {
-                                    if let Some(c) = &mut app.cloud {
-                                        c.messages = demo_messages();
-                                    }
-                                    app.open_messages(window, cx);
-                                }
-                                if start == "bell-empty" {
-                                    app.open_messages(window, cx);
-                                }
-                                // Made-up collected payments, seen as the office
-                                // (on Payments › To confirm), a collector or an
-                                // accountant (on the Overview; add +confirm-tab).
-                                let seen_as = match start {
-                                    "confirm-demo" => Some(Role::Admin),
-                                    "collector-demo" => Some(Role::Collector),
-                                    "accountant-demo" => Some(Role::Accountant),
-                                    "history-demo" | "history-skeleton" | "history-offline" => Some(Role::Admin),
-                                    _ => None,
-                                };
-                                if let Some(role) = seen_as.filter(|_| demo::active()) {
-                                    if let Some(c) = &mut app.cloud {
-                                        c.show_demo_copy(demo_confirm_snapshot(role));
-                                    }
-                                    if start == "confirm-demo" {
-                                        app.show_confirm_tab = true;
-                                        app.navigate(Route::Payments, window, cx);
-                                    }
-                                    if matches!(start, "history-demo" | "history-skeleton") {
-                                        app.open_history_demo(start == "history-skeleton", window, cx);
-                                    }
-                                    // The page as it is offline.
-                                    if start == "history-offline" {
-                                        app.open_history(window, cx);
-                                    }
-                                }
                             }
-                        }
-                        // The page scrolled to its end (the blocks under the fold).
-                        "scroll-end" => app.page_scroll.set_offset(point(px(0.), px(-4000.))),
-                        // Payments opened on To confirm.
-                        "confirm-tab" => {
-                            app.show_confirm_tab = true;
-                            app.navigate(Route::Payments, window, cx);
                         }
                         // A form with a message and an error over it.
                         "toasts" => {
@@ -833,30 +612,6 @@ impl VzApp {
                                 let _ = this.update_in(cx, |app, window, cx| app.open_messages(window, cx));
                             })
                             .detach(),
-                        // The Calendar on its week, or with a day picked ("calendar-day-2026-11-20").
-                        "calendar-week" => {
-                            app.navigate(Route::Calendar, window, cx);
-                            app.calendar_view = crate::ui::screens::calendar::CalendarView::Week;
-                        }
-                        s if s.starts_with("calendar-day-") => {
-                            if let Ok(d) = chrono::NaiveDate::parse_from_str(&s[13..], "%Y-%m-%d") {
-                                app.navigate(Route::Calendar, window, cx);
-                                app.calendar_anchor = Some(d);
-                                app.calendar_picked = Some(d);
-                            }
-                        }
-                        // The receipt window on a payment ("receipt-5") or a
-                        // loan ("loan-receipt-2"), V2 slice 3.
-                        s if s.starts_with("receipt-") => {
-                            if let Ok(id) = s[8..].parse() {
-                                app.open_receipt(id, window, cx);
-                            }
-                        }
-                        s if s.starts_with("loan-receipt-") => {
-                            if let Ok(id) = s[13..].parse() {
-                                app.open_loan_receipt(id, window, cx);
-                            }
-                        }
                         s if s.starts_with("loan-") => {
                             if let Ok(id) = s[5..].parse() {
                                 app.navigate(Route::Loan(id), window, cx);
@@ -879,28 +634,8 @@ impl VzApp {
                                 }
                             }
                         }
-                        // The launch splash held still for captures: still
-                        // loading at <ms> ("splash-2400"), or opening at <ms>
-                        // with the app ready from the start ("splash-open-1800").
-                        s if s.starts_with("splash-") => {
-                            let (ready, at) = match s[7..].strip_prefix("open-") {
-                                Some(at) => (Some(Duration::ZERO), at),
-                                None => (None, &s[7..]),
-                            };
-                            if let Ok(at) = at.parse() {
-                                app.hold_splash(Duration::from_millis(at), ready);
-                            }
-                        }
-                        // Search open with words typed ("search-ma").
-                        s if s.starts_with("search-") => {
-                            app.open_search(window, cx);
-                            let words = s[7..].to_string();
-                            app.global_search.update(cx, |b, cx| b.set_value(words, window, cx));
-                        }
                         // The message after saving a payment.
                         "saved" => app.notify_success(t("Payment saved", "Pago guardado"), window, cx),
-                        // The privacy screen's cover (V2 slice 5).
-                        "privacy" => app.privacy.cover(window, cx),
                         _ => {}
                     }
                 }
@@ -931,17 +666,14 @@ impl VzApp {
         .detach();
         // The Team section: here when the window comes to the front, gone
         // when it goes to the back.
-        cx.observe_window_activation(window, |app, window, cx| {
+        cx.observe_window_activation(window, |app, window, _| {
             if window.is_window_active() {
                 app.team_beat(window);
             } else {
                 app.team_leave();
-                // Minimizing leaves the window too: cover at once.
-                app.privacy_tick(window, cx);
             }
         })
         .detach();
-        app.start_privacy(window, cx);
         app
     }
 
@@ -967,9 +699,9 @@ impl VzApp {
         });
         self.payment_search
             .update(cx, |s, cx| s.set_placeholder(t("Search payments by client or note", "Buscar pagos por cliente o nota"), window, cx));
-        // The Loans list searches as the web does, and says so.
-        let loan_hint = t("Client or loan number", "Cliente o número de préstamo");
-        self.loan_search.update(cx, |s, cx| s.set_placeholder(loan_hint, window, cx));
+        self.loan_search.update(cx, |s, cx| {
+            s.set_placeholder(t("Search by loan #, client, amount or status", "Buscar por préstamo #, cliente, monto o estado"), window, cx)
+        });
         self.sign_in.email.update(cx, |s, cx| s.set_placeholder(t("you@example.com", "tu@correo.com"), window, cx));
         self.sign_in.code.update(cx, |s, cx| s.set_placeholder(t("6-digit code", "Código de 6 dígitos"), window, cx));
         self.sign_in.name.update(cx, |s, cx| s.set_placeholder(t("Your name", "Tu nombre"), window, cx));
@@ -1018,7 +750,8 @@ impl VzApp {
     /// Width available to a screen's content, for layouts that reflow on
     /// narrow windows.
     pub fn content_width(&self, window: &Window) -> f32 {
-        frame::content_width(f32::from(window.viewport_size().width))
+        let column = self.team_column_width(window);
+        hero::content_width(f32::from(window.viewport_size().width) - column, column > 0.)
     }
 
     /// The active loan the current screen is about, for context-aware
@@ -1047,10 +780,9 @@ impl VzApp {
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
         // Analytics shows the business's totals: admins only.
         let route = if route == Route::Analytics && !self.can(Need::Books) { Route::Overview } else { route };
-        // A settings popup belongs to the Settings page; the Team drawer to the page it opened over.
+        // A settings popup belongs to the Settings page.
         self.settings_panel = None;
         self.settings_page = None;
-        self.crew.drawer = None;
         if route != self.route {
             self.history.push(self.route);
             if self.history.len() > 50 {
@@ -1058,6 +790,7 @@ impl VzApp {
             }
             self.route = route;
             self.chart_hover = None;
+            self.analytics_hover = None;
             // A new page: its parts are drawn again, and it starts at the top.
             self.anchors.borrow_mut().clear();
             self.pending_anchor = None;
@@ -1070,7 +803,6 @@ impl VzApp {
     fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(prev) = self.history.pop() {
             self.route = prev;
-            self.crew.drawer = None;
             self.focus.focus(window, cx);
             cx.notify();
         }
@@ -1201,12 +933,6 @@ impl VzApp {
         .detach();
     }
 
-    /// Paints the app in this PC's light, dark or Auto and the colour theme.
-    pub(crate) fn apply_theme(&self, cx: &mut App) {
-        let s = self.settings();
-        theme::apply(s.theme, s.color_theme, cx);
-    }
-
     pub fn update_settings(&mut self, f: impl FnOnce(&mut Settings), window: &mut Window, cx: &mut Context<Self>) {
         let mut s = self.snap.settings.clone();
         let old = s.clone();
@@ -1216,8 +942,8 @@ impl VzApp {
             self.notify_error(msg, window, cx);
             return;
         }
-        if s.theme != old.theme || s.color_theme != old.color_theme {
-            self.apply_theme(cx);
+        if s.theme != old.theme {
+            theme::apply(s.theme, cx);
         }
         self.reload(cx);
         if s.language != old.language {
@@ -1347,9 +1073,16 @@ impl VzApp {
 
     // ----- receipts -------------------------------------------------------
 
-    /// Shows a payment's receipt in the receipt window (V2 slice 3).
+    /// Writes a payment's receipt and opens it in the default browser, which
+    /// shows the print dialog.
     pub fn open_receipt(&mut self, payment_id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_receipt_window(receipt_window::ReceiptKind::Payment(payment_id), window, cx);
+        match self.store.write_receipt(payment_id) {
+            Ok(path) => self.open_path(path, false, window, cx),
+            Err(e) => {
+                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
+                self.notify_error(msg, window, cx);
+            }
+        }
     }
 
     /// Opens the receipt of a collector's payment that waits for an admin
@@ -1368,13 +1101,25 @@ impl VzApp {
             })
         });
         let Some(lines) = lines else { return };
-        self.open_receipt_window(receipt_window::ReceiptKind::Pending(lines), window, cx);
+        match self.store.write_pending_receipt(&lines) {
+            Ok(path) => self.open_path(path, false, window, cx),
+            Err(e) => {
+                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
+                self.notify_error(msg, window, cx);
+            }
+        }
     }
 
-    /// Shows a loan's receipt (what the client received and agreed to) in
-    /// the receipt window.
+    /// Writes a loan's receipt (what the client received and agreed to) and
+    /// opens it for printing.
     pub fn open_loan_receipt(&mut self, loan_id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_receipt_window(receipt_window::ReceiptKind::Loan(loan_id), window, cx);
+        match self.store.write_loan_receipt(loan_id) {
+            Ok(path) => self.open_path(path, false, window, cx),
+            Err(e) => {
+                let msg = tr!("Could not create the receipt: {e:#}", "No se pudo crear el recibo: {e:#}");
+                self.notify_error(msg, window, cx);
+            }
+        }
     }
 
     // ----- backup ---------------------------------------------------------
@@ -1510,8 +1255,7 @@ impl VzApp {
         /// When the last daily copy of these books was made (RFC 3339).
         const LAST: &str = "auto_backup_at";
         const KEEP: usize = 7;
-        if demo::active()
-            || self.sign_in.open
+        if self.sign_in.open
             || self.business_gate().is_some()
             || self.local_backup_tried.is_some_and(|t| t.elapsed() < Duration::from_secs(60 * 60))
         {
@@ -1578,40 +1322,37 @@ impl Render for VzApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         i18n::set(self.snap.settings.language);
         self.begin_frame();
-        self.tick_splash();
         crate::ui::components::begin_selectable_frame();
         crate::ui::kit::motion::note_window(window);
         self.settle_pending_anchor(window, cx);
         let p = palette(cx);
         let mut settings_popup = None;
         let content = match self.route {
-            Route::Overview => self.render_overview_next(window, cx),
-            Route::Clients => self.render_clients_next(window, cx),
-            Route::Client(id) => self.render_client_next(id, window, cx),
-            Route::Loans => self.render_loans_next(window, cx),
-            Route::Loan(id) => self.render_loan_next(id, window, cx),
-            Route::Payments => self.render_payments_next(window, cx),
-            Route::Calendar => self.render_calendar_next(window, cx),
-            // Not for collectors (the cloud refuses them the whole history).
-            Route::History if self.is_linked() && self.role() != Some(crate::sync::wire::Role::Collector) => {
-                self.render_history_next(window, cx)
-            }
-            Route::History => self.render_overview_next(window, cx),
-            Route::Analytics if self.can(Need::Books) => self.render_portfolio_next(window, cx),
-            Route::Money if self.can(Need::Books) => self.render_money_next(window, cx),
-            // Portfolio and Money without the books: the Overview.
-            Route::Money | Route::Analytics => self.render_overview_next(window, cx),
+            Route::Overview => self.render_overview(window, cx),
+            Route::Clients => self.render_clients(window, cx),
+            Route::Client(id) => self.render_client(id, window, cx),
+            Route::Loans => self.render_loans(window, cx),
+            Route::Loan(id) => self.render_loan(id, window, cx),
+            Route::Payments => self.render_payments(window, cx),
+            Route::Calendar => self.render_calendar(window, cx),
+            Route::Analytics if self.can(Need::Books) => self.render_analytics(window, cx),
+            Route::Analytics => self.render_overview(window, cx),
             Route::Settings => {
                 let (page, popup) = self.render_settings(window, cx);
                 settings_popup = popup;
                 page
             }
         };
+        // The hero look on every screen (approved 2026-11-06): the Overview's
+        // figures go on the picture, every screen's content on the panel.
+        let hero_figures = (self.route == Route::Overview).then(|| self.hero_figures(window, cx));
         let banner = self.load_error.clone().map(|e| {
-            div().px(px(space::XXL)).py(px(space::M)).child(crate::ui::kit::Banner::new(
-                crate::ui::kit::BannerTone::Error,
-                crate::ui::components::sel(tr!("Your data could not be loaded: {e}", "No se pudieron cargar tus datos: {e}")),
-            ))
+            div()
+                .px(px(space::XXL))
+                .py(px(space::M))
+                .bg(p.negative_tint)
+                .text_color(p.negative)
+                .child(crate::ui::components::sel(tr!("Your data could not be loaded: {e}", "No se pudieron cargar tus datos: {e}")))
         });
         div()
             .id("vz-root")
@@ -1640,31 +1381,10 @@ impl Render for VzApp {
             .on_action(cx.listener(Self::go_back))
             // Escape goes back from a page inside a settings popup, then
             // closes the popup.
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && this.settings_panel.is_some() {
                     if !this.settings_back(cx) {
                         this.close_settings_panel(cx);
-                    }
-                    cx.stop_propagation();
-                } else if e.keystroke.key == "escape"
-                    && this.tour_at.is_some()
-                    && this.route == Route::Overview
-                    && !gpui_kit::component::WindowExt::has_active_dialog(w, cx)
-                {
-                    // Escape skips the quick look (the web's).
-                    this.end_tour(false, w, cx);
-                    cx.stop_propagation();
-                } else if e.keystroke.key == "escape"
-                    && (this.setup_ready || (this.setup_must && this.route == Route::Overview))
-                    && !gpui_kit::component::WindowExt::has_active_dialog(w, cx)
-                {
-                    // Escape is "Do it later" on the setup's must-do, and
-                    // closes "Your book is ready".
-                    if this.setup_ready {
-                        this.setup_ready = false;
-                        cx.notify();
-                    } else {
-                        this.setup_do_later(cx);
                     }
                     cx.stop_propagation();
                 }
@@ -1692,154 +1412,18 @@ impl Render for VzApp {
                 if let Some(gate) = self.business_gate() {
                     return d.child(self.render_gate(gate, window, cx));
                 }
-                // The frame: the rail, the page and its tools (the web's shell).
-                d.child(self.render_frame(content, banner, window, cx))
+                d.child(self.render_hero(hero_figures, content, banner, window, cx))
             })
             // Over everything, the open settings popup.
             .children(settings_popup)
+            .children(
+                self.motion
+                    .saved
+                    .map(|(n, _)| crate::ui::kit::SavedCheck::new(("saved-check", n as u64), t("Payment saved", "Pago guardado"))),
+            )
             // Messages over everything, dialogs included; they take no clicks.
             .children(self.render_tour(window, cx).map(|t| deferred(t).with_priority(3)))
-            // The setup's must-do and "Your book is ready" (P1-10b): not
-            // deferred, so the forms its steps open come over it.
-            .children(self.render_setup_layer(window, cx))
             .child(deferred(self.render_toasts()).with_priority(2))
-            // The privacy screen, over everything (V2 slice 5).
-            .child(self.privacy_watcher())
-            .children(self.render_privacy(cx))
-            .children(self.motion.splash.as_ref().map(|r| r.element(&self.motion.rail_mark)))
-    }
-}
-
-/// The isolated demo's books as a linked business's copy, then a client,
-/// a payment and an expense saved here that the copy hasn't got (P1-9b's
-/// "Pending" captures).
-fn demo_pending(store: &mut crate::services::Store, loans: &[i64], today: chrono::NaiveDate) {
-    use crate::database::repositories::clients::ClientInput;
-    let made = (|| -> anyhow::Result<()> {
-        store.demo_as_replica()?;
-        store.create_client(&ClientInput { full_name: "Ana Morales".into(), phone: "809-555-0142".into(), ..Default::default() })?;
-        store.add_expense(crate::domain::portfolio::Account::Interest, 150_000, today, "Fuel", today)?;
-        if !loans.iter().any(|&l| store.record_payment(l, 50_000, 0, today, "", today).is_ok()) {
-            anyhow::bail!("no loan took the payment");
-        }
-        Ok(())
-    })();
-    if let Err(e) = made {
-        log::warn!("demo pending records not made: {e:#}");
-    }
-}
-
-/// Two made-up changes waiting in the isolated demo's books (a new client
-/// and an expense), the first refused when `refused` (P1-9a captures).
-fn demo_waiting(store: &mut crate::services::Store, refused: bool) {
-    use crate::sync::change::Op;
-    let client = Op { mutation: "clients:create", args: serde_json::json!({ "fullName": "Ana Morales" }) };
-    let entry = Op { mutation: "money:addEntry", args: serde_json::json!({ "description": "Fuel", "amount": 150_000 }) };
-    if let Err(e) = store.demo_outbox(vec![client, entry], refused) {
-        log::warn!("demo changes not made: {e:#}");
-    }
-}
-
-/// Made-up messages for the bell's window in screenshots (debug starts).
-fn demo_messages() -> Vec<crate::sync::wire::Message> {
-    use crate::sync::wire::{Day, Message};
-    let now = chrono::Local::now().timestamp_millis();
-    let hour = 3_600_000;
-    let msg = |id: &str, kind: &str, who: &[&str], amount: Option<i64>, ago: i64, read: bool| Message {
-        id: id.into(),
-        kind: kind.into(),
-        client_names: who.iter().map(|w| w.to_string()).collect(),
-        from_name: "Ana Martis".into(),
-        amount,
-        due_on: Some(Day(chrono::Local::now().date_naive() + chrono::Days::new(2))),
-        reason: (kind == "rejected").then(|| "The amount doesn't match the receipt".into()),
-        pending_id: None,
-        created_at: now - ago * hour,
-        read_at: read.then_some(now),
-    };
-    vec![
-        msg("m1", "due_unassigned", &["Daniel Okafor"], Some(300_000), 1, false),
-        msg("m2", "collected", &["Grace Lindqvist"], Some(147_000), 3, false),
-        msg("m3", "confirmed", &["Samuel Mensah"], Some(420_000), 26, true),
-        msg("m4", "rejected", &["Tomás Herrera"], Some(150_000), 30, true),
-        msg("m5", "assigned", &["Priya Raman", "Marta Quiroga"], None, 50, true),
-    ]
-}
-
-/// A made-up copy of the business from the cloud for Payments › To confirm
-/// in screenshots (debug starts confirm-demo, collector-demo,
-/// accountant-demo): two collectors' waiting payments on the demo
-/// database's clients and loans, and two decided ones, as `role` gets them
-/// (a collector only their own, as the cloud sends them).
-fn demo_confirm_snapshot(role: crate::sync::wire::Role) -> crate::sync::wire::Snapshot {
-    use crate::sync::wire::Role;
-    let today = chrono::Local::now().date_naive();
-    let day = |ago: u64| (today - chrono::Days::new(ago)).format("%Y-%m-%d").to_string();
-    let now = chrono::Local::now().timestamp_millis();
-    let client = |no: i64, name: &str| {
-        serde_json::json!({ "_id": format!("c{no}"), "recordNo": no, "fullName": name, "phone": "", "email": "", "idNumber": "", "address": "", "notes": "",
-            "archivedAt": null, "hasPhoto": false, "createdAt": now, "version": 1 })
-    };
-    let loan = |no: i64, client: i64| {
-        serde_json::json!({ "_id": format!("l{no}"), "recordNo": no, "clientId": format!("c{client}"), "principal": 1_000_000, "rate": 100_000,
-            "interestPeriod": "monthly", "frequency": "monthly", "method": "declining", "installments": 4, "scheduleEdited": false, "schedule": [],
-            "lateFeeRate": 0, "startDate": day(60), "status": "active", "statusDate": null, "notes": "", "createdAt": now, "version": 1 })
-    };
-    let pending = |id: &str, no: i64, (l, c): (i64, i64), amount: i64, who: (&str, &str), status: &str, ago: u64| {
-        serde_json::json!({ "_id": id, "loanId": format!("l{l}"), "clientId": format!("c{c}"), "recordNo": no, "paidOn": day(ago), "amount": amount,
-            "notes": "", "collectedBy": who.0, "collectorName": who.1, "status": status,
-            "reason": if status == "rejected" { "The amount doesn't match the receipt" } else { "" },
-            "createdAt": now - ago as i64 * 3_600_000, "decidedAt": if status == "waiting" { serde_json::Value::Null } else { serde_json::json!(now - 1_800_000) } })
-    };
-    let (ana, ramon) = (("u-ana", "Ana Martis"), ("u-ramon", "Ramon Pieters"));
-    let pending = vec![
-        pending("p1", 901, (2, 2), 300_000, ana, "waiting", 1),
-        pending("p2", 902, (5, 5), 147_000, ana, "waiting", 0),
-        pending("p3", 903, (3, 3), 250_000, ramon, "waiting", 2),
-        pending("p4", 904, (1, 1), 420_000, ana, "confirmed", 3),
-        pending("p5", 905, (3, 3), 150_000, ramon, "rejected", 4),
-        pending("p6", 906, (1, 1), 95_000, ana, "rejected", 5),
-    ];
-    let (me, name, key) = match role {
-        Role::Collector => (ana.0, ana.1, "collector"),
-        Role::Accountant => ("u-demo", "Demo", "accountant"),
-        _ => ("u-demo", "Demo", "admin"),
-    };
-    let pending: Vec<_> = pending.into_iter().filter(|x| role != Role::Collector || x["collectedBy"] == me).collect();
-    serde_json::from_value(serde_json::json!({
-        "business": { "_id": "b1", "name": "Préstamos Aurora", "timezone": "America/Santo_Domingo" },
-        "me": { "userId": me, "role": key, "name": name },
-        "today": day(0), "settings": null,
-        "clients": [client(1, "Marta Quiroga"), client(2, "Daniel Okafor"), client(3, "Priya Raman"), client(5, "Grace Lindqvist")],
-        "loans": [loan(1, 1), loan(2, 2), loan(3, 3), loan(5, 5)],
-        "payments": [], "lateFees": [], "capital": [], "entries": [], "statusEvents": [],
-        "pending": pending,
-        "people": [
-            { "userId": "u-demo", "name": "Demo", "role": "admin" },
-            { "userId": "u-ana", "name": "Ana Martis", "role": "collector" },
-            { "userId": "u-ramon", "name": "Ramon Pieters", "role": "collector" },
-        ],
-    }))
-    .expect("the demo copy matches the cloud's shape")
-}
-
-#[cfg(test)]
-mod demo_copy_tests {
-    use core::prelude::v1::test;
-
-    use crate::sync::wire::Role;
-
-    #[test]
-    fn the_made_up_copy_for_screenshots_reads_as_the_clouds() {
-        let snap = super::demo_confirm_snapshot(Role::Admin);
-        assert_eq!(snap.waiting().count(), 3);
-        assert_eq!(snap.pending.len(), 6);
-        assert!(snap.has_collectors());
-        // A collector gets only their own, as from the cloud.
-        let own = super::demo_confirm_snapshot(Role::Collector);
-        assert_eq!(own.me.role, Role::Collector);
-        assert!(own.pending.iter().all(|p| p.collected_by == own.me.user_id));
-        assert_eq!((own.pending.len(), own.waiting().count()), (4, 2));
-        assert_eq!(super::demo_confirm_snapshot(Role::Accountant).me.role, Role::Accountant);
+            .when(self.motion.splash, |d| d.child(crate::ui::kit::Splash::new("launch-splash")))
     }
 }

@@ -100,7 +100,6 @@ pub const LATE_OVER_DAYS: i64 = 30;
 pub fn status_color(p: &Palette, s: DisplayStatus, days_late: Option<i64>) -> Hsla {
     match s {
         DisplayStatus::Active | DisplayStatus::Restructured => p.st_ok_ink,
-        DisplayStatus::DueToday => p.st_today_ink,
         DisplayStatus::DueSoon => p.st_soon_ink,
         DisplayStatus::Overdue if days_late.is_some_and(|d| d <= LATE_OVER_DAYS) => p.st_late_ink,
         DisplayStatus::Overdue => p.st_later_ink,
@@ -134,6 +133,20 @@ pub fn avatar(p: &Palette, name: &str, id: i64, diameter: f32) -> Div {
 pub fn progress_bar(p: &Palette, ratio: f32, color: Hsla) -> Div {
     let ratio = ratio.clamp(0.0, 1.0);
     div().w_full().h(px(6.)).rounded_full().bg(p.neutral_tint).child(div().h_full().rounded_full().bg(color).w(relative(ratio)))
+}
+
+/// An empty block keeps its frame: icon, one sentence, optional action.
+pub fn empty_state(p: &Palette, icon_name: IconName, title: &str, body: &str, action: Option<AnyElement>) -> Div {
+    v_flex()
+        .items_center()
+        .justify_center()
+        .gap(px(space::S))
+        .py(px(40.))
+        .px(px(space::XL))
+        .child(h_flex().size(px(40.)).rounded_full().bg(p.neutral_tint).justify_center().child(icon(icon_name, p.muted, 18.)))
+        .child(div().pt(px(4.)).typeset(text::HEADING).font_weight(FontWeight::MEDIUM).text_color(p.text).child(title.to_string()))
+        .child(div().max_w(px(380.)).text_center().text_color(p.muted).child(body.to_string()))
+        .children(action.map(|a| div().pt(px(space::S)).child(a)))
 }
 
 /// Table header cell / row helpers. Columns are given fixed or flex widths
@@ -190,8 +203,6 @@ pub fn page_header(p: &Palette, title: impl Into<SharedString>, subtitle: Option
                 .children(subtitle.map(|s| div().text_color(p.muted).child(s))),
         )
         .child(h_flex().gap(px(space::S)).flex_none().children(actions))
-        // The frame puts search, Team and the bell in this row.
-        .child(div().flex_none().w(px(crate::app::TOOLS_ROOM)))
 }
 
 /// A thin vertical divider for strips of figures.
@@ -235,7 +246,6 @@ mod tests {
         assert_eq!(status_color(&p, DisplayStatus::Active, None), p.st_ok_ink);
         assert_eq!(status_color(&p, DisplayStatus::Restructured, None), p.st_ok_ink);
         assert_eq!(status_color(&p, DisplayStatus::DueSoon, None), p.st_soon_ink);
-        assert_eq!(status_color(&p, DisplayStatus::DueToday, None), p.st_today_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(1)), p.st_late_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(LATE_OVER_DAYS)), p.st_late_ink);
         assert_eq!(status_color(&p, DisplayStatus::Overdue, Some(LATE_OVER_DAYS + 1)), p.st_later_ink);

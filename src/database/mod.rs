@@ -23,13 +23,12 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, include_str!("migrations/0011_outbox_sent.sql")),
     (12, include_str!("migrations/0012_restore_epoch.sql")),
     (13, include_str!("migrations/0013_split_choice.sql")),
-    (14, include_str!("migrations/0014_loan_references.sql")),
 ];
 
 /// Migrations that rebuild tables and must run with foreign keys disabled.
 const REBUILDS: &[i64] = &[2, 4, 6];
 
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 13;
 
 /// The tables every Acervus database has had since version 1 (backups
 /// from older versions are upgraded after they are restored).
@@ -157,16 +156,12 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
             applied_at TEXT NOT NULL
         ) STRICT;",
     )?;
-    let mut current = schema_version(conn)?;
+    let current = schema_version(conn)?;
     if current > SCHEMA_VERSION {
         bail!(
             "This database was created by a newer version of Acervus (schema {current}). \
              Update the app to open it; nothing was changed."
         );
-    }
-    if current == 13 && has_column(conn, "clients", "client_number")? && !has_column(conn, "payments", "split_choice")? {
-        repair_pre_release_v2(conn)?;
-        current = 14;
     }
     for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > current) {
         let rebuild = REBUILDS.contains(version);
@@ -195,24 +190,6 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         log::info!("applied migration {version}");
     }
     Ok(())
-}
-
-/// A pre-release v2 build (V2 slice 4, never published) numbered the loan
-/// references 13 before 0.17.2 took 13 for the split choice. Such a file has
-/// the references and no split column: it gets the split column and is
-/// recorded as 14, so the references never run twice.
-fn repair_pre_release_v2(conn: &mut Connection) -> Result<()> {
-    let split = MIGRATIONS.iter().find(|(v, _)| *v == 13).map(|(_, sql)| *sql).context("Migration 13 is missing")?;
-    let tx = conn.transaction()?;
-    tx.execute_batch(split).context("Migration 13 failed on a file from a pre-release build")?;
-    tx.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (14, ?1)", [now_timestamp()])?;
-    tx.commit()?;
-    log::info!("added the split choice to a pre-release file (schema 13 to 14)");
-    Ok(())
-}
-
-fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)", [table, column], |r| r.get(0))?)
 }
 
 pub fn now_timestamp() -> String {
@@ -567,7 +544,6 @@ mod tests {
         let before = state(&conn);
         migrate(&mut conn).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 14);
         assert_eq!(state(&conn), before);
         let remote: (String, i64) = conn
             .query_row("SELECT remote_id, version FROM remote_ids WHERE entity = 'client' AND local_id = 7", [], |r| {
@@ -583,76 +559,6 @@ mod tests {
         replica::apply(&mut conn, &replica::tests::snap(owner)).unwrap();
         assert_eq!(replica::link(&conn).unwrap().unwrap().role, Role::Owner);
         assert!(conn.execute("UPDATE sync_state SET role = 'boss'", []).is_err(), "unknown roles are still refused");
-    }
-
-    #[test]
-    fn upgrades_a_version_10_database_with_its_records_not_numbered_yet() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;")
-            .unwrap();
-        for (v, sql) in &MIGRATIONS[..10] {
-            conn.execute_batch(sql).unwrap();
-            conn.execute("INSERT INTO schema_migrations VALUES (?1, 'x')", [v]).unwrap();
-        }
-        conn.execute("INSERT INTO clients (id, full_name, created_at) VALUES (7, 'Juan', 'x')", []).unwrap();
-        migrate(&mut conn).unwrap();
-        assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
-        let c = repositories::clients::get(&conn, 7).unwrap().unwrap();
-        assert_eq!((c.full_name.as_str(), c.client_number, c.next_loan_number), ("Juan", None, None));
-        assert!(conn.execute("UPDATE clients SET client_number = 0", []).is_err(), "numbers start at 1");
-    }
-
-    /// A database at `upto` as the published builds leave it.
-    fn made_up_to(upto: usize) -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        conn.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;")
-            .unwrap();
-        for (v, sql) in &MIGRATIONS[..upto] {
-            conn.execute_batch(sql).unwrap();
-            conn.execute("INSERT INTO schema_migrations VALUES (?1, 'x')", [v]).unwrap();
-        }
-        conn
-    }
-
-    fn versions(conn: &Connection) -> Vec<i64> {
-        let mut st = conn.prepare("SELECT version FROM schema_migrations WHERE version > 11 ORDER BY version").unwrap();
-        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
-    }
-
-    /// 0.17.1 (12) and 0.17.2 (13, the split choice) both reach 14 with the
-    /// split choice and the loan references, each run once.
-    #[test]
-    fn books_from_0_17_1_and_0_17_2_get_both_new_columns() {
-        assert_eq!(MIGRATIONS.iter().map(|(v, _)| *v).collect::<Vec<_>>(), (1..=SCHEMA_VERSION).collect::<Vec<_>>());
-        for upto in [12, 13] {
-            let mut conn = made_up_to(upto);
-            conn.execute("INSERT INTO clients (id, full_name, created_at) VALUES (7, 'Juan', 'x')", []).unwrap();
-            migrate(&mut conn).unwrap();
-            assert_eq!(versions(&conn), [12, 13, 14], "from {upto}");
-            assert!(has_column(&conn, "payments", "split_choice").unwrap() && has_column(&conn, "loans", "ref").unwrap());
-            assert_eq!(repositories::clients::get(&conn, 7).unwrap().unwrap().full_name, "Juan");
-            migrate(&mut conn).unwrap();
-            assert_eq!(versions(&conn), [12, 13, 14], "a second start changes nothing");
-        }
-    }
-
-    /// A file a pre-release v2 build left at 13 with the loan references
-    /// (before 0.17.2 took 13) gets the split choice and keeps its numbers.
-    #[test]
-    fn a_pre_release_file_numbered_13_gets_the_split_choice() {
-        let mut conn = made_up_to(12);
-        let refs = MIGRATIONS.iter().find(|(v, _)| *v == 14).unwrap().1;
-        conn.execute_batch(refs).unwrap();
-        conn.execute("INSERT INTO schema_migrations VALUES (13, 'x')", []).unwrap();
-        conn.execute("INSERT INTO clients (id, full_name, created_at, client_number) VALUES (7, 'Juan', 'x', 128)", []).unwrap();
-        migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), [12, 13, 14]);
-        assert!(has_column(&conn, "payments", "split_choice").unwrap());
-        assert_eq!(repositories::clients::get(&conn, 7).unwrap().unwrap().client_number, Some(128));
-        migrate(&mut conn).unwrap();
-        assert_eq!(versions(&conn), [12, 13, 14]);
     }
 
     #[test]

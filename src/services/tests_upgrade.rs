@@ -57,8 +57,7 @@ fn columns(conn: &Connection) -> BTreeMap<String, Vec<String>> {
 /// Books as 0.16.2 leaves them: a copy from the cloud, with `queue`'s
 /// changes on top, in 0.16's schema (10). Returns their figures, read
 /// before the columns 0.16 lacks go (this version reads every payment
-/// with its chosen split and every loan reference, which 0.16's file has
-/// no columns for).
+/// with its chosen split, which 0.16's file has no column for).
 fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) -> crate::domain::portfolio::Balances {
     let mut s = Store::open(path.to_path_buf()).unwrap();
     s.apply_cloud(&snap(book())).unwrap();
@@ -69,10 +68,6 @@ fn made_by_0_16(path: &Path, queue: impl FnOnce(&mut Store)) -> crate::domain::p
         .execute_batch(
             "ALTER TABLE sync_state DROP COLUMN restore_epoch;
              ALTER TABLE outbox DROP COLUMN sent_at;
-             ALTER TABLE clients DROP COLUMN client_number;
-             ALTER TABLE clients DROP COLUMN next_loan_number;
-             ALTER TABLE loans DROP COLUMN loan_number;
-             ALTER TABLE loans DROP COLUMN \"ref\";
              ALTER TABLE payments DROP COLUMN split_choice;
              DELETE FROM schema_migrations WHERE version > 10;",
         )

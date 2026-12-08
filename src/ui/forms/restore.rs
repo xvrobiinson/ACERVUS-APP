@@ -19,8 +19,7 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::sheet;
-use super::{error_banner, value};
+use super::{danger_footer, error_banner, field, value};
 use crate::app::VzApp;
 use crate::app::drive_restore::DecryptedCopy;
 use crate::i18n::{count, t};
@@ -433,7 +432,7 @@ impl RestoreForm {
 }
 
 impl Render for RestoreForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let name = self.name.clone();
         let date = self.made.0.clone();
@@ -499,30 +498,28 @@ impl Render for RestoreForm {
             }
         };
         let ready = self.problem.is_none() && self.ready().is_some();
-        let fields = v_flex()
-        .gap(px(space::L))
-        .children(error_banner(&p, &self.problem.clone().or_else(|| self.error.clone())))
-        .child(div().typeset(text::BODY).text_color(p.text).child(tr!(
-            "{name}'s books go back to this backup, on every phone and PC. Everything recorded after it is lost: clients, loans, payments and edits.",
-            "Los registros de {name} vuelven a esta copia, en cada teléfono y PC. Todo lo registrado después se pierde: clientes, préstamos, pagos y cambios."
-        )))
-        .child(compare)
-        .children(changes)
-        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-            "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. Client details (name, phone, address, ID number) go back to the backup's. Changes other phones and PCs haven't sent yet will need review afterwards. A copy of the books as they are now is saved in the backups folder first. A copy of your current books is kept on the server for 2 years. Support may be able to put it back if needed.",
-            "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Los datos de los clientes (nombre, teléfono, dirección, identificación) vuelven a los de la copia. Los cambios que otros teléfonos y PCs aún no enviaron se tendrán que revisar después. Primero se guarda en la carpeta de copias una copia de los registros como están ahora. Una copia de tus registros actuales se guarda en el servidor durante 2 años. El soporte podría devolverla si hace falta.",
-        )))
-        .when(ready, |d| {
-            d.child(sheet::field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), sheet::tall(Input::new(&self.confirm), &p), None, None))
-        });
-        let footer = sheet::danger_footer(
-            &p,
-            "restore-cloud",
-            if self.busy { t("Restoring…", "Restaurando…") } else { t("Restore for everyone", "Restaurar para todos") },
-            ready && self.confirmed(cx) && !self.busy,
-            cx.listener(|this, _, w, cx| this.submit(w, cx)),
-        );
-        sheet::pinned(fields, footer, window)
+        v_flex()
+            .gap(px(space::L))
+            .children(error_banner(&p, &self.problem.clone().or_else(|| self.error.clone())))
+            .child(div().typeset(text::BODY).text_color(p.text).child(tr!(
+                "{name}'s books go back to this backup, on every phone and PC. Everything recorded after it is lost: clients, loans, payments and edits.",
+                "Los registros de {name} vuelven a esta copia, en cada teléfono y PC. Todo lo registrado después se pierde: clientes, préstamos, pagos y cambios."
+            )))
+            .child(compare)
+            .children(changes)
+            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+                "The team, invitations, settings and logo stay, and each client keeps its collector and ID photo. Client details (name, phone, address, ID number) go back to the backup's. Changes other phones and PCs haven't sent yet will need review afterwards. A copy of the books as they are now is saved in the backups folder first. A copy of your current books is kept on the server for 2 years. Support may be able to put it back if needed.",
+                "El equipo, las invitaciones, la configuración y el logo se quedan, y cada cliente conserva su cobrador y su foto. Los datos de los clientes (nombre, teléfono, dirección, identificación) vuelven a los de la copia. Los cambios que otros teléfonos y PCs aún no enviaron se tendrán que revisar después. Primero se guarda en la carpeta de copias una copia de los registros como están ahora. Una copia de tus registros actuales se guarda en el servidor durante 2 años. El soporte podría devolverla si hace falta.",
+            )))
+            .when(ready, |d| {
+                d.child(field(&p, &tr!("Type “{name}” to confirm", "Escribe “{name}” para confirmar"), Input::new(&self.confirm), None, None))
+            })
+            .child(danger_footer(
+                "restore-cloud",
+                if self.busy { t("Restoring…", "Restaurando…") } else { t("Restore for everyone", "Restaurar para todos") },
+                ready && self.confirmed(cx) && !self.busy,
+                cx.listener(|this, _, w, cx| this.submit(w, cx)),
+            ))
     }
 }
 

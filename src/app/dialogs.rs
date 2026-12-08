@@ -2,8 +2,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui_kit::component::dialog::DialogEntrance;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::dialog::{DialogButtonProps, DialogEntrance};
+use gpui_kit::component::{WindowExt as _, button::ButtonVariant, h_flex, v_flex};
 use gpui_kit::*;
 
 use super::VzApp;
@@ -41,20 +41,6 @@ impl Changed {
             .child(form)
     }
 
-    /// [`Self::watch`] for a main form: while its Save holds (P1-7b) the
-    /// form takes no clicks or keys, so nothing can open over it before it
-    /// closes itself (`hold_then` closes the dialog on top).
-    pub(crate) fn watch_held<F: Held + Render>(&self, form: &Entity<F>, cx: &App) -> Div {
-        let holding = form.read(cx).holding();
-        let still = form.downgrade();
-        let body = self.watch(form.clone()).relative().capture_key_down(move |_, _, cx| {
-            if still.upgrade().is_some_and(|f| f.read(cx).holding()) {
-                cx.stop_propagation();
-            }
-        });
-        if holding { body.child(div().absolute().inset_0().occlude()) } else { body }
-    }
-
     /// The dialog's cancel check: closes at once when nothing was typed.
     pub(crate) fn ask(&self) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
         let typed = self.0.clone();
@@ -65,64 +51,6 @@ impl Changed {
             ask_discard(window, cx);
             false
         }
-    }
-
-    /// The same for a main form ([`Held`]): a choice in a picker counts as
-    /// typing too (item 6), and while its Save shows "Saved" Escape and
-    /// Close wait, since the form closes by itself (P1-7b).
-    pub(crate) fn ask_form<F: Held + 'static>(&self, form: &Entity<F>) -> impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static {
-        let (typed, form) = (self.0.clone(), form.clone());
-        move |_, window, cx| {
-            let f = form.read(cx);
-            if f.holding() {
-                return false;
-            }
-            if !typed.get() && !f.chose() {
-                return true;
-            }
-            ask_discard(window, cx);
-            false
-        }
-    }
-}
-
-/// What a main form's cancel check reads (see [`Changed::ask_form`]).
-pub(crate) trait Held {
-    /// Its save was kept and the button says so.
-    fn holding(&self) -> bool;
-    /// Something was chosen in a picker.
-    fn chose(&self) -> bool {
-        false
-    }
-}
-
-macro_rules! held_impl {
-    ($($t:ty),*) => {$(
-        impl Held for $t {
-            fn holding(&self) -> bool {
-                self.done.is_some()
-            }
-        }
-    )*};
-}
-
-held_impl!(ClientForm, CapitalForm, EntryForm, AdjustForm);
-
-impl Held for LoanForm {
-    fn holding(&self) -> bool {
-        self.done.is_some()
-    }
-    fn chose(&self) -> bool {
-        self.chose
-    }
-}
-
-impl Held for PaymentForm {
-    fn holding(&self) -> bool {
-        self.done.is_some()
-    }
-    fn chose(&self) -> bool {
-        self.chose
     }
 }
 
@@ -142,8 +70,7 @@ fn ask_discard(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |dialog, _, cx| {
         let dialog = dialog.entrance(DialogEntrance::FadeSlide);
         let p = crate::ui::theme::palette(cx);
-        let size = crate::ui::kit::ButtonSize::Large;
-        crate::ui::forms::sheet::frame_open(dialog, t("Discard changes?", "¿Descartar los cambios?"), 440., &p).child(
+        dialog.title(t("Discard changes?", "¿Descartar los cambios?")).w(px(440.)).child(
             v_flex()
                 .gap(px(crate::ui::theme::space::L))
                 .child(
@@ -157,11 +84,10 @@ fn ask_discard(window: &mut Window, cx: &mut App) {
                         .gap(px(crate::ui::theme::space::S))
                         .child(
                             crate::ui::kit::Button::new("keep-editing")
-                                .size(size)
                                 .label(t("Keep editing", "Seguir editando"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(crate::ui::kit::Button::new("discard").danger().size(size).label(t("Discard", "Descartar")).on_click(
+                        .child(crate::ui::kit::Button::new("discard").danger().label(t("Discard", "Descartar")).on_click(
                             |_, window, cx| {
                                 window.close_dialog(cx);
                                 window.close_dialog(cx);
@@ -169,47 +95,6 @@ fn ask_discard(window: &mut Window, cx: &mut App) {
                         )),
                 ),
         )
-    });
-}
-
-/// What a yes or no question does when the person agrees.
-pub(crate) type ConfirmAct = Rc<dyn Fn(&mut Window, &mut App)>;
-
-/// A yes or no question in the native redesign: the web's sheet (`Confirm`
-/// in kit.tsx) with what it does, Cancel and the action (red when it
-/// replaces or removes something). The action runs, then the sheet closes;
-/// Enter does the same, as the library's question did.
-pub(crate) fn open_confirm(
-    window: &mut Window,
-    cx: &mut App,
-    title: &'static str,
-    description: String,
-    ok: &'static str,
-    danger: bool,
-    act: ConfirmAct,
-) {
-    use crate::ui::forms::sheet;
-    use crate::ui::theme::Typeset as _;
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let p = palette(cx);
-        let (act, enter) = (act.clone(), act.clone());
-        let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            act(window, cx);
-            window.close_dialog(cx);
-        };
-        let footer = if danger { sheet::danger_footer(&p, "confirm-ok", ok, true, go) } else { sheet::footer(&p, ok, true, false, go) };
-        sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 480., &p)
-            .child(sheet::body(
-                v_flex()
-                    .gap(px(space::L))
-                    .child(div().typeset(crate::ui::theme::text::BODY).text_color(p.muted).child(description.clone()))
-                    .child(footer),
-                &p,
-            ))
-            .on_ok(move |_, window, cx| {
-                enter(window, cx);
-                true
-            })
     });
 }
 
@@ -252,7 +137,6 @@ submit_impl!(
     crate::ui::forms::receipt_text::ReceiptTextForm,
     crate::ui::forms::business::NewBusinessForm,
     crate::ui::forms::business::BusinessDetailsForm,
-    crate::ui::forms::ref_letters::RefLettersForm,
     crate::ui::forms::business::DeleteAccountForm,
     crate::ui::forms::business::DeleteBusinessForm,
     crate::ui::forms::move_books::MoveBooksForm,
@@ -300,11 +184,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = dialog_form.read(cx).name.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, title, 560., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&dialog_form, cx), &p))
-                .on_ok(confirm(&dialog_form))
-                .on_cancel(changed.ask_form(&dialog_form))
+            dialog.title(title).w(px(560.)).child(changed.watch(dialog_form.clone())).on_ok(confirm(&dialog_form)).on_cancel(changed.ask())
         });
         form
     }
@@ -330,8 +210,8 @@ impl VzApp {
         let form = cx.new(|cx| LoanForm::new(app, snap, client_id, editing, window, cx));
         let title = match editing {
             Some(id) => {
-                let id = self.snap.loan_label(id);
-                tr!("Edit loan {id}", "Editar préstamo {id}")
+                let id = self.snap.loan_no(id);
+                tr!("Edit loan #{id}", "Editar préstamo #{id}")
             }
             None => t("New loan", "Nuevo préstamo").to_string(),
         };
@@ -342,12 +222,12 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = dialog_form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            let chose = dialog_form.clone();
-            crate::ui::forms::sheet::frame_wide(dialog, title.clone(), 1120., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&dialog_form, cx), &p))
+            dialog
+                .title(title.clone())
+                .w(px(1120.))
+                .child(changed.watch(dialog_form.clone()))
                 .on_ok(confirm(&dialog_form))
-                .on_cancel(changed.ask_form(&chose))
+                .on_cancel(changed.ask())
         });
         form
     }
@@ -383,13 +263,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).first_focus(cx);
             focus_once(&first, &handle, window, cx);
-            // The web's sheet look (F1).
-            let p = palette(cx);
-            let chose = form.clone();
-            crate::ui::forms::sheet::frame(dialog, title, 600., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
-                .on_ok(confirm(&form))
-                .on_cancel(changed.ask_form(&chose))
+            dialog.title(title).w(px(600.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
         });
         opened
     }
@@ -418,11 +292,12 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Add capital", "Agregar capital"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
+            dialog
+                .title(t("Add capital", "Agregar capital"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask_form(&form))
+                .on_cancel(changed.ask())
         });
     }
 
@@ -445,11 +320,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, title, 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
-                .on_ok(confirm(&form))
-                .on_cancel(changed.ask_form(&form))
+            dialog.title(title).w(px(520.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
         });
     }
 
@@ -466,11 +337,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).amount.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, title, 560., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
-                .on_ok(confirm(&form))
-                .on_cancel(changed.ask_form(&form))
+            dialog.title(title).w(px(560.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
         });
     }
 
@@ -484,11 +351,12 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).capital.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Adjust balances", "Ajustar saldos"), 600., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch_held(&form, cx), &p))
+            dialog
+                .title(t("Adjust balances", "Ajustar saldos"))
+                .w(px(600.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
-                .on_cancel(changed.ask_form(&form))
+                .on_cancel(changed.ask())
         });
     }
 
@@ -502,11 +370,7 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).reason.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, title, 480., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
-                .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
+            dialog.title(title).w(px(480.)).child(changed.watch(form.clone())).on_ok(confirm(&form)).on_cancel(changed.ask())
         });
     }
 
@@ -536,26 +400,43 @@ impl VzApp {
                 "{name} volverá a aparecer en las listas y podrá recibir préstamos."
             )
         };
-        // What Archive or Restore does, for either look of the question.
-        let act: ConfirmAct = Rc::new(move |window, cx| {
-            let _ = app.update(cx, |app, cx| match app.save(Change::ArchiveClient { id: client_id, archived: archiving }, window, cx) {
-                Ok(_) => {
-                    app.reload(cx);
-                    app.notify_success(
-                        if archiving { t("Client archived", "Cliente archivado") } else { t("Client restored", "Cliente restaurado") },
-                        window,
-                        cx,
-                    );
-                }
-                Err(e) => {
-                    let m = app.error_message(&e);
-                    app.notify_error(m, window, cx);
-                }
-            });
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
+            let app = app.clone();
+            alert
+                .title(if archiving { t("Archive client?", "¿Archivar cliente?") } else { t("Restore client?", "¿Restaurar cliente?") })
+                .description(description.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(if archiving { t("Archive", "Archivar") } else { t("Restore", "Restaurar") })
+                        .ok_variant(ButtonVariant::Primary)
+                        .cancel_text(t("Cancel", "Cancelar"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        match app.save(Change::ArchiveClient { id: client_id, archived: archiving }, window, cx) {
+                            Ok(_) => {
+                                app.reload(cx);
+                                app.notify_success(
+                                    if archiving {
+                                        t("Client archived", "Cliente archivado")
+                                    } else {
+                                        t("Client restored", "Cliente restaurado")
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            Err(e) => {
+                                let m = app.error_message(&e);
+                                app.notify_error(m, window, cx);
+                            }
+                        }
+                    });
+                    true
+                })
         });
-        let title = if archiving { t("Archive client?", "¿Archivar cliente?") } else { t("Restore client?", "¿Restaurar cliente?") };
-        let ok = if archiving { t("Archive", "Archivar") } else { t("Restore", "Restaurar") };
-        open_confirm(window, cx, title, description, ok, false, act);
     }
 
     pub fn reinstate_loan(&mut self, loan_id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -710,31 +591,44 @@ impl VzApp {
             "This backup contains {clients} clients, {loans} loans and {payments} payments. Your current data will be replaced; a safety copy is saved first in {dir}.",
             "Esta copia tiene {clients} clientes, {loans} préstamos y {payments} pagos. Tus datos actuales se reemplazarán; antes se guarda una copia de seguridad en {dir}."
         );
-        // What Restore does, for either look of the question.
-        let act: ConfirmAct = Rc::new(move |window, cx| {
-            let _ = app.update(cx, |app, cx| match app.store.restore_from(&path) {
-                Ok(safety) => {
-                    app.reload(cx);
-                    app.apply_theme(cx);
-                    let saved = safety.display().to_string();
-                    app.notify_success(
-                        tr!(
-                            "Backup restored. Previous data saved to {saved}",
-                            "Copia restaurada. Los datos anteriores se guardaron en {saved}"
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
+            let app = app.clone();
+            let path = path.clone();
+            alert
+                .title(t("Restore this backup?", "¿Restaurar esta copia?"))
+                .description(description.clone())
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t("Restore", "Restaurar"))
+                        .ok_variant(ButtonVariant::Danger)
+                        .cancel_text(t("Cancel", "Cancelar"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| match app.store.restore_from(&path) {
+                        Ok(safety) => {
+                            app.reload(cx);
+                            crate::ui::theme::apply(app.settings().theme, cx);
+                            let saved = safety.display().to_string();
+                            app.notify_success(
+                                tr!(
+                                    "Backup restored. Previous data saved to {saved}",
+                                    "Copia restaurada. Los datos anteriores se guardaron en {saved}"
+                                ),
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(e) => app.notify_error(
+                            tr!("Restore failed; your data was not changed. {e:#}", "La restauración falló; tus datos no cambiaron. {e:#}"),
+                            window,
+                            cx,
                         ),
-                        window,
-                        cx,
-                    );
-                }
-                Err(e) => app.notify_error(
-                    tr!("Restore failed; your data was not changed. {e:#}", "La restauración falló; tus datos no cambiaron. {e:#}"),
-                    window,
-                    cx,
-                ),
-            });
+                    });
+                    true
+                })
         });
-        let title = t("Restore this backup?", "¿Restaurar esta copia?");
-        open_confirm(window, cx, title, description, t("Restore", "Restaurar"), true, act);
     }
 
     pub fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -792,37 +686,33 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).first().focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("WhatsApp messages", "Mensajes de WhatsApp"), 720., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("WhatsApp messages", "Mensajes de WhatsApp"))
+                .w(px(720.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
     }
 
     /// Edits the wording printed on receipts.
-    pub fn open_receipt_text_form(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<crate::ui::forms::receipt_text::ReceiptTextForm> {
+    pub fn open_receipt_text_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
         let settings = self.settings().clone();
         let form = cx.new(|cx| crate::ui::forms::receipt_text::ReceiptTextForm::new(app, &settings, window, cx));
         let first = Cell::new(true);
         let changed = Changed::default();
-        let opened = form.clone();
         window.open_dialog(cx, move |dialog, window, cx| {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).heading.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Receipt wording", "Texto de los recibos"), 720., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("Receipt wording", "Texto de los recibos"))
+                .w(px(720.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
-        opened
     }
 
     /// Asks for a typed confirmation, saves a copy and deletes every client,
@@ -839,9 +729,10 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).confirm.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Reset all data", "Borrar todos los datos"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("Reset all data", "Borrar todos los datos"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
@@ -864,11 +755,7 @@ impl VzApp {
             if let Some(handle) = form.read(cx).first_input().map(|i| i.focus_handle(cx)) {
                 focus_once(&first, &handle, window, cx);
             }
-            // The sheet look, like every other form (P1-7b, pick 5A).
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, form.read(cx).title(), 520., &p)
-                .child(crate::ui::forms::sheet::body(form.clone(), &p))
-                .on_ok(confirm(&form))
+            dialog.title(form.read(cx).title()).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
         });
     }
 
@@ -892,11 +779,8 @@ impl VzApp {
         };
         let app = cx.entity().downgrade();
         let form = cx.new(|_| DriveTrashForm::new(app, ids, checked, kind));
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 520., &p)
-                .child(crate::ui::forms::sheet::body(form.clone(), &p))
-                .on_ok(confirm(&form))
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.entrance(DialogEntrance::FadeSlide).title(title).w(px(520.)).child(form.clone()).on_ok(confirm(&form))
         });
     }
 
@@ -908,10 +792,11 @@ impl VzApp {
         window.open_dialog(cx, move |dialog, window, cx| {
             let handle = form.read(cx).typed.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            let title = t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia");
-            crate::ui::forms::sheet::frame(dialog.entrance(DialogEntrance::FadeSlide), title, 520., &p)
-                .child(crate::ui::forms::sheet::body(form.clone(), &p))
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Enter the recovery key for this backup", "Escribe la clave de recuperación de esta copia"))
+                .w(px(520.))
+                .child(form.clone())
                 .on_ok(confirm(&form))
         });
     }
@@ -931,43 +816,13 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).name.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Business name and time zone", "Nombre del negocio y zona horaria"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("Business name and time zone", "Nombre del negocio y zona horaria"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
-    }
-
-    /// The letters new loan references start with (Settings › Business): in
-    /// the cloud for a synced business, on this PC for a book kept here.
-    pub fn open_ref_letters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let business = self.cloud_copy().map(|s| s.business.id.clone());
-        if business.is_none() && self.is_linked() {
-            return;
-        }
-        let saved = self.snap.ref_letters.clone();
-        let app = cx.entity().downgrade();
-        let form = cx.new(|cx| crate::ui::forms::ref_letters::RefLettersForm::new(app, business, saved, window, cx));
-        let first = Cell::new(true);
-        let changed = Changed::default();
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let dialog = dialog.entrance(DialogEntrance::FadeSlide);
-            let handle = form.read(cx).letters.focus_handle(cx);
-            focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Loan references", "Referencias de préstamos"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
-                .on_ok(confirm(&form))
-                .on_cancel(changed.ask())
-        });
-    }
-
-    /// Saves the letters of a book kept on this PC; the message when refused.
-    pub(crate) fn save_ref_letters(&mut self, typed: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        let saved = self.store.set_ref_letters(typed).map_err(|e| self.error_message(&e))?;
-        self.reload(cx);
-        Ok(saved)
     }
 
     /// Deleting your own account, or cancelling that.
@@ -975,11 +830,12 @@ impl VzApp {
         let app = cx.entity().downgrade();
         let form = cx.new(|cx| crate::ui::forms::business::DeleteAccountForm::new(app, window, cx));
         let changed = Changed::default();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        window.open_dialog(cx, move |dialog, _, _| {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Delete my account", "Borrar mi cuenta"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("Delete my account", "Borrar mi cuenta"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
@@ -995,9 +851,10 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).name.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("New business", "Nuevo negocio"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("New business", "Nuevo negocio"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
@@ -1055,10 +912,8 @@ impl VzApp {
         let app = cx.entity().downgrade();
         let (snap, today) = (self.snap.clone(), self.today);
         let form = cx.new(|cx| crate::ui::forms::reports::ReportsForm::new(app, snap, today, collectors, window, cx));
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame_open(dialog.entrance(DialogEntrance::FadeSlide), t("Reports", "Reportes"), 640., &p)
-                .child(crate::ui::forms::sheet::body(form.clone(), &p))
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.entrance(DialogEntrance::FadeSlide).title(t("Reports", "Reportes")).w(px(640.)).child(form.clone())
         });
     }
 
@@ -1093,23 +948,16 @@ impl VzApp {
     /// The "Update available" window.
     pub(crate) fn open_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(release) = self.updates.available.clone() else { return };
-        // A new try starts clean; a download under way keeps its bar.
-        if self.updates.download.is_none() {
-            self.updates.download_error = None;
-        }
         let endpoints = self.cloud.as_ref().map_or_else(crate::sync::auth::Endpoints::production, |c| c.endpoints.clone());
         let app = cx.entity().downgrade();
-        let form = cx.new(|cx| crate::ui::forms::update::UpdateForm::new(app, release, endpoints, cx));
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(
-                dialog.entrance(DialogEntrance::FadeSlide),
-                t("Update available", "Actualización disponible"),
-                560.,
-                &p,
-            )
-            .child(crate::ui::forms::sheet::body(form.clone(), &p))
-            .on_ok(confirm(&form))
+        let form = cx.new(|_| crate::ui::forms::update::UpdateForm::new(app, release, endpoints));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Update available", "Actualización disponible"))
+                .w(px(560.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
         });
     }
 
@@ -1121,20 +969,18 @@ impl VzApp {
         let version = env!("CARGO_PKG_VERSION");
         window.open_dialog(cx, move |dialog, _, cx| {
             let p = palette(cx);
-            crate::ui::forms::sheet::frame_open(
-                dialog.entrance(DialogEntrance::FadeSlide),
-                tr!("What's new in version {version}", "Novedades de la versión {version}"),
-                560.,
-                &p,
-            )
-            .child(
-                v_flex()
-                    .id("release-notes")
-                    .max_h(px(520.))
-                    .overflow_y_scroll()
-                    .gap(px(space::S))
-                    .children(crate::ui::forms::update::notes_list(&p, notes.clone())),
-            )
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(tr!("What's new in version {version}", "Novedades de la versión {version}"))
+                .w(px(560.))
+                .child(
+                    v_flex()
+                        .id("release-notes")
+                        .max_h(px(520.))
+                        .overflow_y_scroll()
+                        .gap(px(space::S))
+                        .children(crate::ui::forms::update::notes_list(&p, notes.clone())),
+                )
         });
     }
 
@@ -1165,15 +1011,12 @@ impl VzApp {
         window.open_dialog(cx, move |dialog, window, cx| {
             let handle = form.read(cx).confirm.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(
-                dialog.entrance(DialogEntrance::FadeSlide),
-                t("Restore this backup for everyone?", "¿Restaurar esta copia para todos?"),
-                580.,
-                &p,
-            )
-            .child(crate::ui::forms::sheet::body(form.clone(), &p))
-            .on_ok(confirm(&form))
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Restore this backup for everyone?", "¿Restaurar esta copia para todos?"))
+                .w(px(580.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
         });
     }
 
@@ -1182,16 +1025,13 @@ impl VzApp {
         let app = cx.entity().downgrade();
         let source = self.local_path.clone();
         let form = cx.new(|_| crate::ui::forms::move_books::MoveBooksForm::new(app, source));
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(
-                dialog.entrance(DialogEntrance::FadeSlide),
-                t("Move this PC's books to the cloud?", "¿Mover a la nube los registros de esta PC?"),
-                560.,
-                &p,
-            )
-            .child(crate::ui::forms::sheet::body(form.clone(), &p))
-            .on_ok(confirm(&form))
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .entrance(DialogEntrance::FadeSlide)
+                .title(t("Move this PC's books to the cloud?", "¿Mover a la nube los registros de esta PC?"))
+                .w(px(560.))
+                .child(form.clone())
+                .on_ok(confirm(&form))
         });
     }
 
@@ -1205,9 +1045,10 @@ impl VzApp {
             let dialog = dialog.entrance(DialogEntrance::FadeSlide);
             let handle = form.read(cx).confirm.focus_handle(cx);
             focus_once(&first, &handle, window, cx);
-            let p = palette(cx);
-            crate::ui::forms::sheet::frame(dialog, t("Delete this business?", "¿Eliminar este negocio?"), 520., &p)
-                .child(crate::ui::forms::sheet::body(changed.watch(form.clone()), &p))
+            dialog
+                .title(t("Delete this business?", "¿Eliminar este negocio?"))
+                .w(px(520.))
+                .child(changed.watch(form.clone()))
                 .on_ok(confirm(&form))
                 .on_cancel(changed.ask())
         });
@@ -1263,76 +1104,6 @@ mod tests {
             window.close_dialog(cx);
         });
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
-    }
-
-    /// P1-12a: on short windows (the minimum and 1280 × 800 at 125%), a
-    /// sheet's footer stays inside the sheet, for a sheet over another too.
-    #[gpui::test]
-    fn a_sheet_footer_stays_in_view_on_short_windows(cx: &mut TestAppContext) {
-        for h in [560., 608.] {
-            let (app, cx) = test_app(cx, Store::in_memory());
-            cx.simulate_resize(gpui::size(px(720.), px(h)));
-            cx.run_until_parked();
-            cx.update(|window, cx| app.update(cx, |a, cx| a.payment_dialog(None, None, window, cx)));
-            cx.run_until_parked();
-            cx.update(|window, cx| app.update(cx, |a, cx| a.open_entry_form(EntryKind::Expense, None, window, cx)));
-            cx.run_until_parked();
-            // The newest footer and its sheet (a debug selector keeps the
-            // last drawn).
-            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
-            let sheet = cx.debug_bounds("dialog-1").expect("the second sheet is drawn");
-            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
-            assert!(sheet.bottom() <= px(h), "{h}: {sheet:?}");
-            cx.update(|window, cx| window.close_dialog(cx));
-            cx.run_until_parked();
-            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
-            let sheet = cx.debug_bounds("dialog-0").expect("the sheet is drawn");
-            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
-            cx.update(|window, cx| window.close_dialog(cx));
-        }
-    }
-
-    /// P1-7a: a choice in Record payment's pickers counts as typing, so
-    /// Escape then asks before throwing it away (`ask_form`).
-    #[gpui::test]
-    fn a_payment_choice_keeps_the_form_open_until_discarded(cx: &mut TestAppContext) {
-        let (app, cx) = test_app(cx, Store::in_memory());
-        let form = cx.update(|window, cx| app.update(cx, |a, cx| a.payment_dialog(None, None, window, cx)));
-        cx.run_until_parked();
-        let field = cx.debug_bounds("pay-with").expect("the Paid with field is drawn");
-        cx.simulate_click(field.center(), Modifiers::default());
-        cx.run_until_parked();
-        cx.simulate_keystrokes("down enter");
-        cx.run_until_parked();
-        assert!(cx.update(|_, cx| form.read(cx).chose), "a way to pay was chosen");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the choice is not thrown away");
-        cx.update(|window, cx| {
-            window.close_dialog(cx);
-            window.close_dialog(cx);
-        });
-    }
-
-    /// P1-7b (U2): a kept save shows on its button for a moment while the
-    /// form stays open; Escape waits (no question), then the form closes by
-    /// itself and the message follows.
-    #[gpui::test]
-    fn a_saved_form_holds_then_closes_by_itself(cx: &mut TestAppContext) {
-        let (app, cx) = test_app(cx, Store::in_memory());
-        cx.update(|window, cx| app.update(cx, |a, cx| a.open_capital_form(CapitalKind::Contribution, window, cx)));
-        cx.run_until_parked();
-        cx.simulate_keystrokes("5 0 0 enter");
-        cx.run_until_parked();
-        assert!(cx.update(|window, cx| window.has_active_dialog(cx)), "the button shows Saved first");
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        let said = |cx: &mut VisualTestContext| app.read_with(cx, |a, _| a.toasts.borrow().shown.len());
-        assert_eq!(said(cx), 0, "the message waits for the form to close");
-        cx.executor().advance_clock(crate::ui::kit::Saved::pause(false) + std::time::Duration::from_millis(50));
-        cx.run_until_parked();
-        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "closed by itself, with no question left open");
-        assert_eq!(said(cx), 1);
     }
 
     /// Q17: with no cloud business open, a cloud-linked backup is refused

@@ -236,5 +236,5 @@ examples/          demo data seeder
 
 ## Licenses
 
-Manrope typeface (the app and its receipts): SIL Open Font License 1.1 (`assets/fonts/Manrope-LICENSE.txt`).
+Inter typeface: SIL Open Font License 1.1 (`assets/fonts/Inter-LICENSE.txt`).
 Icons: Lucide (ISC), bundled through GPUI Kit.

@@ -521,8 +521,7 @@ impl Book {
                 s.overdue_amount += q.overdue_amount;
                 match display_status(&loan.facts, &q, as_of) {
                     DisplayStatus::Overdue => s.overdue_loans += 1,
-                    // Due today counts with due soon (owner pick D2, 2026-12-01).
-                    DisplayStatus::DueToday | DisplayStatus::DueSoon => s.due_soon_loans += 1,
+                    DisplayStatus::DueSoon => s.due_soon_loans += 1,
                     _ => {}
                 }
                 s.expected_monthly_interest += loan.monthly_interest(&pos);

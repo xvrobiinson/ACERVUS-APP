@@ -88,10 +88,8 @@ gpui_kit::assets::icon_assets!(
         LogOut,
         // Settings › About: Copy email.
         Copy,
-        // A clickable card's arrow (2026-11-11), and a figure that went up.
+        // A clickable card's arrow (2026-11-11).
         ArrowUpRight,
-        // A figure that went down (Visual Evolution P1-5).
-        ArrowDownRight,
         // The date field's title, which opens the years (2026-11-11).
         ChevronDown,
         // The Team section: which device someone is on (2026-11-11).
@@ -107,11 +105,6 @@ impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(found) = AppIcons.load(path)? {
             return Ok(Some(found));
-        }
-        // The web's icons (`ui::web_icon`), drawn on every page since the
-        // switch-over.
-        if let Some(svg) = ui::web_icon::load(path).or_else(|| ui::web_icon::load_heavy(path)) {
-            return Ok(Some(Cow::Owned(svg)));
         }
         gpui_kit::assets::Assets.load(path)
     }
@@ -263,20 +256,16 @@ fn main() {
         _ => {}
     }
     let path = database::default_db_path();
-    // Debug demo mode only: the synthetic marker is checked before the store opens or migrates anything
-    // (a missing or unmarked ACERVUS_DB exits here, untouched). Does nothing in release builds.
     if let Ok(p) = &path {
-        acervus::app::demo_guard_before_open(p);
         log_environment(p);
     }
     let store = path.as_ref().map_err(|e| format!("{e:#}")).and_then(|p| Store::open(p.clone()).map_err(|e| format!("{e:#}")));
-    let (theme_pref, color_theme) =
-        store.as_ref().ok().and_then(|s| s.snapshot().ok()).map(|s| (s.settings.theme, s.settings.color_theme)).unwrap_or_default();
+    let theme_pref = store.as_ref().ok().and_then(|s| s.snapshot().ok()).map(|s| s.settings.theme).unwrap_or_default();
     let path_text = path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
 
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
-        ui::theme::install(theme_pref, color_theme, cx);
+        ui::theme::install(theme_pref, cx);
         app::bind_keys(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

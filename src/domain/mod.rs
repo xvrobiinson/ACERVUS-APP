@@ -6,4 +6,3 @@ pub mod loans;
 pub mod money;
 pub mod periods;
 pub mod portfolio;
-pub mod references;

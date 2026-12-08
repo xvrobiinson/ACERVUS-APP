@@ -14,48 +14,9 @@ pub fn hide_title_and_icon(window: &gpui_kit::Window) {
     let _ = window;
 }
 
-/// Colors the title bar like the page (the native redesign, V-1): Windows 11
-/// paints the bar in `rgb` (0xRRGGBB), and its buttons follow `dark` (light
-/// glyphs on a dark bar). Windows 10 takes only light or dark. Snapping and
-/// the buttons stay Windows' own.
-pub fn tint_title_bar(window: &gpui_kit::Window, rgb: u32, dark: bool) {
-    #[cfg(windows)]
-    if let Some(h) = crate::file_picker::owner_of(window) {
-        imp::tint(h, rgb, dark);
-    }
-    #[cfg(not(windows))]
-    let _ = (window, rgb, dark);
-}
-
-/// A color as 0xRRGGBB, for `tint_title_bar`.
-pub fn rgb_of(c: gpui_kit::Hsla) -> u32 {
-    let c = gpui_kit::Rgba::from(c);
-    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
-    (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b)
-}
-
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-    use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-
-    pub fn tint(hwnd: isize, rgb: u32, dark: bool) {
-        let hwnd = HWND(hwnd as *mut _);
-        let dark = windows::core::BOOL::from(dark);
-        // Windows wants 0x00BBGGRR.
-        let colorref: u32 = ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF);
-        // SAFETY: a live window of this process; each value is the size Windows expects.
-        unsafe {
-            if let Err(e) = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4) {
-                log::warn!("could not set the title bar's dark mode: {e}");
-            }
-            // Windows 10 doesn't know this one: it says so and nothing changes.
-            if let Err(e) = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &colorref as *const _ as *const _, 4) {
-                log::debug!("title bar color not supported here: {e}");
-            }
-        }
-    }
-
     use windows::Win32::UI::Controls::{SetWindowThemeAttribute, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON};
     use windows::Win32::UI::WindowsAndMessaging::{CreateIcon, ICON_SMALL, SendMessageW, WM_SETICON};
 

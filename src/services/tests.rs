@@ -240,7 +240,7 @@ fn settings_round_trip() {
     let mut st = s.snapshot().unwrap().settings;
     assert_eq!(st, Settings::default());
     st.currency_code = "USD".into();
-    st.receipt_name = "Préstamos Aurora".into();
+    st.receipt_name = "Préstamos Valdez".into();
     st.language = crate::i18n::Lang::Es;
     st.default_rate = Rate(150_000);
     st.show_interest_line = !st.show_interest_line;

@@ -179,16 +179,7 @@ fn books_from_0_17_upgrade_with_every_payment_and_no_choice() {
         let old = loan5_payment(11, "2026-12-01", 2_000, (2_000, 0), "custom", None);
         s.apply_cloud(&snap(interest_only_book(json!([earlier, old])))).unwrap();
         // What 0.17.1's schema lacks.
-        s.conn()
-            .execute_batch(
-                "ALTER TABLE payments DROP COLUMN split_choice;
-                 ALTER TABLE clients DROP COLUMN client_number;
-                 ALTER TABLE clients DROP COLUMN next_loan_number;
-                 ALTER TABLE loans DROP COLUMN loan_number;
-                 ALTER TABLE loans DROP COLUMN \"ref\";
-                 DELETE FROM schema_migrations WHERE version > 12;",
-            )
-            .unwrap();
+        s.conn().execute_batch("ALTER TABLE payments DROP COLUMN split_choice; DELETE FROM schema_migrations WHERE version > 12;").unwrap();
         assert_eq!(crate::database::schema_version(s.conn()).unwrap(), 12);
         rows(s.conn())
     };

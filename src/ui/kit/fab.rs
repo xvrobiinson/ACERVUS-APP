@@ -81,7 +81,6 @@ impl RenderOnce for Fab {
             }
         };
         let (over_button, on_button_hover) = hover_state(&scoped(&self.id, "button"), window, cx);
-        let calm = cx.reduce_motion();
         let rows = self.items.into_iter().enumerate().rev().map(|(ix, item)| {
             let (ink, fill, chip_ink, chip_fill) = if item.primary {
                 (p.on_accent, p.accent, p.on_accent, faded(p.on_accent, 0.18))
@@ -113,21 +112,9 @@ impl RenderOnce for Fab {
                     set(false, cx);
                     f(e, w, cx);
                 })
-                .relative()
-                .map(|d| {
-                    if calm {
-                        return d.into_any_element();
-                    }
-                    // Each choice grows out of the +, the nearest first, 30 ms
-                    // apart (the web's U3, P1-8b 3A): it starts as far down as
-                    // the button and comes up into its place.
-                    let from = (ix + 1) as f32 * 56. + 24.;
-                    d.with_animation(
-                        scoped(&rid, "grow"),
-                        super::motion::arrival(std::time::Duration::from_millis(30 * ix as u64)),
-                        move |d, t| d.opacity((t * 1.6).clamp(0.0, 1.0)).top(px(from * (1.0 - t))),
-                    )
-                    .into_any_element()
+                // Each item rises into place.
+                .with_spring(scoped(&rid, "rise"), SpringAnimation::new(motion::RISE).to(1.0f32).from(0.0), |d, t| {
+                    d.opacity(t.clamp(0.0, 1.0)).mt(px(10. * (1.0 - t)))
                 })
         });
         let stack = open.then(|| {
@@ -164,7 +151,8 @@ impl RenderOnce for Fab {
                 .size(px(56.))
                 .rounded_full()
                 .justify_center()
-                .map(|d| emerald(d, &p, hovered))
+                .bg(if hovered { p.accent_hover } else { p.accent })
+                .shadow(elevation(&p, Elevation::Floating))
                 .cursor_pointer()
                 .on_hover(move |h, w, cx| {
                     on_hover(h, w, cx);
@@ -172,61 +160,11 @@ impl RenderOnce for Fab {
                 })
                 .when(!open, |d| d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)))
                 .on_click(move |_, _, cx| toggle(!open, cx))
-                .child(swap_icon(&self.id, open, p.fab().ink, calm)),
+                .child(icon(IconName::Plus, p.on_accent, 24.).with_spring(
+                    scoped(&self.id, "turn"),
+                    SpringAnimation::new(motion::CONTROL).to(open),
+                    |i, t| i.rotate(radians(std::f32::consts::FRAC_PI_4 * 3. * t.0)),
+                )),
         )
     }
-}
-
-/// The + and the ×, one over the other: opening crossfades them, each
-/// turning a quarter as it goes (the web's `SwapIcon turn`, without its
-/// blur; P1-8b 3A). With reduced motion the one that applies shows at once.
-fn swap_icon(id: &ElementId, open: bool, ink: Hsla, calm: bool) -> AnyElement {
-    let glyph = |name: &'static str| crate::ui::web_icon::web_icon_bold(name, ink, 24.);
-    if calm {
-        return glyph(if open { "close" } else { "plus" }).into_any_element();
-    }
-    let quarter = std::f32::consts::FRAC_PI_2;
-    let layer = |name: &'static str, key: &'static str, shows: bool| {
-        div().absolute().inset_0().flex().items_center().justify_center().child(glyph(name).with_spring(
-            scoped(id, key),
-            SpringAnimation::new(motion::CONTROL).to(open),
-            move |i, t| {
-                // 0 shut, 1 open; this layer's own share of the swap.
-                let s = if shows { t.0 } else { 1.0 - t.0 };
-                let turn = if shows { -quarter * (1.0 - t.0) } else { quarter * t.0 };
-                i.with_transformation(Transformation::scale(size(0.6 + 0.4 * s, 0.6 + 0.4 * s)).with_rotation(radians(turn)))
-                    .text_color(ink.opacity(s.clamp(0.0, 1.0)))
-            },
-        ))
-    };
-    div().relative().size(px(24.)).child(layer("plus", "plus", false)).child(layer("close", "close", true)).into_any_element()
-}
-
-/// The web's Emerald + (side-nav.css, Option B): a deep green body with a
-/// highlight on top and a soft shadow; under the pointer a mint glow. In dark
-/// it also keeps a faint mint halo at rest.
-fn emerald(d: Stateful<Div>, p: &crate::ui::theme::Palette, hovered: bool) -> Stateful<Div> {
-    let f = p.fab();
-    let s = |color: Hsla, y: f32, blur: f32, spread: f32, inset: bool| BoxShadow {
-        color,
-        offset: point(px(0.), px(y)),
-        blur_radius: px(blur),
-        spread_radius: px(spread),
-        inset,
-    };
-    let top = s(hsla(0., 0., 1., if hovered { 0.22 } else { 0.18 }), 1., 1., 0., true);
-    let shadows = if hovered {
-        vec![s(f.ring, 0., 0., 4., false), s(f.glow, 0., 26., 8., false), top]
-    } else if p.dark {
-        vec![
-            s(f.ring.opacity(0.47), 0., 0., 4., false),
-            s(f.glow.opacity(0.36), 0., 14., 0., false),
-            s(f.shadow, 6., 12., 0., false),
-            top,
-            s(hsla(0., 0., 0., 0.18), -2., 4., 0., true),
-        ]
-    } else {
-        vec![s(f.shadow, 6., 12., 0., false), top, s(hsla(0., 0., 0., 0.18), -2., 4., 0., true)]
-    };
-    d.bg(linear_gradient(155., linear_color_stop(f.from, 0.), linear_color_stop(f.to, 0.82))).shadow(shadows)
 }
