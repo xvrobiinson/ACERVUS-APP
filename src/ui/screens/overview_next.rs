@@ -138,43 +138,17 @@ impl VzApp {
     }
 
     /// The blocks in the saved order, in rows of four columns as on the web
-    /// (overview-layout.ts): a full block takes the row, a half one two
-    /// columns, Loans and capital and Clients one. The cards in a row are as
-    /// tall as each other. Narrower, a row of three puts its first block on a
-    /// row of its own; below 700 everything stacks.
+    /// (overview-layout.ts): Large takes the row, Medium two columns, Small
+    /// one. The cards in a row are as tall as each other. Narrower, a row of
+    /// three puts its first block on a row of its own; below 700 everything
+    /// stacks.
     fn next_blocks(&mut self, p: &Palette, width: f32, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let w = crate::ui::theme::Width::of(width);
         let s = self.summary_now();
         let allowed: Vec<Block> = self.overview_blocks().into_iter().filter(|b| *b != Block::Figures).collect();
-        let saved = &self.settings().overview_layout;
-        // Never arranged: the web's order and widths.
-        let layout =
-            if *saved == crate::services::overview_layout::OverviewLayout::default() { web_default_layout() } else { saved.clone() };
-        let order: Vec<Block> = layout.blocks.iter().copied().filter(|b| allowed.contains(b) && layout.shows(*b)).collect();
-        let units = |b: Block| {
-            if !layout.half.contains(&b) {
-                4
-            } else if matches!(b, Block::Capital | Block::Clients) {
-                1
-            } else {
-                2
-            }
-        };
-        let mut rows: Vec<Vec<Block>> = Vec::new();
-        let mut used = 0;
-        for b in order {
-            let u = units(b);
-            match rows.last_mut() {
-                Some(row) if used + u <= 4 => {
-                    row.push(b);
-                    used += u;
-                }
-                _ => {
-                    rows.push(vec![b]);
-                    used = u;
-                }
-            }
-        }
+        let layout = self.settings().overview_layout.clone();
+        let units = |b: Block| layout.size_of(b).units();
+        let rows = layout.rows(&allowed);
         let glide = self.motion.gliding();
         let mut out = Vec::new();
         for row in rows {
@@ -384,7 +358,7 @@ impl VzApp {
             .hover(move |s| s.bg(surface).text_color(ink))
             .child(web_icon("sliders", muted, 15.))
             .child(t("Arrange", "Organizar"))
-            .on_click(cx.listener(|this, _, _, cx| this.set_customizing(true, cx)))
+            .on_click(cx.listener(|this, _, w, cx| this.set_customizing(true, w, cx)))
             .into_any_element()
     }
 
@@ -1164,18 +1138,6 @@ impl VzApp {
             })
             .into_any_element()
     }
-}
-
-/// The web's default Overview (src/lib/overview-layout.ts) in this app's
-/// blocks: the chart beside Needs attention, then Payments, Loans and capital
-/// and Clients, then where the money is and the rest.
-fn web_default_layout() -> crate::services::overview_layout::OverviewLayout {
-    let mut l = crate::services::overview_layout::OverviewLayout::default();
-    let first = [Block::Figures, Block::Growth, Block::Today, Block::Recent, Block::Capital, Block::Clients, Block::Money, Block::Mine];
-    let rest: Vec<Block> = l.blocks.iter().copied().filter(|b| !first.contains(b)).collect();
-    l.blocks = first.into_iter().chain(rest).collect();
-    l.half = vec![Block::Growth, Block::Today, Block::Recent, Block::Capital, Block::Clients, Block::Money];
-    l
 }
 
 /// A card's head row: the title on the left, an action on the right

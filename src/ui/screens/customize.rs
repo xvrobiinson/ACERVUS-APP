@@ -1,7 +1,8 @@
 //! Arranging the Overview (Customize): each block gets a bar to drag it by,
-//! arrows to move it, Half/Full and Hide; each figure gets arrows and a
+//! arrows to move it, its sizes and Hide; each figure gets arrows and a
 //! show/hide eye; hidden blocks wait in a tray at the bottom. Every change
-//! is saved at once and the blocks slide to their new places.
+//! is saved on this PC at once and the blocks slide to their new places;
+//! Done sends the cards to the account on a cloud business.
 
 use std::rc::Rc;
 
@@ -104,14 +105,34 @@ impl VzApp {
 
     /// Changes the Overview's arrangement, saves it, and lets the blocks
     /// slide to their new places.
+    /// On a cloud business the change waits as this person's until Done
+    /// sends it.
     pub(crate) fn edit_layout(&mut self, f: impl FnOnce(&mut OverviewLayout), window: &mut Window, cx: &mut Context<Self>) {
         self.arm_glide();
-        self.update_settings(|s| f(&mut s.overview_layout), window, cx);
+        let who = self.overview_author();
+        self.update_settings(
+            |s| {
+                let before = s.overview_layout.clone();
+                f(&mut s.overview_layout);
+                if let Some(who) = who.filter(|_| !s.overview_layout.same_cards(&before)) {
+                    s.overview_owner = who;
+                    s.overview_pending = true;
+                }
+            },
+            window,
+            cx,
+        );
     }
 
-    pub(crate) fn set_customizing(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_customizing(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.arm_glide();
         self.customizing = on;
+        // Nothing to send: an answer that came while arranging is asked again.
+        if !on && self.overview_waiting() {
+            self.send_overview(window, cx);
+        } else if !on {
+            self.load_overview(window, cx);
+        }
         cx.notify();
     }
 
@@ -149,7 +170,7 @@ impl VzApp {
                     .primary()
                     .icon(IconName::Check)
                     .label(t("Done", "Listo"))
-                    .on_click(cx.listener(|this, _, _, cx| this.set_customizing(false, cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.set_customizing(false, w, cx))),
             )
             .into_any_element()
     }
@@ -164,7 +185,7 @@ impl VzApp {
         let at = shown.iter().position(|x| *x == b).unwrap_or(0);
         let label = b.label();
         let key = b.key();
-        let half = layout.is_half(b);
+        let size = layout.size_of(b);
         let (up_allowed, down_allowed) = (allowed.clone(), allowed.clone());
         let mini = |id: (&'static str, &'static str), icon_name: IconName, tip: String| {
             Button::new(SharedString::from(format!("{}-{}", id.0, id.1))).ghost().size(ButtonSize::Mini).icon(icon_name).tooltip(tip)
@@ -198,12 +219,12 @@ impl VzApp {
                 d.child(
                     Segmented::pick(
                         SharedString::from(format!("ov-size-{key}")),
-                        [(true, t("Half", "Mitad")), (false, t("Full", "Completo"))],
-                        half,
+                        b.sizes().iter().map(|s| (*s, s.label())),
+                        size,
                         cx,
-                        move |this, half, w, cx| this.edit_layout(|l| l.set_half(b, half), w, cx),
+                        move |this, size, w, cx| this.edit_layout(|l| l.set_size(b, size), w, cx),
                     )
-                    .cell_width(52.),
+                    .cell_width(64.),
                 )
             })
             .child(
@@ -333,9 +354,9 @@ mod tests {
         let (app, cx) = crate::ui::forms::test_app(cx, Store::in_memory());
         cx.update(|window, cx| {
             app.update(cx, |a, cx| {
-                a.set_customizing(true, cx);
+                a.set_customizing(true, window, cx);
                 a.edit_layout(|l| l.set_shown(Block::Money, false), window, cx);
-                a.edit_layout(|l| l.drop_onto(Block::Recent, Block::Figures), window, cx);
+                a.edit_layout(|l| l.drop_onto(Block::Recent, Block::Today), window, cx);
             })
         });
         cx.run_until_parked();
@@ -343,9 +364,11 @@ mod tests {
             app.update(cx, |a, cx| {
                 let saved = a.store.snapshot().unwrap().settings.overview_layout;
                 assert!(!saved.shows(Block::Money));
-                assert_eq!(saved.blocks[0], Block::Recent);
+                assert_eq!(saved.blocks[1], Block::Recent);
+                // Books kept only on this PC: nothing waits to go to an account.
+                assert!(!a.settings().overview_pending && a.settings().overview_owner.is_empty());
                 a.edit_layout(|l| *l = OverviewLayout::default(), window, cx);
-                a.set_customizing(false, cx);
+                a.set_customizing(false, window, cx);
             })
         });
         cx.run_until_parked();

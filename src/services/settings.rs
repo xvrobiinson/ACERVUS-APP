@@ -448,8 +448,15 @@ pub struct Settings {
     pub midnight_note: MidnightNote,
     pub chart_range: ChartRange,
     pub show_interest_line: bool,
-    /// What the Overview shows and in what order (this PC's own).
+    /// What the Overview shows, in what order and how wide, for this
+    /// business (a cloud business's also goes with the account,
+    /// `app::overview_cards`).
     pub overview_layout: OverviewLayout,
+    /// Whose cards those are on a cloud business (their email; empty: this
+    /// PC's own, never with an account).
+    pub overview_owner: String,
+    /// A change made here waits for that person's account: "Saved on this PC".
+    pub overview_pending: bool,
     /// Filter by on Payments, Loans and Clients (this PC's own, kept until
     /// cleared; 2026-11-11).
     pub payments_filter: super::list_filters::PaymentsBy,
@@ -506,6 +513,8 @@ impl Default for Settings {
             chart_range: ChartRange::SixMonths,
             show_interest_line: true,
             overview_layout: OverviewLayout::default(),
+            overview_owner: String::new(),
+            overview_pending: false,
             payments_filter: Default::default(),
             loans_filter: Default::default(),
             clients_filter: Default::default(),
@@ -585,7 +594,13 @@ impl Settings {
             midnight_note: get("midnight_note").map(MidnightNote::from_key).unwrap_or_default(),
             chart_range: get("chart_range").map(ChartRange::from_key).unwrap_or(d.chart_range),
             show_interest_line: flag("show_interest_line", d.show_interest_line),
-            overview_layout: get("overview_layout2").map(OverviewLayout::from_key).unwrap_or_default(),
+            // Nothing kept in the shared format yet: the older line, carried over once (P2 pick 7A).
+            overview_layout: match get("overview_cards").filter(|c| !c.is_empty()) {
+                Some(cards) => super::overview_web::from_text(cards, &OverviewLayout::carried(get("overview_layout2"))),
+                None => OverviewLayout::carried(get("overview_layout2")),
+            },
+            overview_owner: get("overview_owner").unwrap_or_default().to_string(),
+            overview_pending: flag("overview_pending", false),
             payments_filter: super::list_filters::from_setting(get("filters_payments").unwrap_or_default()),
             loans_filter: super::list_filters::from_setting(get("filters_loans").unwrap_or_default()),
             clients_filter: super::list_filters::from_setting(get("filters_clients").unwrap_or_default()),
@@ -633,6 +648,9 @@ impl Settings {
             ("show_interest_line", b(self.show_interest_line)),
             // "2": the clean look's blocks (2026-11-09) start everyone on its arrangement.
             ("overview_layout2", self.overview_layout.key()),
+            ("overview_cards", super::overview_web::stored_text(&self.overview_layout)),
+            ("overview_owner", self.overview_owner.clone()),
+            ("overview_pending", b(self.overview_pending)),
             ("filters_payments", super::list_filters::to_setting(&self.payments_filter)),
             ("filters_loans", super::list_filters::to_setting(&self.loans_filter)),
             ("filters_clients", super::list_filters::to_setting(&self.clients_filter)),
@@ -780,5 +798,31 @@ mod tests {
             let map = HashMap::from([("privacy_minutes".to_string(), odd.to_string())]);
             assert_eq!(Settings::from_map(&map).privacy_minutes, 2, "{odd}");
         }
+    }
+
+    /// The Overview's cards are kept in the shared format with who arranged
+    /// them; a PC that has only the older line carries it over once.
+    #[test]
+    fn the_overview_cards_are_kept_and_carried_over() {
+        use crate::services::overview_layout::{Block, Size};
+        let map = |pairs: Vec<(&str, String)>| -> HashMap<String, String> { pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect() };
+        let mut s = Settings::default();
+        s.overview_layout.set_size(Block::Recent, Size::L);
+        s.overview_owner = "someone@example.com".into();
+        s.overview_pending = true;
+        let back = Settings::from_map(&map(s.to_pairs()));
+        assert_eq!(
+            (back.overview_layout, back.overview_owner, back.overview_pending),
+            (s.overview_layout.clone(), s.overview_owner.clone(), true)
+        );
+        // Only the older line: arranged, it is kept; as shipped, the new default.
+        let old = "blocks=figures,recent,growth;hidden=money";
+        let carried = Settings::from_map(&map(vec![("overview_layout2", old.into())])).overview_layout;
+        assert_eq!(carried, OverviewLayout::from_key(old));
+        let shipped = Settings::from_map(&map(vec![("overview_layout2", String::new())])).overview_layout;
+        assert_eq!(shipped, OverviewLayout::default());
+        // Once kept in the shared format, the older line is only its figures' source.
+        let both = map(vec![("overview_cards", "{}".into()), ("overview_layout2", old.into())]);
+        assert!(Settings::from_map(&both).overview_layout.same_cards(&OverviewLayout::default()));
     }
 }

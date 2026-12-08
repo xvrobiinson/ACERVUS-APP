@@ -10,6 +10,7 @@ pub mod list_filters;
 pub mod loan_refs;
 pub(crate) mod numbering;
 pub mod overview_layout;
+pub mod overview_web;
 pub mod picture;
 pub mod receipt;
 pub mod receipt_text;
