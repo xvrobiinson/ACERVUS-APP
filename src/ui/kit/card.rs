@@ -5,7 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::ui::components::sel;
-use crate::ui::theme::{Elevation, Palette, RADIUS_CARD, Typeset as _, elevation_between, palette, space, text};
+use crate::ui::theme::{Elevation, Palette, Typeset as _, elevation_between, palette, space, text};
 
 #[derive(IntoElement)]
 pub struct Card {
@@ -88,9 +88,9 @@ impl RenderOnce for Card {
         });
         self.base
             .bg(face(&p))
-            .rounded(px(RADIUS_CARD))
+            .rounded(px(p.card_radius()))
             .border_1()
-            .border_color(p.border)
+            .border_color(p.card_edge())
             .shadow(elevation_between(&p, self.elevation, Elevation::Lifted, self.lift))
             .children(header)
             .children(self.children)

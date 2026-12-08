@@ -6,7 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{DATE_WIDTH, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, picked_date, reason_input, value};
+use super::sheet;
+use super::{date_field, error_banner, field_row, grow_field, invalid_date, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::domain::money::{Cents, MoneyFormat, parse_money};
 use crate::domain::portfolio::{Account, CapitalKind};
@@ -14,10 +15,14 @@ use crate::i18n::t;
 use crate::services::{Record, Snapshot};
 use crate::sync::change::Change;
 use crate::tr;
+use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::theme::{palette, space};
 
 pub struct CapitalForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     pub kind: CapitalKind,
@@ -64,6 +69,7 @@ impl CapitalForm {
         });
         let reason = reason_input(window, cx);
         let date = date_field(existing.as_ref().map_or(crate::utils::dates::today(), |c| c.occurred_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.subscribe(&date, |_, _, _: &DateChanged, cx| cx.notify())];
         for input in [&amount, &notes, &reason] {
             subs.push(cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -72,7 +78,21 @@ impl CapitalForm {
                 }
             }));
         }
-        Self { app, snap, kind, editing, amount, date, notes, reason, error: None, show_errors: false, on_saved: None, _subs: subs }
+        Self {
+            app,
+            snap,
+            kind,
+            editing,
+            amount,
+            date,
+            notes,
+            reason,
+            done: None,
+            error: None,
+            show_errors: false,
+            on_saved: None,
+            _subs: subs,
+        }
     }
 
     /// A new entry that starts with `amount` on `on` (what a loan is short
@@ -87,6 +107,7 @@ impl CapitalForm {
     ) -> Self {
         self.amount.update(cx, |s, cx| s.set_value(MoneyFormat::input_value(amount), window, cx));
         self.date = date_field(on, window, cx);
+        self.date.update(cx, |d, _| d.tall = true);
         self._subs.push(cx.subscribe(&self.date, |_, _, _: &DateChanged, cx| cx.notify()));
         self.on_saved = Some(on_saved);
         self
@@ -95,6 +116,9 @@ impl CapitalForm {
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let (Ok(amount), Some(date)) = (parse_money(&value(&self.amount, cx)), picked_date(&self.date, cx)) else {
             cx.notify();
@@ -118,22 +142,26 @@ impl CapitalForm {
         });
         match result {
             Ok(Ok(())) => {
-                window.close_dialog(cx);
-                if let Some(f) = self.on_saved.clone() {
-                    f(window, cx);
-                }
-                let _ = self.app.update(cx, |app, cx| {
-                    let m = app.settings().money().format(amount);
-                    let msg = match (editing, kind) {
-                        (Some(_), _) => t("Capital entry updated", "Movimiento de capital actualizado").to_string(),
-                        (None, CapitalKind::Contribution) => {
-                            tr!("{m} added to your lending capital", "{m} agregado a tu capital de préstamos")
-                        }
-                        (None, CapitalKind::Withdrawal) => {
-                            tr!("{m} withdrawn from your lending capital", "{m} retirado de tu capital de préstamos")
-                        }
-                    };
-                    app.notify_success(msg, window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    if let Some(f) = this.on_saved.clone() {
+                        f(window, cx);
+                    }
+                    let _ = this.app.update(cx, |app, cx| {
+                        let m = app.settings().money().format(amount);
+                        let msg = match (editing, kind) {
+                            (Some(_), _) => t("Capital entry updated", "Movimiento de capital actualizado").to_string(),
+                            (None, CapitalKind::Contribution) => {
+                                tr!("{m} added to your lending capital", "{m} agregado a tu capital de préstamos")
+                            }
+                            (None, CapitalKind::Withdrawal) => {
+                                tr!("{m} withdrawn from your lending capital", "{m} retirado de tu capital de préstamos")
+                            }
+                        };
+                        app.notify_success(msg, window, cx);
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -146,7 +174,7 @@ impl CapitalForm {
 }
 
 impl Render for CapitalForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let money = self.snap.settings.money();
         let amount = parse_money(&value(&self.amount, cx));
@@ -185,26 +213,33 @@ impl Render for CapitalForm {
             this.kind = k;
             cx.notify();
         });
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .when(self.editing.is_some(), |d| d.child(field(&p, t("Type", "Tipo"), kind_control, None, None)))
-            .child(
-                field_row()
-                    .child(grow_field(field(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .when(self.editing.is_some(), |d| d.child(sheet::field(&p, t("Type", "Tipo"), sheet::choice(kind_control, &p), None, None)))
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Amount", "Monto"),
+                            sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                            Some(hint),
+                            amount_err,
+                        )))
+                        .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                )
+                .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
+                .when(self.editing.is_some(), |d| {
+                    d.child(sheet::field(
                         &p,
-                        t("Amount", "Monto"),
-                        Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
-                        Some(hint),
-                        amount_err,
-                    )))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
-            )
-            .child(field(&p, t("Note", "Nota"), Input::new(&self.notes), None, None))
-            .when(self.editing.is_some(), |d| {
-                d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None))
-            })
-            .child(footer(
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), &p),
+                        None,
+                        None,
+                    ))
+                }),
+            sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -212,8 +247,10 @@ impl Render for CapitalForm {
                     (None, CapitalKind::Withdrawal) => t("Withdraw", "Retirar"),
                 },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }

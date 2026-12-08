@@ -36,6 +36,8 @@ pub(crate) enum CardLink {
     Pay(i64, Cents),
     /// The open loan's schedule, scrolled to this row (its first late one).
     Schedule(Option<usize>),
+    /// Payments opened on To confirm.
+    ToConfirm,
 }
 
 /// Where each anchor was last drawn (window coordinates).
@@ -59,6 +61,10 @@ impl VzApp {
     pub(crate) fn open_link(&mut self, to: CardLink, window: &mut Window, cx: &mut Context<Self>) {
         match to {
             CardLink::Route(r) => self.navigate(r, window, cx),
+            CardLink::ToConfirm => {
+                self.show_confirm_tab = true;
+                self.navigate(Route::Payments, window, cx);
+            }
             // A card opens Loans on what it promised: a saved "Filter by"
             // from earlier would narrow it to something else.
             CardLink::Loans(filter) => {

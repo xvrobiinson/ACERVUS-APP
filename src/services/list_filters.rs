@@ -132,7 +132,8 @@ pub const LOAN_STATUSES: [&str; 7] = ["ok", "soon", "late", "later", "paid", "go
 pub fn loan_status_key(s: DisplayStatus, days_late: i64) -> &'static str {
     match s {
         DisplayStatus::Active => "ok",
-        DisplayStatus::DueSoon => "soon",
+        // Due today is filtered with due soon, as the Overview counts it (owner pick D2).
+        DisplayStatus::DueToday | DisplayStatus::DueSoon => "soon",
         DisplayStatus::Overdue if days_late <= crate::ui::components::LATE_OVER_DAYS => "late",
         DisplayStatus::Overdue => "later",
         DisplayStatus::PaidOff => "paid",
@@ -182,7 +183,10 @@ pub const CLIENT_STATUSES: [&str; 3] = ["late", "ontime", "none"];
 pub fn client_status_key(loans: &[DisplayStatus]) -> &'static str {
     if loans.contains(&DisplayStatus::Overdue) {
         "late"
-    } else if loans.iter().any(|s| matches!(s, DisplayStatus::Active | DisplayStatus::DueSoon | DisplayStatus::Restructured)) {
+    } else if loans
+        .iter()
+        .any(|s| matches!(s, DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon | DisplayStatus::Restructured))
+    {
         "ontime"
     } else {
         "none"
@@ -269,6 +273,9 @@ mod tests {
         assert!(!LoansBy { when: When::Month, ..Default::default() }.passes(&l, today));
         assert_eq!(client_status_key(&[DisplayStatus::Active, DisplayStatus::Overdue]), "late");
         assert_eq!(client_status_key(&[DisplayStatus::PaidOff]), "none");
+        // Due today is filtered with due soon (owner pick D2) and is on time for its client.
+        assert_eq!(loan_status_key(DisplayStatus::DueToday, 0), "soon");
+        assert_eq!(client_status_key(&[DisplayStatus::DueToday]), "ontime");
         let c = ClientsBy::default();
         assert!(c.passes("late", Some("ana"), false));
         assert!(!c.passes("late", Some("ana"), true));

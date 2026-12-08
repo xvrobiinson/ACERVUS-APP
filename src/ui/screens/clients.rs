@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,13 +14,10 @@ use crate::domain::money::Cents;
 use crate::i18n::{count, t};
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{
-    Tone, avatar, empty_state, icon, kv, page_header, pill, pill_in, sel, status_color, table_header, table_row, th,
-};
-use crate::ui::forms::filter::FilterPage;
+use crate::ui::components::{Tone, avatar, kv, pill, pill_in, sel, status_color, table_header, table_row, th};
 use crate::ui::forms::reason::ReasonKind;
-use crate::ui::kit::{Button, Card, Dropdown, DropdownItem, ListRow, SortHeader, Stat, StatCards};
-use crate::ui::lists::{self, Key};
+use crate::ui::kit::Empty;
+use crate::ui::kit::{Button, Card, Dropdown, DropdownItem, ListRow, Stat, StatCards};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, Width, palette, space, tabular, text};
 
 /// Diameter of the avatar beside the profile title.
@@ -38,17 +34,21 @@ pub enum ClientColumn {
     Owes,
     InterestPaid,
     Status,
+    /// The redesign's list: the next day a payment falls due.
+    NextDue,
+    /// The redesign's list: the last day they paid.
+    LastPaid,
 }
 
 /// Status order for sorting: what needs attention first, archived last.
-fn status_rank(c: &Client, st: &ClientStats) -> i64 {
+pub(crate) fn status_rank(c: &Client, st: &ClientStats) -> i64 {
     if c.is_archived() {
         return 6;
     }
     match st.worst {
         Some(DisplayStatus::Overdue) => 0,
         Some(DisplayStatus::Defaulted) => 1,
-        Some(DisplayStatus::DueSoon) => 2,
+        Some(DisplayStatus::DueToday | DisplayStatus::DueSoon) => 2,
         _ if st.active_loans > 0 => 3,
         _ => 4,
     }
@@ -96,237 +96,17 @@ impl VzApp {
         s
     }
 
-    fn client_status_pill(&self, p: &Palette, c: &Client, stats: &ClientStats) -> Div {
+    pub(crate) fn client_status_pill(&self, p: &Palette, c: &Client, stats: &ClientStats) -> Div {
         if c.is_archived() {
             return pill(p, t("Archived", "Archivado"), Tone::Neutral);
         }
         match stats.worst {
-            Some(s @ (DisplayStatus::Overdue | DisplayStatus::Defaulted | DisplayStatus::DueSoon)) => {
+            Some(s @ (DisplayStatus::Overdue | DisplayStatus::Defaulted | DisplayStatus::DueToday | DisplayStatus::DueSoon)) => {
                 pill_in(s.label(), status_color(p, s, Some(stats.worst_days)))
             }
             _ if stats.active_loans > 0 => pill_in(DisplayStatus::Active.label(), status_color(p, DisplayStatus::Active, None)),
             _ => pill(p, t("No active loans", "Sin préstamos activos"), Tone::Neutral),
         }
-    }
-
-    pub(crate) fn render_clients(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = palette(cx);
-        let w = Width::of(self.content_width(window));
-        // Compact keeps name, balance and status; Medium adds the loan count.
-        let show_count = w >= Width::Medium;
-        let show_history = w >= Width::Wide;
-        let money = self.settings().money();
-        let query = self.client_search.read(cx).value().to_lowercase();
-        let archived_count = self.snap.clients.iter().filter(|c| c.is_archived()).count();
-        // Filter (status, collector, archived), kept on this PC (2026-11-11).
-        let by = self.settings().clients_filter.clone();
-        let cloud = self.cloud_copy();
-        // Who collects from each client, when the business has collectors.
-        let team = self.manages_collectors();
-        let show_collector = team && w >= Width::Medium;
-        let view = self.view();
-        let with_loans = self.snap.clients.iter().filter(|c| self.client_stats(c.id).active_loans > 0).count();
-        let mut visible: Vec<(&Client, ClientStats)> = self
-            .snap
-            .clients
-            .iter()
-            .filter(|c| {
-                let loans: Vec<_> =
-                    self.snap.book.loans.iter().filter(|l| l.client_id == c.id).map(|l| l.display_status(self.today)).collect();
-                let collector = if team { cloud.and_then(|s| s.collector_of(c.id)) } else { None };
-                let by = if team { by.clone() } else { crate::services::list_filters::ClientsBy { collectors: Vec::new(), ..by.clone() } };
-                by.passes(crate::services::list_filters::client_status_key(&loans), collector, c.is_archived())
-            })
-            .filter(|c| {
-                let opt = |v: &Option<String>| v.clone().unwrap_or_default();
-                lists::matches(&query, &[&c.full_name, &opt(&c.phone), &opt(&c.email), &opt(&c.id_number), &opt(&c.address), &c.notes])
-            })
-            .map(|c| (c, self.client_stats(c.id)))
-            .collect();
-        lists::sort_rows(&mut visible, self.client_sort, |(c, st), col| match col {
-            ClientColumn::Name => Key::text(&c.full_name),
-            ClientColumn::ActiveLoans => Key::Number(st.active_loans as i64),
-            ClientColumn::Borrowed => Key::Number(st.borrowed),
-            ClientColumn::Owes => Key::Number(st.outstanding),
-            ClientColumn::InterestPaid => Key::Number(st.interest_paid),
-            ClientColumn::Status => Key::Number(status_rank(c, st)),
-        });
-        let sort = self.client_sort;
-        let header_cell = |id: &'static str, label: &'static str, col: ClientColumn, cx: &mut Context<Self>| {
-            SortHeader::new(id, label, col, sort).on_click(cx.listener(move |this, _, _, cx| {
-                this.client_sort = this.client_sort.toggle(col);
-                cx.notify();
-            }))
-        };
-        let total = self.snap.clients.len() - archived_count;
-        let subtitle = {
-            let n = count(total, "client", "clients", "cliente", "clientes");
-            tr!("{n} · {with_loans} with active loans", "{n} · {with_loans} con préstamos activos")
-        };
-
-        let header = page_header(
-            &p,
-            t("Clients", "Clientes"),
-            Some(sel(subtitle).into_any_element()),
-            self.can(Need::ClientsAdd)
-                .then(|| {
-                    Button::new("new-client")
-                        .primary()
-                        .icon(IconName::UserPlus)
-                        .label(t("New client", "Nuevo cliente"))
-                        .tooltip("Ctrl+N")
-                        .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
-                        .into_any_element()
-                })
-                .into_iter()
-                .collect(),
-        );
-
-        let toolbar = h_flex()
-            .justify_between()
-            .gap(px(space::M))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(px(380.))
-                    .child(Input::new(&self.client_search).prefix(icon(IconName::Search, p.faint, 14.)).cleanable(true)),
-            )
-            .child(div().flex_none().child(self.filter_button(FilterPage::Clients, cx)));
-        let chips = self.filter_chips(FilterPage::Clients, cx);
-
-        let body =
-            if self.snap.clients.is_empty() {
-                empty_state(
-                    &p,
-                    IconName::Users,
-                    t("No clients yet", "Aún no hay clientes"),
-                    t(
-                        "Add the people you lend to. Each client keeps their loans, payments and notes together.",
-                        "Agrega a las personas a quienes prestas. Cada cliente guarda juntos sus préstamos, pagos y notas.",
-                    ),
-                    self.can(Need::ClientsAdd).then(|| {
-                        Button::new("empty-new-client")
-                            .primary()
-                            .label(t("Add your first client", "Agrega tu primer cliente"))
-                            .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
-                            .into_any_element()
-                    }),
-                )
-                .into_any_element()
-            } else if visible.is_empty() {
-                empty_state(
-                    &p,
-                    IconName::SearchX,
-                    t("No matching clients", "Ningún cliente coincide"),
-                    &{
-                        let q = query.trim();
-                        tr!("Nothing matches “{q}”.", "Nada coincide con “{q}”.")
-                    },
-                    None,
-                )
-                .into_any_element()
-            } else {
-                let head =
-                    table_header(&p)
-                        .child(div().flex_1().min_w_0().child(header_cell("sort-name", t("Client", "Cliente"), ClientColumn::Name, cx)))
-                        .when(show_collector, |d| d.child(div().w(px(200.)).flex_none().child(th(&p, t("Collector", "Cobrador")))))
-                        .when(show_count, |d| {
-                            d.child(
-                                ncolumn(90.).flex().justify_end().child(
-                                    header_cell("sort-active", t("Active loans", "Préstamos"), ClientColumn::ActiveLoans, cx).right(),
-                                ),
-                            )
-                        })
-                        .when(show_history, |d| {
-                            d.child(ncolumn(140.).flex().justify_end().child(
-                                header_cell("sort-borrowed", t("Total borrowed", "Total prestado"), ClientColumn::Borrowed, cx).right(),
-                            ))
-                        })
-                        .child(
-                            ncolumn(140.)
-                                .flex()
-                                .justify_end()
-                                .child(header_cell("sort-owes", t("Owes", "Debe"), ClientColumn::Owes, cx).right()),
-                        )
-                        .when(show_history, |d| {
-                            d.child(ncolumn(130.).flex().justify_end().child(
-                                header_cell("sort-interest", t("Interest paid", "Interés pagado"), ClientColumn::InterestPaid, cx).right(),
-                            ))
-                        })
-                        .child(
-                            ncolumn(130.)
-                                .flex()
-                                .justify_end()
-                                .child(header_cell("sort-status", t("Status", "Estado"), ClientColumn::Status, cx).right()),
-                        );
-                let rows = visible.iter().map(|(c, st)| {
-                    let id = c.id;
-                    let contact = [c.phone.clone(), c.email.clone()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-                    let menu = show_collector.then(|| self.collector_menu(("cl-collector", id as u64), id, cx));
-                    table_row(&p, ("client", id as u64), true)
-                        .child(
-                            h_flex().flex_1().min_w_0().gap(px(space::M)).child(avatar(&p, &c.full_name, c.id, 32.)).child(
-                                v_flex()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .typeset(text::BODY)
-                                            .text_color(if c.is_archived() { p.muted } else { p.text })
-                                            .truncate()
-                                            .child(sel(c.full_name.clone())),
-                                    )
-                                    .child(div().typeset(text::CAPTION).text_color(p.muted).truncate().child(sel(if contact.is_empty() {
-                                        t("No contact details", "Sin datos de contacto").to_string()
-                                    } else {
-                                        contact
-                                    }))),
-                            ),
-                        )
-                        .when_some(menu, |d, menu| {
-                            // Picking a collector doesn't open the client.
-                            d.child(
-                                div()
-                                    .id(("cl-collector-cell", id as u64))
-                                    .w(px(200.))
-                                    .flex_none()
-                                    .on_click(|_, _, cx| cx.stop_propagation())
-                                    .child(menu),
-                            )
-                        })
-                        .when(show_count, |d| d.child(ncolumn(90.).child(sel(st.active_loans.to_string()))))
-                        .when(show_history, |d| {
-                            d.child(ncolumn(140.).text_color(p.muted).child(sel(if view.amount_lent {
-                                money.format(st.borrowed)
-                            } else {
-                                "—".to_string()
-                            })))
-                        })
-                        .child(ncolumn(140.).child(sel(money.format(st.outstanding))))
-                        .when(show_history, |d| d.child(ncolumn(130.).text_color(p.muted).child(sel(money.format(st.interest_paid)))))
-                        .child(column(130.).flex().justify_end().child(self.client_status_pill(&p, c, st)))
-                        .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Client(id), w, cx)))
-                });
-                v_flex()
-                    .child(head)
-                    .children(
-                        rows.zip(visible.iter())
-                            .enumerate()
-                            .map(|(i, (r, (c, _)))| crate::ui::kit::motion::row_in(r, ("client-in", c.id as u64), i, None)),
-                    )
-                    .child(div().px(px(space::XL)).py(px(space::M)).typeset(text::CAPTION).text_color(p.faint).child(sel({
-                        let n = visible.len();
-                        tr!("{n} shown", "{n} en la lista")
-                    })))
-                    .into_any_element()
-            };
-
-        v_flex()
-            .child(header)
-            .child(toolbar.pb(px(space::L)))
-            .children(chips)
-            .child(Card::new().overflow_hidden().child(body))
-            .into_any_element()
     }
 
     pub(crate) fn render_client(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -383,7 +163,7 @@ impl VzApp {
                     .gap(px(space::S))
                     .when(self.manages_collectors(), |d| {
                         d.child(div().typeset(text::CAPTION).text_color(p.muted).child(t("Collector", "Cobrador")))
-                            .child(self.collector_menu("client-collector", id, cx))
+                            .child(self.collector_menu("client-collector", id, &self.collector_people(), cx))
                     })
                     .children(self.whatsapp_button(id, None, cx))
                     .children(self.client_actions(id, archived, &st, w, cx)),
@@ -445,8 +225,8 @@ impl VzApp {
                         .flex_1()
                         .min_w_0()
                         .child(div().typeset(text::BODY).truncate().child(sel({
-                            let lid = self.snap.loan_no(lid);
-                            tr!("Loan #{lid}", "Préstamo #{lid}")
+                            let lid = self.snap.loan_label(lid);
+                            tr!("Loan {lid}", "Préstamo {lid}")
                         })))
                         .child(div().typeset(text::CAPTION).font_features(tabular()).text_color(p.muted).truncate().child(sel(desc))),
                 )
@@ -469,19 +249,18 @@ impl VzApp {
                 .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(lid), w, cx)))
         });
         let loans_card = Card::new().overflow_hidden().title(t("Loans", "Préstamos")).child(if loans.is_empty() {
-            empty_state(
-                &p,
-                IconName::HandCoins,
-                t("No loans yet", "Aún no hay préstamos"),
+            Empty::new(
+                "loans",
                 t("Create a loan to track its interest and payments here.", "Crea un préstamo para seguir aquí sus intereses y pagos."),
-                (!archived && self.can(Need::Loans)).then(|| {
-                    Button::new("cl-empty-loan")
-                        .primary()
-                        .label(t("New loan", "Nuevo préstamo"))
-                        .on_click(cx.listener(move |this, _, w, cx| this.open_loan_form(Some(id), w, cx)))
-                        .into_any_element()
-                }),
             )
+            .title(t("No loans yet", "Aún no hay préstamos"))
+            .action((!archived && self.can(Need::Loans)).then(|| {
+                Button::new("cl-empty-loan")
+                    .primary()
+                    .label(t("New loan", "Nuevo préstamo"))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_loan_form(Some(id), w, cx)))
+                    .into_any_element()
+            }))
             .into_any_element()
         } else {
             v_flex()
@@ -511,8 +290,8 @@ impl VzApp {
                 .muted(reversed)
                 .leading(div().flex_none().size(px(space::S)).rounded_full().bg(if reversed { p.control } else { p.positive }))
                 .title({
-                    let (when, lid) = (ds.format(x.paid_on), self.snap.loan_no(x.loan_id));
-                    tr!("{when} · Loan #{lid}", "{when} · Préstamo #{lid}")
+                    let (when, lid) = (ds.format(x.paid_on), self.snap.loan_label(x.loan_id));
+                    tr!("{when} · Loan {lid}", "{when} · Préstamo {lid}")
                 })
                 .subtitle(if reversed {
                     let why = x.reversal_reason.clone().unwrap_or_default();
@@ -533,18 +312,16 @@ impl VzApp {
                 )
         });
         let timeline_card = Card::new().overflow_hidden().title(t("Payment history", "Historial de pagos")).child(if !view.history {
-            super::collect::history_hidden(&p)
+            super::collect::history_hidden()
         } else if pays.is_empty() {
-            empty_state(
-                &p,
-                IconName::Receipt,
-                t("No payments yet", "Aún no hay pagos"),
+            Empty::new(
+                "receipt",
                 t(
                     "Payments from this client appear here, newest first.",
                     "Los pagos de este cliente aparecen aquí, del más reciente al más antiguo.",
                 ),
-                None,
             )
+            .title(t("No payments yet", "Aún no hay pagos"))
             .into_any_element()
         } else {
             v_flex()
@@ -616,7 +393,7 @@ impl VzApp {
     /// ID number, address and photo, each only when the client has it; no
     /// card at all when they have none. The photo may show an identity
     /// document, so it stays hidden until asked for.
-    fn client_details(&self, p: &Palette, client: &Client, cx: &mut Context<Self>) -> Option<Card> {
+    pub(crate) fn client_details(&self, p: &Palette, client: &Client, cx: &mut Context<Self>) -> Option<Card> {
         let lines: Vec<(&str, String)> =
             [(t("ID number", "Identificación"), &client.id_number), (t("Address", "Dirección"), &client.address)]
                 .into_iter()

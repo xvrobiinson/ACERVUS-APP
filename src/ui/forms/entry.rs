@@ -9,9 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{
-    DATE_WIDTH, choice_tile, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, picked_date, reason_input, value,
-};
+use super::sheet;
+use super::{choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::domain::money::{MoneyFormat, parse_money};
 use crate::domain::portfolio::{Account, EntryKind};
@@ -19,10 +18,14 @@ use crate::i18n::t;
 use crate::services::{Record, Snapshot};
 use crate::sync::change::Change;
 use crate::tr;
+use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::theme::{Typeset as _, palette, space, text};
 
 pub struct EntryForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     pub kind: EntryKind,
@@ -82,6 +85,7 @@ impl EntryForm {
         });
         let reason = reason_input(window, cx);
         let date = date_field(existing.as_ref().map_or(crate::utils::dates::today(), |e| e.occurred_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let mut subs = vec![cx.subscribe(&date, |_, _, _: &DateChanged, cx| cx.notify())];
         for input in [&amount, &description, &reason] {
             subs.push(cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -91,6 +95,7 @@ impl EntryForm {
             }));
         }
         Self {
+            done: None,
             app,
             snap,
             kind,
@@ -150,6 +155,9 @@ impl EntryForm {
     /// dialog's Confirm action (Enter) and to the primary button. Whatever
     /// was typed stays when something is wrong.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         if self.saved {
             return;
         }
@@ -184,25 +192,29 @@ impl EntryForm {
         match result {
             Ok(Ok(())) => {
                 self.saved = true;
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    let m = app.settings().money().format(amount);
-                    let msg = match (editing, kind) {
-                        (Some(_), _) => t("Changes saved", "Cambios guardados").to_string(),
-                        (None, EntryKind::Transfer) => {
-                            let to = account.other().label();
-                            tr!("{m} moved to {to}", "{m} movido a {to}")
-                        }
-                        (None, EntryKind::Income) => {
-                            let into = account.label();
-                            tr!("Income of {m} recorded into {into}", "Ingreso de {m} registrado en {into}")
-                        }
-                        (None, _) => {
-                            let from = account.label();
-                            tr!("Expense of {m} recorded from {from}", "Gasto de {m} registrado de {from}")
-                        }
-                    };
-                    app.notify_success(msg, window, cx);
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        let m = app.settings().money().format(amount);
+                        let msg = match (editing, kind) {
+                            (Some(_), _) => t("Changes saved", "Cambios guardados").to_string(),
+                            (None, EntryKind::Transfer) => {
+                                let to = account.other().label();
+                                tr!("{m} moved to {to}", "{m} movido a {to}")
+                            }
+                            (None, EntryKind::Income) => {
+                                let into = account.label();
+                                tr!("Income of {m} recorded into {into}", "Ingreso de {m} registrado en {into}")
+                            }
+                            (None, _) => {
+                                let from = account.label();
+                                tr!("Expense of {m} recorded from {from}", "Gasto de {m} registrado de {from}")
+                            }
+                        };
+                        app.notify_success(msg, window, cx);
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -215,7 +227,7 @@ impl EntryForm {
 }
 
 impl Render for EntryForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let money = self.snap.settings.money();
         let today = crate::utils::dates::today();
@@ -306,49 +318,60 @@ impl Render for EntryForm {
             ),
             EntryKind::Adjustment => t("A correction to one account's balance.", "Una corrección al saldo de una cuenta."),
         };
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .when(new_record, |d| d.child(field(&p, t("Record type", "Tipo de registro"), record_type, None, None)))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(explain))
-            .child(field(
-                &p,
-                account_label,
-                account_tiles,
-                (self.kind == EntryKind::Transfer).then(|| {
-                    let to = self.account.other().label();
-                    tr!("Goes to {to}", "Pasa a {to}")
-                }),
-                None,
-            ))
-            .when(self.kind == EntryKind::Adjustment, |d| d.child(field(&p, t("Direction", "Sentido"), direction, None, None)))
-            .child(
-                field_row()
-                    .child(grow_field(field(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .when(new_record, |d| {
+                    d.child(sheet::field(&p, t("Record type", "Tipo de registro"), sheet::choice(record_type, &p), None, None))
+                })
+                .child(div().typeset(text::BODY).text_color(p.muted).child(explain))
+                .child(sheet::field(
+                    &p,
+                    account_label,
+                    account_tiles,
+                    (self.kind == EntryKind::Transfer).then(|| {
+                        let to = self.account.other().label();
+                        tr!("Goes to {to}", "Pasa a {to}")
+                    }),
+                    None,
+                ))
+                .when(self.kind == EntryKind::Adjustment, |d| {
+                    d.child(sheet::field(&p, t("Direction", "Sentido"), sheet::choice(direction, &p), None, None))
+                })
+                .child(
+                    field_row()
+                        .child(grow_field(sheet::field(
+                            &p,
+                            t("Amount", "Monto"),
+                            sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                            None,
+                            amount_err,
+                        )))
+                        .child(sheet::date_column(&p).child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
+                )
+                .child(sheet::field(
+                    &p,
+                    match self.kind {
+                        EntryKind::Expense => t("What was it for?", "¿En qué fue?"),
+                        EntryKind::Income => t("Where did it come from?", "¿De dónde vino?"),
+                        EntryKind::Transfer => t("Note", "Nota"),
+                        EntryKind::Adjustment => t("Reason for the adjustment", "Motivo del ajuste"),
+                    },
+                    sheet::tall(Input::new(&self.description), &p),
+                    None,
+                    desc_err,
+                ))
+                .when(self.editing.is_some(), |d| {
+                    d.child(sheet::field(
                         &p,
-                        t("Amount", "Monto"),
-                        Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), &p),
                         None,
-                        amount_err,
-                    )))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(&p, t("Date", "Fecha"), self.date.clone(), None, date_err))),
-            )
-            .child(field(
-                &p,
-                match self.kind {
-                    EntryKind::Expense => t("What was it for?", "¿En qué fue?"),
-                    EntryKind::Income => t("Where did it come from?", "¿De dónde vino?"),
-                    EntryKind::Transfer => t("Note", "Nota"),
-                    EntryKind::Adjustment => t("Reason for the adjustment", "Motivo del ajuste"),
-                },
-                Input::new(&self.description),
-                None,
-                desc_err,
-            ))
-            .when(self.editing.is_some(), |d| {
-                d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None))
-            })
-            .child(footer(
+                        None,
+                    ))
+                }),
+            sheet::save_footer(
                 &p,
                 match (self.editing, self.kind) {
                     (Some(_), _) => t("Save changes", "Guardar cambios"),
@@ -357,9 +380,11 @@ impl Render for EntryForm {
                     (None, _) => t("Record expense", "Registrar gasto"),
                 },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }
 

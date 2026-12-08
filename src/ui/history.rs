@@ -200,8 +200,8 @@ fn entry_kind(c: &Change, snap: &Snapshot) -> Option<EntryKind> {
 fn loan_name(id: i64, snap: &Snapshot) -> String {
     match snap.loan(id).and_then(|l| snap.client(l.client_id)) {
         Some(client) => {
-            let (id, name) = (snap.loan_no(id), &client.full_name);
-            tr!("Loan #{id} · {name}", "Préstamo #{id} · {name}")
+            let (id, name) = (snap.loan_label(id), &client.full_name);
+            tr!("Loan {id} · {name}", "Préstamo {id} · {name}")
         }
         None => t("Loan", "Préstamo").to_string(),
     }

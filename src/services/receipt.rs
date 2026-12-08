@@ -29,10 +29,11 @@ use crate::tr;
 use crate::utils::dates::DateStyle;
 
 /// Table rows that fit on one Letter page under the rest of a payment
-/// receipt, measured by printing receipts in Edge; past this the receipt says
+/// receipt, measured by printing receipts in Edge (24 since the shared
+/// receipt.css, 2026-12-03); past this the receipt says
 /// it continues on the next page. A schedule table costs two more rows (its
 /// title and column names).
-const PAYMENT_PAGE_ROWS: usize = 26;
+const PAYMENT_PAGE_ROWS: usize = 24;
 /// The same for a loan receipt, which also carries the rules and signatures.
 const LOAN_PAGE_ROWS: usize = 20;
 
@@ -159,8 +160,8 @@ pub struct ReceiptData {
     pub company: CompanyLines,
     pub client: ClientLines,
     pub loan_id: i64,
-    /// The loan's number for its client ("01"), as printed.
-    pub loan_no: String,
+    /// What the loan is called, as printed: its reference, or "#02" before it has one.
+    pub loan_label: String,
     pub method: Method,
     /// "10% a month · paid weekly".
     pub rate_line: String,
@@ -256,7 +257,7 @@ pub fn data(snap: &Snapshot, payment_id: i64) -> Option<ReceiptData> {
         company: snap.settings.receipt_company_lines(),
         client: ClientLines::new(client, snap.settings.receipt_client),
         loan_id: loan.id,
-        loan_no: snap.loan_no(loan.id),
+        loan_label: snap.loan_label(loan.id),
         method: loan.terms.method,
         rate_line: loan.terms.rate_line(),
         start_date: loan.terms.start_date,
@@ -398,8 +399,8 @@ pub fn data(snap: &Snapshot, payment_id: i64) -> Option<ReceiptData> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoanReceipt {
     pub loan_id: i64,
-    /// The loan's number for its client ("01"), as printed.
-    pub loan_no: String,
+    /// What the loan is called, as printed: its reference, or "#02" before it has one.
+    pub loan_label: String,
     pub business: String,
     pub company: CompanyLines,
     pub client: ClientLines,
@@ -436,7 +437,7 @@ pub fn loan_data(snap: &Snapshot, loan_id: i64) -> Option<LoanReceipt> {
     let terms = &loan.terms;
     Some(LoanReceipt {
         loan_id,
-        loan_no: snap.loan_no(loan_id),
+        loan_label: snap.loan_label(loan_id),
         business: snap.settings.receipt_title(),
         company: snap.settings.receipt_company_lines(),
         client: ClientLines::new(client, snap.settings.receipt_client),
@@ -472,85 +473,72 @@ fn logo_html(snap: &Snapshot) -> String {
         .unwrap_or_default()
 }
 
-/// Styles shared by every receipt. Sizes are in points so the screen
-/// preview and the printed page match; the sheet on screen is a Letter page.
-const BASE_CSS: &str = r#"
-  :root { --ink:#17191c; --muted:#5f6570; --rule:#dfe2e7; --soft:#f4f5f7; --accent:#365cf5; --pos:#137a60; --pos-bg:#e7f5f0; --warn:#9a5f0e; --warn-bg:#fbf1e1; --neg:#c2353d; --neg-bg:#fdecec; }
-  * { box-sizing: border-box; }
-  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { margin:0; background:#e9ebef; color:var(--ink); font: 9.5pt/1.38 "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-variant-numeric: tabular-nums; }
-  .sheet { width: 8.5in; min-height: 11in; margin: 24px auto; padding: 0.5in; background:#fff; box-shadow: 0 1px 3px rgba(15,26,46,.12), 0 12px 32px -8px rgba(15,26,46,.18); }
-  .top { display:flex; justify-content:space-between; align-items:flex-start; gap:16pt; padding-bottom:9pt; border-bottom:1.5pt solid var(--ink); }
-  .brand { display:flex; align-items:center; gap:10pt; min-width:0; }
-  .logo { display:block; max-width:84pt; max-height:48pt; object-fit:contain; }
-  h1 { font-size:15pt; line-height:1.2; margin:0; }
-  h2 { font-size:10pt; margin:0 0 4pt; }
-  .kind { color:var(--muted); margin:1pt 0 0; }
-  .contact { margin:1pt 0 0; font-size:8.5pt; }
-  .doc { text-align:right; white-space:nowrap; }
-  .doc b { display:block; font-size:11pt; }
-  .muted { color:var(--muted); }
-  .cols { display:grid; grid-template-columns: 1fr 1fr; gap: 0 22pt; }
-  .block { padding-top:8pt; }
-  .label { font-size:7.5pt; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0 0 3pt; }
-  table { width:100%; border-collapse:collapse; }
-  td, th { padding:1.6pt 0; vertical-align:top; }
-  th { text-align:left; font-weight:600; color:var(--muted); font-size:7.5pt; letter-spacing:.04em; text-transform:uppercase; border-bottom:1pt solid var(--rule); padding-bottom:3pt; }
-  td + td, th + th { padding-left:8pt; }
-  .num { text-align:right; white-space:nowrap; }
-  table.kv td:first-child { color:var(--muted); padding-right:8pt; white-space:nowrap; }
-  table.kv.left td:first-child { width:30%; }
-  table.kv td:last-child { text-align:right; }
-  table.kv.left td:last-child { text-align:left; }
-  table.grid tbody tr { border-bottom:0.5pt solid var(--rule); }
-  table.grid { font-size:8.5pt; line-height:1.25; }
-  table.grid td { padding-top:1.3pt; padding-bottom:1.3pt; }
-  thead { display:table-header-group; }
-  tr { break-inside:avoid; }
-  tr.sub td { color:var(--muted); }
-  tr.total td { font-weight:600; font-size:10.5pt; border-top:1pt solid var(--rule); padding-top:4pt; }
-  tr.this td { background:#f3f5ff; font-weight:600; }
-  tr.void td { color:var(--muted); }
-  tr.void td.amt { text-decoration:line-through; }
-  .tag { display:inline-block; font-size:7pt; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:var(--accent); margin-left:4pt; }
-  .st { display:inline-block; white-space:nowrap; font-weight:600; font-size:7.5pt; line-height:1.3; padding:0 4pt; border-radius:3pt; }
-  .st.ok { color:var(--pos); background:var(--pos-bg); }
-  .st.part { color:var(--warn); background:var(--warn-bg); }
-  .st.late { color:var(--neg); background:var(--neg-bg); }
-  .st.pend, .st.void { color:var(--muted); background:var(--soft); }
-  .check { font-family:"Segoe UI Symbol", "Segoe UI", "DejaVu Sans", Arial, sans-serif; }
-  .neg { color:var(--neg); }
-  .note { margin:6pt 0 0; padding:5pt 8pt; background:var(--soft); border-radius:4pt; font-size:8.5pt; }
-  .done { color:var(--pos); background:var(--pos-bg); font-weight:600; }
-  .end { display:flex; justify-content:space-between; gap:16pt; margin-top:12pt; padding-top:6pt; border-top:0.5pt solid var(--rule); color:var(--muted); font-size:8.5pt; }
-  .actions { text-align:center; margin: 0 auto 24px; }
-  button { font: 10.5pt "Segoe UI", sans-serif; background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 18px; cursor:pointer; }
-  @media print {
-    body { background:#fff; }
-    .sheet { width:auto; min-height:0; margin:0; padding:0; box-shadow:none; }
-    .actions { display:none; }
-  }
-"#;
+/// Styles shared by every receipt, byte for byte the web app's
+/// (src/receipts/receipt.css there; both repositories check the same hash).
+const RECEIPT_CSS: &str = include_str!("receipt.css");
+
+/// Manrope, built into every receipt so every device draws the same letters
+/// (owner pick P2, 2026-12-01; the web's receipt-font.ts holds the same file).
+const RECEIPT_FONT: &[u8] = include_bytes!("../../assets/fonts/Manrope-latin.woff2");
+
+/// The receipt's `@font-face`, the same line the web app writes.
+fn font_face() -> &'static str {
+    static FACE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(RECEIPT_FONT);
+        format!(
+            "@font-face {{ font-family: \"Acervus Receipt\"; src: url(\"data:font/woff2;base64,{b64}\") format(\"woff2\"); font-weight: 200 800; }}\n"
+        )
+    });
+    &FACE
+}
+
+/// Each roll's class in receipt.css (its width and printing margins).
+fn roll_class(paper: Paper) -> Option<&'static str> {
+    match paper {
+        Paper::Letter => None,
+        Paper::Roll58 => Some("r58"),
+        Paper::Roll80 => Some("r80"),
+        Paper::Roll112 => Some("r112"),
+    }
+}
+
+/// What makes a page open the print window when the browser shows it. Save
+/// PDF (V2 slice 3) leaves it out: Edge prints the page itself.
+const AUTO_PRINT: &str =
+    "<script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 250); });</script>";
+
+/// The page without its own print window, for Save PDF.
+pub fn without_auto_print(page: &str) -> String {
+    page.replace(AUTO_PRINT, "")
+}
 
 /// A complete receipt page around `body`, which prints itself when opened.
 /// Every printed page carries the receipt's name and its page number.
-fn page(title: &str, css: &str, body: &str) -> String {
-    page_with(title, "", css, body)
+fn page(title: &str, body: &str) -> String {
+    page_with(title, "", body)
 }
 
 /// `page` with an extra class on the sheet, for a receipt's own layout.
-fn page_with(title: &str, class: &str, css: &str, body: &str) -> String {
-    page_on(title, class, css, body, Paper::Letter)
+fn page_with(title: &str, class: &str, body: &str) -> String {
+    page_on(title, class, body, Paper::Letter)
 }
 
 /// A page on `paper`: Letter pages carry the name and page numbers; a
 /// thermal roll is one column at its head's width, black only.
-fn page_on(title: &str, class: &str, css: &str, body: &str, paper: Paper) -> String {
+fn page_on(title: &str, class: &str, body: &str, paper: Paper) -> String {
     let lang = i18n::get().key();
     let print = esc(t("Print", "Imprimir"));
     let (page_word, of) = (t("Page", "Página"), t("of", "de"));
     // CSS strings can't hold a raw double quote.
     let footer = esc(title).replace('"', "'");
+    let roll = roll_class(paper);
+    let sheet = ["sheet", class]
+        .into_iter()
+        .chain(roll.map(|r| ["roll", r]).into_iter().flatten())
+        .filter(|c| !c.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         r#"<!doctype html>
 <html lang="{lang}">
@@ -559,94 +547,40 @@ fn page_on(title: &str, class: &str, css: &str, body: &str, paper: Paper) -> Str
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <style>
-  {page_rule}
-{BASE_CSS}{css}{roll_css}</style>
+{font}{page_rule}
+{RECEIPT_CSS}</style>
 </head>
 <body>
-<div class="sheet {class}{roll_class}">
+<div class="{sheet}">
 {body}
 </div>
 <div class="actions"><button onclick="window.print()">{print}</button></div>
-<script>window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 250); }});</script>
+{auto_print}
 </body>
 </html>
 "#,
         title = esc(title),
-        page_rule = match paper.roll() {
+        auto_print = AUTO_PRINT,
+        font = font_face(),
+        page_rule = match roll {
             Some(_) => "@page { margin: 0; }".to_string(),
             None => format!(
                 r#"@page {{ size: letter; margin: 0.5in;
-    @bottom-left {{ content: "{footer}"; font: 7.5pt "Segoe UI", Arial, sans-serif; color: #5f6570; }}
-    @bottom-right {{ content: "{page_word} " counter(page) " {of} " counter(pages); font: 7.5pt "Segoe UI", Arial, sans-serif; color: #5f6570; }}
+    @bottom-left {{ content: "{footer}"; font: 7.5pt "Acervus Receipt", Arial, sans-serif; color: #5f6570; }}
+    @bottom-right {{ content: "{page_word} " counter(page) " {of} " counter(pages); font: 7.5pt "Acervus Receipt", Arial, sans-serif; color: #5f6570; }}
   }}"#
             ),
         },
-        roll_css = paper.roll().map(|(w, p)| roll_css(w, p)).unwrap_or_default(),
-        roll_class = if paper.roll().is_some() { " roll" } else { "" },
     )
 }
-
-/// A thermal roll: one column at the head's printing width, black only
-/// (thermal heads print no colors or fills), as long as the receipt. On
-/// screen it shows as a strip of paper. The web's `rollCssFor`.
-fn roll_css(paper_mm: f32, print_mm: f32) -> String {
-    let small = print_mm < 60.;
-    let side = (paper_mm - print_mm) / 2.;
-    let (body, h1, paid, next) = if small { (7.5, 11., 13., 12.) } else { (8.5, 12.5, 15., 13.5) };
-    let stack = if small { ".roll .next-row { flex-direction:column; align-items:flex-start; gap:1pt; }" } else { "" };
-    format!(
-        r#"
-  :root {{ --ink:#000; --muted:#000; --rule:#000; --soft:#fff; --accent:#000; --pos:#000; --pos-bg:#fff; --warn:#000; --warn-bg:#fff; --neg:#000; --neg-bg:#fff; }}
-  body {{ font-size:{body}pt; line-height:1.3; }}
-  .sheet.roll {{ width:{paper_mm}mm; min-height:0; padding:4mm {side}mm 6mm; }}
-  .roll .top {{ flex-direction:column; align-items:center; text-align:center; gap:3pt; border-bottom-width:1pt; }}
-  .roll .brand {{ flex-direction:column; gap:4pt; }}
-  .roll .doc {{ text-align:center; }}
-  .roll h1 {{ font-size:{h1}pt; }}
-  .roll .cols {{ grid-template-columns:1fr; }}
-  .roll .block {{ padding-top:6pt; }}
-  .roll table.kv.left td:first-child {{ width:auto; }}
-  .roll .paid-big .amt {{ font-size:{paid}pt; }}
-  .roll .next {{ border-width:1pt; border-radius:3pt; padding:6pt; }}
-  .roll .next .amt {{ font-size:{next}pt; }}
-  .roll .next .when {{ font-size:inherit; }}
-  {stack}
-  .roll .late {{ font-weight:700; }}
-  .roll .note {{ background:none; border:1pt solid #000; }}
-  .roll .facts {{ flex-direction:column; gap:1pt; }}
-  .roll .facts span {{ display:flex; justify-content:space-between; gap:8pt; }}
-  .roll .end {{ flex-direction:column; align-items:center; text-align:center; gap:2pt; }}
-  .roll .stamp {{ display:block; text-align:center; }}
-  .roll .signs {{ grid-template-columns:1fr; gap:26pt; margin-top:26pt; }}
-  .roll .void {{ font-size:11pt; }}
-  @media print {{ .sheet.roll {{ width:{paper_mm}mm; padding:2mm {side}mm 8mm; }} }}
-"#
-    )
-}
-
-/// The short receipt's own layout (the web's `NEXT_CSS`).
-const NEXT_CSS: &str = r#"
-  .sheet.short { min-height: 0; }
-  .paid-big { display:flex; justify-content:space-between; align-items:baseline; gap:12pt; padding:4pt 0 5pt; border-bottom:1pt solid var(--rule); margin-bottom:3pt; }
-  .paid-big .amt { font-size:18pt; font-weight:700; white-space:nowrap; }
-  .next { margin-top:12pt; border:1.2pt solid var(--ink); border-radius:6pt; padding:9pt 11pt; display:grid; gap:3pt; }
-  .next .label { margin:0; }
-  .next-row { display:flex; justify-content:space-between; align-items:baseline; gap:12pt; flex-wrap:wrap; }
-  .next .when { font-size:11.5pt; font-weight:600; }
-  .next .amt { font-size:15pt; font-weight:700; white-space:nowrap; }
-  .late { margin:0; color:var(--neg); }
-  .facts { display:flex; flex-wrap:wrap; gap:3pt 16pt; margin-top:9pt; font-size:8.5pt; color:var(--muted); }
-  .facts b { color:var(--ink); font-weight:600; white-space:nowrap; }
-  .void { border:2pt solid var(--neg); color:var(--neg); border-radius:6pt; text-align:center; font-weight:700; font-size:14pt; padding:4pt; margin-bottom:8pt; }
-  .void span { display:block; font-size:8.5pt; font-weight:400; }
-"#;
 
 fn row(label: &str, value: String, class: &str) -> String {
     format!("<tr class=\"{class}\"><td>{}</td><td class=\"num\">{value}</td></tr>", esc(label))
 }
 
-/// A green check, drawn as a text symbol so it prints on any system.
-const CHECK: &str = "<span class=\"check\">&#10003;</span>";
+/// A check mark, drawn rather than the character, which comes from whatever
+/// font a device has. The web app draws the same one.
+const CHECK: &str = r#"<svg class="check" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.4l2.4 2.4 5.2-5.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 
 fn status(class: &str, text: &str, check: bool) -> String {
     let mark = if check { format!("{CHECK} ") } else { String::new() };
@@ -657,7 +591,10 @@ fn status(class: &str, text: &str, check: bool) -> String {
 /// document is and its number. A detail that is off or empty leaves no gap.
 fn header(snap: &Snapshot, company: &CompanyLines, kind: &str, number: &str, date_label: &str, date: &str) -> String {
     let name = company.name.as_deref().map(|n| format!("<h1>{}</h1>", esc(n))).unwrap_or_default();
-    let contact: Vec<String> = [&company.address, &company.phone].into_iter().flatten().map(|v| esc(v)).collect();
+    // The address may wrap on a roll; a phone number never breaks.
+    let address = company.address.as_deref().map(|a| format!("<span>{}</span>", esc(a)));
+    let phone = company.phone.as_deref().map(|p| format!("<span class=\"tel\">{}</span>", esc(p)));
+    let contact: Vec<String> = [address, phone].into_iter().flatten().collect();
     let contact = if contact.is_empty() { String::new() } else { format!("<p class=\"contact\">{}</p>", contact.join(" · ")) };
     format!(
         r#"<div class="top">
@@ -684,9 +621,9 @@ fn client_block(c: &ClientLines) -> String {
 
 /// The loan's details; `show` leaves out the parts switched off in
 /// Settings (the loan date is always printed).
-fn loan_block(loan_no: &str, method: Method, rate_line: &str, principal: String, start: String, show: ReceiptShow) -> String {
+fn loan_block(loan_label: &str, method: Method, rate_line: &str, principal: String, start: String, show: ReceiptShow) -> String {
     let rows = [
-        show.loan_number.then(|| row(t("Loan", "Préstamo"), format!("#{loan_no}"), "")),
+        show.loan_number.then(|| row(t("Loan", "Préstamo"), esc(loan_label), "")),
         show.cycle.then(|| row(t("Type", "Tipo"), esc(method.short_label()), "")),
         show.rate.then(|| row(t("Interest rate", "Tasa de interés"), esc(rate_line), "")),
         show.amount_lent.then(|| row(t("Amount lent", "Monto prestado"), principal, "")),
@@ -739,7 +676,7 @@ fn schedule_table(d: &ReceiptData, m: &dyn Fn(Cents) -> String, ds: DateStyle) -
     let (paid, total) = d.installments_paid.unwrap_or_default();
     format!(
         r#"<div class="block"><h2>{title} <span class="muted">· {progress}</span></h2>
-<table class="grid"><thead><tr><th>#</th><th>{due}</th><th class="num">{amount}</th><th class="num">{this}</th><th class="num">{paid_h}</th><th class="num">{left}</th><th>{status}</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
+<table class="grid sched"><colgroup><col class="c-seq"><col class="c-due"><col><col><col><col><col class="c-st"></colgroup><thead><tr><th>#</th><th>{due}</th><th class="num">{amount}</th><th class="num">{this}</th><th class="num">{paid_h}</th><th class="num">{left}</th><th>{status}</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
         title = esc(t("Installments", "Cuotas")),
         progress = esc(&tr!("{paid} of {total} paid in full", "{paid} de {total} pagadas por completo")),
         due = esc(t("Due date", "Vence")),
@@ -772,10 +709,10 @@ fn history_table(d: &ReceiptData, m: &dyn Fn(Cents) -> String, ds: DateStyle) ->
                         }
                     })
                     .collect::<Vec<_>>()
-                    .join(" · ")
+                    .join("<br>")
             } else {
                 let parts = [(t("Fee", "Cargo"), h.fee), (t("Interest", "Interés"), h.interest), (t("Capital", "Capital"), h.principal)];
-                parts.iter().filter(|(_, v)| *v > 0).map(|(l, v)| format!("{} {}", esc(l), m(*v))).collect::<Vec<_>>().join(" · ")
+                parts.iter().filter(|(_, v)| *v > 0).map(|(l, v)| format!("{} {}", esc(l), m(*v))).collect::<Vec<_>>().join("<br>")
             };
             let st = match h.standing {
                 PaymentStanding::PaidOff => status("ok", t("Loan paid off", "Préstamo saldado"), true),
@@ -810,7 +747,7 @@ fn history_table(d: &ReceiptData, m: &dyn Fn(Cents) -> String, ds: DateStyle) ->
     let n = i18n::count(counted, "payment", "payments", "pago", "pagos");
     format!(
         r#"<div class="block"><h2>{title} <span class="muted">· {sub}</span></h2>
-<table class="grid"><thead><tr><th>{date}</th><th class="num">{amount}</th><th>{applied}</th><th class="num">{capital}</th><th>{status}</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
+<table class="grid hist"><colgroup><col class="c-date"><col class="c-amt"><col><col class="c-left"><col class="c-st"></colgroup><thead><tr><th>{date}</th><th class="num">{amount}</th><th>{applied}</th><th class="num">{capital}</th><th>{status}</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
         title = esc(t("Payment history", "Historial de pagos")),
         sub = esc(&tr!("{n}, oldest first", "{n}, del más antiguo al más reciente")),
         date = esc(t("Date", "Fecha")),
@@ -831,7 +768,7 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
     // The optional parts the business chose to print (Settings › Receipts).
     let show = snap.settings.receipt_show;
     let paper = snap.settings.receipt_paper;
-    if snap.settings.receipt_format == ReceiptFormat::Next || paper.roll().is_some() {
+    if snap.settings.receipt_format == ReceiptFormat::Next || roll_class(paper).is_some() {
         return render_next(d, snap, paper);
     }
 
@@ -907,10 +844,6 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
     let extra = contact_rows(&d.company) + text_rows(&footer).saturating_sub(1) + usize::from(d.paid_with.is_some());
     let rows = schedule_rows + history_rows + extra;
     let title = tr!("Receipt {number}", "Recibo {number}");
-    let css = r#"
-  .void { border:2pt solid var(--neg); color:var(--neg); border-radius:6pt; text-align:center; font-weight:700; font-size:14pt; padding:4pt; margin-bottom:8pt; }
-  .void span { display:block; font-size:8.5pt; font-weight:400; }
-"#;
     let body = format!(
         r#"{void}
 {header}
@@ -934,7 +867,7 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
             &ds.format(d.paid_on)
         ),
         client = client_block(&d.client),
-        loan = loan_block(&d.loan_no, d.method, &d.rate_line, m(d.original_principal), esc(&ds.format(d.start_date)), show),
+        loan = loan_block(&d.loan_label, d.method, &d.rate_line, m(d.original_principal), esc(&ds.format(d.start_date)), show),
         paid_l = esc(t("This payment", "Este pago")),
         paid = paid.join(""),
         balance = if show.balance {
@@ -958,10 +891,10 @@ pub fn render(d: &ReceiptData, snap: &Snapshot) -> String {
         thanks = esc(&company_tags(d.business.clone(), &d.company).fill(&snap.settings.receipt_text.payment_footer())),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), d.loan_no) } else { receipt }
+            if show.loan_number { format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&d.loan_label)) } else { receipt }
         },
     );
-    page(&title, css, &body)
+    page(&title, &body)
 }
 
 /// The short payment receipt: what was paid and what to pay next, always
@@ -987,7 +920,7 @@ fn render_next(d: &ReceiptData, snap: &Snapshot, paper: Paper) -> String {
         split.push(row(t("Capital", "Abono a capital"), m(d.principal), "sub"));
     }
     let loan_rows = [
-        show.loan_number.then(|| row(t("Loan", "Préstamo"), format!("#{}", d.loan_no), "")),
+        show.loan_number.then(|| row(t("Loan", "Préstamo"), esc(&d.loan_label), "")),
         Some(row(t("Loan date", "Fecha del préstamo"), esc(&ds.format(d.start_date)), "")),
     ]
     .into_iter()
@@ -1099,10 +1032,10 @@ fn render_next(d: &ReceiptData, snap: &Snapshot, paper: Paper) -> String {
         thanks = esc(&company_tags(d.business.clone(), &d.company).fill(&snap.settings.receipt_text.payment_footer())),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), d.loan_no) } else { receipt }
+            if show.loan_number { format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&d.loan_label)) } else { receipt }
         },
     );
-    page_on(&title, "short", NEXT_CSS, &body, paper)
+    page_on(&title, "short", &body, paper)
 }
 
 /// The loan receipt: the terms the client agreed to, the schedule of an
@@ -1111,8 +1044,9 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
     let money: MoneyFormat = snap.settings.money();
     let ds = snap.settings.date_style;
     let m = |c: Cents| esc(&money.format(c));
-    // The client's own loan number, never the business's count of loans.
-    let number = d.loan_no.clone();
+    // The loan's reference (or the client's own loan number without its "#"),
+    // never the business's count of loans.
+    let number = d.loan_label.trim_start_matches('#').to_string();
     let installment_loan = d.method.has_installments();
 
     // The same switches as payment receipts (Settings › Receipts).
@@ -1163,7 +1097,7 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
             })
             .collect();
         let schedule_html = format!(
-            "<div class=\"block\"><h2>{}</h2><table class=\"grid\"><thead><tr><th>#</th><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th></tr></thead><tbody>{rows}</tbody></table></div>",
+            "<div class=\"block\"><h2>{}</h2><table class=\"grid plan\"><colgroup><col class=\"c-seq\"><col class=\"c-due\"><col><col><col><col></colgroup><thead><tr><th>#</th><th>{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th><th class=\"num\">{}</th></tr></thead><tbody>{rows}</tbody></table></div>",
             esc(t("Payment schedule", "Calendario de pagos")),
             esc(t("Due date", "Vence")),
             esc(t("Capital", "Capital")),
@@ -1218,24 +1152,6 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
         format!("<p class=\"muted\">{} {}</p>", esc(t("Notes:", "Notas:")), esc(&d.notes))
     };
     let title = tr!("Loan receipt {number}", "Recibo de préstamo {number}");
-    // The signatures sit at the foot of the page, using the space left
-    // under a short receipt; a long one pushes them onto the last page,
-    // never splitting them. 9.9in is the Letter page inside its half-inch
-    // margins, less a little so a full page never spills a blank one.
-    let css = r#"
-  .sheet.loan { display:flex; flex-direction:column; }
-  .loan .body { flex:1 0 auto; }
-  .received { margin:10pt 0 0; padding:6pt 9pt; background:#f3f5ff; border-radius:4pt; font-size:10pt; }
-  .rules { margin-top:10pt; font-size:7.5pt; line-height:1.35; color:var(--muted); }
-  .rules h2 { font-size:8pt; color:var(--ink); margin-bottom:2pt; }
-  .rules ul { margin:0; padding-left:12pt; }
-  .rules li { margin:1pt 0; }
-  .foot { break-inside:avoid; padding-top:36pt; }
-  .sign { display:flex; gap:28pt; }
-  .sign div { flex:1; border-top:1pt solid var(--ink); padding-top:4pt; text-align:center; font-size:8.5pt; color:var(--muted); overflow-wrap:anywhere; }
-  .closing { margin:10pt 0 0; text-align:center; font-size:8.5pt; color:var(--muted); }
-  @media print { .sheet.loan { min-height:9.9in; } }
-"#;
     // The client's name appears only where Settings allows it.
     let (amount, date) = (m(d.principal), esc(&ds.format(d.start_date)));
     let caption = tags.fill(&text.client_sign());
@@ -1308,13 +1224,13 @@ pub fn render_loan(d: &LoanReceipt, snap: &Snapshot) -> String {
         ),
         client = client_block(&d.client),
         terms_l = esc(&{
-            let id = &d.loan_no;
-            if show.loan_number { tr!("Loan #{id}", "Préstamo #{id}") } else { t("Loan", "Préstamo").to_string() }
+            let id = &d.loan_label;
+            if show.loan_number { tr!("Loan {id}", "Préstamo {id}") } else { t("Loan", "Préstamo").to_string() }
         }),
         terms = terms.join(""),
         lender_sign = esc(&tags.fill(&text.lender_sign())),
     );
-    page_with(&title, "loan", css, &body)
+    page_with(&title, "loan", &body)
 }
 
 /// The values of the `{company}` tag: the company name when receipts print
@@ -1366,6 +1282,7 @@ fn contact_rows(c: &CompanyLines) -> usize {
 
 /// A payment a collector recorded that waits for an admin: what the client
 /// is handed meanwhile.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PendingLines {
     pub loan_id: i64,
     /// Receipt number; the confirmed payment keeps it.
@@ -1400,11 +1317,6 @@ pub fn render_pending(p: &PendingLines, snap: &Snapshot) -> Option<String> {
         format!("<p class=\"muted\">{} {}</p>", esc(t("Note:", "Nota:")), esc(&p.notes))
     };
     let title = tr!("Receipt {number} (pending)", "Recibo {number} (pendiente)");
-    let css = r#"
-  .stamp { display:inline-block; margin:8pt 0 0; padding:3pt 8pt; border:1pt solid var(--warn); color:var(--warn); background:var(--warn-bg); border-radius:3pt; font-weight:700; font-size:8.5pt; letter-spacing:0.06em; text-transform:uppercase; }
-  .signs { display:grid; grid-template-columns:1fr 1fr; gap:36pt; margin-top:40pt; color:var(--muted); font-size:8.5pt; text-align:center; }
-  .signs span { border-top:0.5pt solid var(--muted); padding-top:4pt; }
-"#;
     let body = format!(
         r#"{header}
 <p class="stamp">{stamp}</p>
@@ -1419,7 +1331,7 @@ pub fn render_pending(p: &PendingLines, snap: &Snapshot) -> Option<String> {
         stamp = esc(t("Pending confirmation", "Pendiente de confirmación")),
         client = client_block(&ClientLines::new(client, snap.settings.receipt_client)),
         loan = loan_block(
-            &snap.loan_no(loan.id),
+            &snap.loan_label(loan.id),
             loan.terms.method,
             &loan.terms.rate_line(),
             esc(&money.format(loan.terms.principal)),
@@ -1436,10 +1348,14 @@ pub fn render_pending(p: &PendingLines, snap: &Snapshot) -> Option<String> {
         lender = esc(&lender),
         reference = {
             let receipt = format!("{} {number}", esc(t("Receipt", "Recibo")));
-            if show.loan_number { format!("{} #{} · {receipt}", esc(t("Loan", "Préstamo")), snap.loan_no(loan.id)) } else { receipt }
+            if show.loan_number {
+                format!("{} {} · {receipt}", esc(t("Loan", "Préstamo")), esc(&snap.loan_label(loan.id)))
+            } else {
+                receipt
+            }
         },
     );
-    Some(page_on(&title, "", css, &body, snap.settings.receipt_paper))
+    Some(page_on(&title, "", &body, snap.settings.receipt_paper))
 }
 
 /// Writes the receipt for a payment waiting for confirmation.
@@ -1465,4 +1381,81 @@ fn save(dir: &Path, name: &str, html: &str) -> Result<PathBuf> {
     let path = dir.join(name);
     std::fs::write(&path, html).with_context(|| format!("Could not write {}", path.display()))?;
     Ok(path)
+}
+
+/// What the app's receipt window says about a receipt (V2 slice 3), and the
+/// name Save PDF offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Facts {
+    pub client: String,
+    pub amount: Cents,
+    pub on: NaiveDate,
+    /// The number printed on it: "000024", or the reference on a loan receipt.
+    pub number: String,
+    /// The loan's reference, or "#02" before it has one.
+    pub reference: String,
+    /// The PDF's file name without ".pdf", as the web names it.
+    pub file_name: String,
+    /// A cancelled payment's receipt.
+    pub cancelled: bool,
+}
+
+/// The facts of a payment's receipt.
+pub fn payment_facts(snap: &Snapshot, payment_id: i64) -> Option<Facts> {
+    let pay = snap.payment(payment_id)?;
+    let loan = snap.loan(pay.loan_id)?;
+    let number = format!("{payment_id:06}");
+    let title = tr!("Receipt {number}", "Recibo {number}");
+    Some(facts(snap, loan.client_id, loan.id, pay.amount, pay.paid_on, number, &title, pay.is_reversed()))
+}
+
+/// The facts of a loan's receipt (its agreement).
+pub fn loan_facts(snap: &Snapshot, loan_id: i64) -> Option<Facts> {
+    let loan = snap.loan(loan_id)?;
+    let number = snap.loan_label(loan_id).trim_start_matches('#').to_string();
+    let title = tr!("Loan receipt {number}", "Recibo de préstamo {number}");
+    Some(facts(snap, loan.client_id, loan_id, loan.terms.principal, loan.terms.start_date, number, &title, false))
+}
+
+/// The facts of a collector's payment waiting for an admin.
+pub fn pending_facts(snap: &Snapshot, p: &PendingLines) -> Option<Facts> {
+    let loan = snap.loan(p.loan_id)?;
+    let number = format!("{:06}", p.number);
+    let title = tr!("Receipt {number} (pending)", "Recibo {number} (pendiente)");
+    Some(facts(snap, loan.client_id, loan.id, p.amount, p.paid_on, number, &title, false))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn facts(
+    snap: &Snapshot,
+    client_id: i64,
+    loan_id: i64,
+    amount: Cents,
+    on: NaiveDate,
+    number: String,
+    title: &str,
+    cancelled: bool,
+) -> Facts {
+    let reference = snap.loan_label(loan_id);
+    Facts {
+        client: snap.client(client_id).map(|c| c.full_name.clone()).unwrap_or_default(),
+        amount,
+        on,
+        number,
+        file_name: pdf_name(title, &reference),
+        reference,
+        cancelled,
+    }
+}
+
+/// The receipt's title with the loan's reference when it doesn't already
+/// hold it ("Recibo 000024 · PA-0100-01"), safe as a Windows file name.
+pub fn pdf_name(title: &str, reference: &str) -> String {
+    let name = if reference.is_empty() || reference == "—" || title.contains(reference) {
+        title.to_string()
+    } else {
+        format!("{title} · {reference}")
+    };
+    let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '-' } else { c }).collect();
+    safe.trim_end_matches(['.', ' ']).trim().to_string()
 }

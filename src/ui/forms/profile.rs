@@ -17,7 +17,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
 
-use super::{error_banner, field, footer, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::picture;
@@ -257,7 +258,7 @@ impl ProfileForm {
 }
 
 impl Render for ProfileForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (photo, email, hide_online) = self
             .app
@@ -301,45 +302,48 @@ impl Render for ProfileForm {
                         .on_click(cx.listener(|this, _, w, cx| this.remove_photo(w, cx))),
                 )
             });
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(h_flex().gap(px(space::L)).items_center().child(face).child(buttons))
-            .child(field(
-                &p,
-                t("Your name", "Tu nombre"),
-                Input::new(&self.name),
-                Some(t("Your team sees it, and the greeting uses it.", "Tu equipo lo ve, y el saludo lo usa.").into()),
-                None,
-            ))
-            .child(field(
-                &p,
-                t("Phone (optional)", "Teléfono (opcional)"),
-                Input::new(&self.phone),
-                Some(t("Your team can write to you on WhatsApp.", "Tu equipo puede escribirte por WhatsApp.").into()),
-                None,
-            ))
-            .child(
-                v_flex()
-                    .gap(px(space::XS))
-                    .child(
-                        Checkbox::new("profile-show-online")
-                            .label(t("Show my team when I'm online", "Mostrar a mi equipo cuando estoy en línea"))
-                            .checked(!hide_online)
-                            .on_click(cx.listener(|this, on: &bool, w, cx| this.set_show_online(*on, w, cx))),
-                    )
-                    .child(div().pl(px(24.)).typeset(text::CAPTION).text_color(p.muted).child(t(
-                        "Off: nobody sees whether you're online or when you were last.",
-                        "Apagado: nadie ve si estás en línea ni cuándo estuviste por última vez.",
-                    ))),
-            )
-            .child(div().typeset(text::CAPTION).text_color(p.muted).child(tr!("Signed in as {email}", "Sesión iniciada como {email}")))
-            .child(footer(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .child(h_flex().gap(px(space::L)).items_center().child(face).child(buttons))
+                .child(sheet::field(
+                    &p,
+                    t("Your name", "Tu nombre"),
+                    sheet::tall(Input::new(&self.name), &p),
+                    Some(t("Your team sees it, and the greeting uses it.", "Tu equipo lo ve, y el saludo lo usa.").into()),
+                    None,
+                ))
+                .child(sheet::field(
+                    &p,
+                    t("Phone (optional)", "Teléfono (opcional)"),
+                    sheet::tall(Input::new(&self.phone), &p),
+                    Some(t("Your team can write to you on WhatsApp.", "Tu equipo puede escribirte por WhatsApp.").into()),
+                    None,
+                ))
+                .child(
+                    v_flex()
+                        .gap(px(space::XS))
+                        .child(
+                            Checkbox::new("profile-show-online")
+                                .label(t("Show my team when I'm online", "Mostrar a mi equipo cuando estoy en línea"))
+                                .checked(!hide_online)
+                                .on_click(cx.listener(|this, on: &bool, w, cx| this.set_show_online(*on, w, cx))),
+                        )
+                        .child(div().pl(px(24.)).typeset(text::CAPTION).text_color(p.muted).child(t(
+                            "Off: nobody sees whether you're online or when you were last.",
+                            "Apagado: nadie ve si estás en línea ni cuándo estuviste por última vez.",
+                        ))),
+                )
+                .child(div().typeset(text::CAPTION).text_color(p.muted).child(tr!("Signed in as {email}", "Sesión iniciada como {email}"))),
+            sheet::footer(
                 &p,
                 t("Save", "Guardar"),
                 !typed.is_empty() && (typed != self.saved_name || phone != self.saved_phone),
                 self.busy,
                 cx.listener(|this, _, w, cx| this.submit(w, cx)),
-            ))
+            ),
+            window,
+        )
     }
 }

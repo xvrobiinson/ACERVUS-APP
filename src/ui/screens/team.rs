@@ -21,7 +21,7 @@ use crate::sync::outbox::Outcome;
 use crate::sync::wire::{Need, Role};
 use crate::tr;
 use crate::ui::components::{Tone, icon, pill, sel};
-use crate::ui::kit::{Button, Dropdown, DropdownItem, ListRow};
+use crate::ui::kit::{Button, ButtonSize, Dropdown, DropdownItem};
 use crate::ui::screens::{role_hint, role_icon, role_label};
 use crate::ui::theme::{Palette, Typeset as _, palette, space, text};
 
@@ -86,9 +86,26 @@ fn role_look(role: Role) -> (&'static str, Tone) {
     }
 }
 
-/// A heading over a group of people.
+/// A heading over a group of people (the web's `.settings-label`).
 fn group_title(p: &Palette, title: &str) -> Div {
-    div().pt(px(space::S)).typeset(text::CAPTION).font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(title.to_uppercase())
+    div()
+        .mt(px(6.))
+        .text_size(px(12.))
+        .line_height(px(22.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .child(title.to_uppercase())
+}
+
+/// A role's tile colors, as the web's settings icons (`ROLE_CLASS`): the
+/// Owner and Admins green on the accent, Managers and Accountants grey,
+/// Collectors the positive green.
+fn role_tile(p: &Palette, role: Role) -> (Hsla, Hsla) {
+    match role {
+        Role::Owner | Role::Admin => (p.accent_text, p.accent_tint),
+        Role::Manager | Role::Accountant => (p.muted, p.neutral_tint),
+        Role::Collector => (p.positive, p.positive_tint),
+    }
 }
 
 pub struct TeamView {
@@ -180,6 +197,11 @@ impl TeamView {
 
     /// Reads the team and the open invitations again.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::app::demo_active() {
+            self.members = Some(demo_members());
+            cx.notify();
+            return;
+        }
         let Some(id) = self.business.clone() else { return };
         let ask = self.app_read(cx, |a| {
             (a.cloud_query("businesses:members", json!({ "businessId": id })), a.cloud_query("invites:list", json!({ "businessId": id })))
@@ -265,18 +287,46 @@ impl TeamView {
         self.email.update(cx, |s, cx| s.set_value(String::new(), window, cx));
     }
 
-    /// A person on the list: name, email and role; opens their page.
-    fn person_row(&self, p: &Palette, m: &Member, cx: &mut Context<Self>) -> ListRow {
+    /// A person as the web's boxed row (`.list.boxed .list-row`): the role's
+    /// tinted tile, the name and email, the role and a chevron.
+    fn person_row(&self, p: &Palette, m: &Member, cx: &mut Context<Self>) -> Stateful<Div> {
         let me = m.user_id == self.me;
         let name = if me { format!("{} · {}", m.name, t("you", "tú")) } else { m.name.clone() };
         let (_, tone) = role_look(m.role);
+        let (ink, tile) = role_tile(p, m.role);
         let id = m.id.clone();
-        ListRow::new(SharedString::from(format!("team-person-{}", m.id)))
-            .boxed(true)
-            .leading(icon(role_icon(m.role), p.muted, 18.))
-            .title(name)
-            .subtitle(m.email.clone())
-            .trailing(h_flex().gap(px(space::S)).child(pill(p, role_label(m.role), tone)).child(icon(IconName::ChevronRight, p.muted, 16.)))
+        let hover = p.hover;
+        h_flex()
+            .id(SharedString::from(format!("team-person-{}", m.id)))
+            .gap(px(12.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(14.))
+            .bg(p.surface)
+            .border_1()
+            .border_color(p.border)
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .child(h_flex().flex_none().size(px(32.)).rounded(px(10.)).justify_center().bg(tile).child(icon(role_icon(m.role), ink, 16.)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().typeset(text::READING).font_weight(FontWeight::MEDIUM).text_color(p.text).truncate().child(sel(name)))
+                    .child(
+                        div()
+                            .typeset(text::LABEL)
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.muted)
+                            .truncate()
+                            .child(sel(m.email.clone())),
+                    ),
+            )
+            .child(h_flex().flex_none().gap(px(space::S)).child(pill(p, role_label(m.role), tone)).child(icon(
+                IconName::ChevronRight,
+                p.faint,
+                16.,
+            )))
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.open = Some(id.clone());
                 view.removing = None;
@@ -292,8 +342,8 @@ impl TeamView {
         let member = m.id.clone();
         let mine = self.manages(m.role, cx);
         let menu = (mine && self.may(Need::Team, cx)).then(|| {
-            Dropdown::new(SharedString::from(format!("team-role-{}", m.id))).label(role_label(m.role)).align_end().items(Role::GIVEN.map(
-                |r| {
+            Dropdown::new(SharedString::from(format!("team-role-{}", m.id))).label(role_label(m.role)).size(ButtonSize::Large).items(
+                Role::GIVEN.map(|r| {
                     let id = member.clone();
                     DropdownItem::new(
                         role_label(r),
@@ -302,29 +352,25 @@ impl TeamView {
                         }),
                     )
                     .selected(m.role == r)
-                },
-            ))
+                }),
+            )
         });
         let asking = self.removing.as_deref() == Some(m.id.as_str());
         let (remove_id, confirm_id) = (member.clone(), member.clone());
         v_flex()
             .gap(px(space::L))
-            .child(div().typeset(text::CAPTION).text_color(p.muted).child(sel(m.email.clone())))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(px(space::M))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w(px(240.))
-                            .gap(px(2.))
-                            .child(div().typeset(text::BODY_STRONG).child(t("Role", "Rol")))
-                            .child(div().typeset(text::CAPTION).text_color(p.muted).child(role_hint(m.role))),
-                    )
-                    .children(menu),
-            )
+            .child(div().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.muted).child(sel(m.email.clone())))
+            // The web: a Role field for whoever may change it, else its hint alone.
+            .child(match menu {
+                Some(menu) => crate::ui::forms::sheet::field(
+                    p,
+                    t("Role", "Rol"),
+                    div().max_w(px(360.)).child(menu),
+                    Some(role_hint(m.role).to_string()),
+                    None,
+                ),
+                None => div().typeset(text::LABEL).font_weight(FontWeight::NORMAL).text_color(p.muted).child(role_hint(m.role)),
+            })
             .when(m.role == Role::Collector && mine, |d| d.child(self.permissions(p, m, cx)))
             .when(m.role == Role::Admin && self.may(Need::Owner, cx), |d| d.child(self.hand_over(p, m, cx)))
             .when(mine, |d| {
@@ -454,7 +500,7 @@ impl TeamView {
             groups = if people.is_empty() {
                 groups.child(div().typeset(text::CAPTION).text_color(p.faint).child(t("No one yet", "Nadie todavía")))
             } else {
-                groups.children(people.into_iter().enumerate().map(|(i, m)| self.person_row(p, m, cx).rise(i)))
+                groups.child(v_flex().gap(px(8.)).children(people.into_iter().map(|m| self.person_row(p, m, cx))))
             };
         }
         let invites = self.invites.clone();
@@ -462,7 +508,7 @@ impl TeamView {
         let anyone = self.may(Need::Team, cx);
         let role = if anyone { self.role } else { Role::Collector };
         let role_menu = anyone.then(|| {
-            Dropdown::new("team-new-role").label(role_label(role)).items(Role::GIVEN.map(|r| {
+            Dropdown::new("team-new-role").label(role_label(role)).size(ButtonSize::Large).items(Role::GIVEN.map(|r| {
                 DropdownItem::new(
                     role_label(r),
                     cx.listener(move |view, _, _, cx| {
@@ -476,16 +522,34 @@ impl TeamView {
         v_flex()
             .gap(px(space::M))
             .child(groups)
-            .child(div().pt(px(space::S)).typeset(text::BODY_STRONG).child(if anyone {
+            .child(div().pt(px(8.)).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(if anyone {
                 t("Invite someone", "Invitar a alguien")
             } else {
                 t("Invite a collector", "Invitar a un cobrador")
             }))
-            .when(anyone, |d| d.child(div().typeset(text::CAPTION).text_color(p.muted).child(role_hint(role))))
             .child(
-                h_flex().gap(px(space::S)).child(div().flex_1().min_w_0().child(Input::new(&self.email))).children(role_menu).child(
+                div()
+                    .grid()
+                    .grid_cols(if anyone { 2 } else { 1 })
+                    .gap_x(px(space::L))
+                    .gap_y(px(14.))
+                    .child(crate::ui::forms::sheet::field(
+                        p,
+                        t("Invite by email", "Invitar por correo"),
+                        crate::ui::forms::sheet::tall(Input::new(&self.email), p),
+                        None,
+                        None,
+                    ))
+                    .children(
+                        role_menu
+                            .map(|menu| crate::ui::forms::sheet::field(p, t("Role", "Rol"), menu, Some(role_hint(role).to_string()), None)),
+                    ),
+            )
+            .child(
+                h_flex().justify_end().child(
                     Button::new("team-invite")
                         .primary()
+                        .size(ButtonSize::Large)
                         .icon(IconName::Mail)
                         .label(t("Send invitation", "Enviar invitación"))
                         .loading(self.busy)
@@ -560,6 +624,27 @@ impl Render for TeamView {
                 None => d.when(self.members.is_some(), |d| d.child(self.list(&p, &members, cx))),
             })
     }
+}
+
+/// Made-up people for the isolated demo's screenshots (generic names).
+fn demo_members() -> Vec<Member> {
+    let m = |id: &str, user: &str, name: &str, email: &str, role: Role| Member {
+        id: id.into(),
+        user_id: user.into(),
+        name: name.into(),
+        email: email.into(),
+        role,
+        active: true,
+        collector_view: None,
+    };
+    vec![
+        m("m1", "u-demo", "Demo", "demo@example.com", Role::Admin),
+        m("m2", "u-owner", "Alex Rivera", "alex@example.com", Role::Owner),
+        m("m3", "u-luis", "Luis Croes", "luis@example.com", Role::Manager),
+        m("m4", "u-sofia", "Sofia Geerman", "sofia@example.com", Role::Accountant),
+        m("m5", "u-ana", "Ana Martis", "ana@example.com", Role::Collector),
+        m("m6", "u-ramon", "Ramon Pieters", "ramon@example.com", Role::Collector),
+    ]
 }
 
 #[cfg(test)]
