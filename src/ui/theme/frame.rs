@@ -531,6 +531,39 @@ mod tests {
         }
     }
 
+    /// The rest of what sits on something see-through (P1-12b, the owner's
+    /// pick 1A): on the drawers' glass, whatever shows through it, the Team's
+    /// "online" words and initials (4.5:1), the status dots and device icons
+    /// (3:1, marks not words) and the dock's icons on their pill; on the tour
+    /// card, its tinted chip, numbers and "Must do" (the card itself is solid,
+    /// so nothing reads on the dim).
+    #[test]
+    fn words_read_on_the_see_through_layers() {
+        let mut low = Vec::new();
+        for p in six() {
+            let mode = format!("{} {}", p.color_theme.key(), if p.dark { "dark" } else { "light" });
+            let mut check = |what: &str, ink: Hsla, under: Hsla, min: f32| {
+                let c = contrast(ink, under);
+                if c < min {
+                    low.push(format!("{mode} {what}: {c:.2}"));
+                }
+            };
+            let g = p.glass();
+            for behind in [hex(0x000000), hex(0xFFFFFF)] {
+                let glass = over(g.tint, over(g.fade, behind));
+                check("online words on glass", p.positive, glass, 4.5);
+                check("initials on glass", p.accent_text, over(p.accent_tint, glass), 4.5);
+                for (what, mark) in [("faint", p.faint), ("negative", p.negative), ("warning", p.warning), ("info", p.info)] {
+                    check(&format!("{what} dot on glass"), mark, glass, 3.0);
+                }
+                check("dock icons", p.text, over(g.dock, glass), 4.5);
+            }
+            check("tour chip and numbers", p.accent_text, over(p.accent_tint, p.surface), 4.5);
+            check("tour Must do", p.warning, over(p.warning_tint, p.surface), 4.5);
+        }
+        assert!(low.is_empty(), "too faint: {low:#?}");
+    }
+
     #[test]
     fn the_colored_welcome_card_reads_in_every_theme() {
         for theme in [ColorTheme::Midnight, ColorTheme::Emerald, ColorTheme::Graphite] {
