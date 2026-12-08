@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::i18n::t;
 use crate::ui::kit::{Button, ButtonSize, Saved, Segmented};
+use crate::ui::probe::Probe as _;
 use crate::ui::theme::{Palette, RADIUS_CONTROL, RADIUS_SHEET, Typeset as _, space, text};
 use crate::ui::web_icon::web_icon;
 
@@ -230,7 +231,7 @@ fn primary(label: &str, enabled: bool, busy: bool, on_primary: impl Fn(&ClickEve
 /// unless `can_cancel`) and `action` at the right.
 fn bar(p: &Palette, left: impl IntoElement, action: Button, can_cancel: bool) -> Div {
     h_flex()
-        .debug_selector(|| "sheet-footer".into())
+        .probe("sheet-footer")
         .justify_between()
         .items_center()
         .gap(px(8.))

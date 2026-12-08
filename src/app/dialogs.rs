@@ -1223,6 +1223,7 @@ mod tests {
 
     use super::*;
     use crate::ui::forms::test_app;
+    use crate::ui::probe::drawn;
 
     fn key(s: &str) -> Keystroke {
         Keystroke::parse(s).unwrap()
@@ -1267,6 +1268,8 @@ mod tests {
 
     /// P1-12a: on short windows (the minimum and 1280 × 800 at 125%), a
     /// sheet's footer stays inside the sheet, for a sheet over another too.
+    /// A sheet's surface clips what runs past it, and so does the window, so
+    /// a footer in view ends inside the part of the window it can show in.
     #[gpui::test]
     fn a_sheet_footer_stays_in_view_on_short_windows(cx: &mut TestAppContext) {
         for h in [560., 608.] {
@@ -1277,17 +1280,14 @@ mod tests {
             cx.run_until_parked();
             cx.update(|window, cx| app.update(cx, |a, cx| a.open_entry_form(EntryKind::Expense, None, window, cx)));
             cx.run_until_parked();
-            // The newest footer and its sheet (a debug selector keeps the
-            // last drawn).
-            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
-            let sheet = cx.debug_bounds("dialog-1").expect("the second sheet is drawn");
-            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
-            assert!(sheet.bottom() <= px(h), "{h}: {sheet:?}");
+            // The newest footer, the second sheet's (a probe keeps the last
+            // drawn).
+            let foot = drawn(cx, "sheet-footer").expect("the footer is drawn");
+            assert!(foot.bounds.bottom() <= foot.clip.bottom() + px(0.5), "{h}: second sheet's footer {foot:?}");
             cx.update(|window, cx| window.close_dialog(cx));
             cx.run_until_parked();
-            let foot = cx.debug_bounds("sheet-footer").expect("the footer is drawn");
-            let sheet = cx.debug_bounds("dialog-0").expect("the sheet is drawn");
-            assert!(foot.bottom() <= sheet.bottom() + px(0.5), "{h}: footer {foot:?} in sheet {sheet:?}");
+            let foot = drawn(cx, "sheet-footer").expect("the footer is drawn");
+            assert!(foot.bounds.bottom() <= foot.clip.bottom() + px(0.5), "{h}: first sheet's footer {foot:?}");
             cx.update(|window, cx| window.close_dialog(cx));
         }
     }
@@ -1299,7 +1299,7 @@ mod tests {
         let (app, cx) = test_app(cx, Store::in_memory());
         let form = cx.update(|window, cx| app.update(cx, |a, cx| a.payment_dialog(None, None, window, cx)));
         cx.run_until_parked();
-        let field = cx.debug_bounds("pay-with").expect("the Paid with field is drawn");
+        let field = drawn(cx, "pay-with").expect("the Paid with field is drawn").bounds;
         cx.simulate_click(field.center(), Modifiers::default());
         cx.run_until_parked();
         cx.simulate_keystrokes("down enter");

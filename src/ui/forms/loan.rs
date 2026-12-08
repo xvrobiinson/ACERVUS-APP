@@ -32,6 +32,7 @@ use crate::ui::components::{icon, kv, num};
 use crate::ui::kit::Saved;
 use crate::ui::kit::{Button, PickRow, Segmented, Stat};
 use crate::ui::pick_rows::client_row;
+use crate::ui::probe::Probe as _;
 use crate::ui::theme::{Palette, Typeset as _, palette, space, text};
 
 /// Narrowest the terms column gets beside the preview; it widens to fit
@@ -971,7 +972,7 @@ impl Render for LoanForm {
                 h_flex()
                     .gap(px(space::S))
                     .child(
-                        div().flex_1().min_w_0().debug_selector(|| "loan-client".into()).child(
+                        div().flex_1().min_w_0().probe("loan-client").child(
                             sheet::tall(
                                 Select::new(&self.client)
                                     .placeholder(t("Choose a client", "Elige un cliente"))
@@ -1154,6 +1155,7 @@ mod tests {
     use crate::database::repositories::clients::ClientInput;
     use crate::domain::portfolio::CapitalKind;
     use crate::services::Store;
+    use crate::ui::probe::drawn;
 
     /// The app in a test window over an in-memory database with one client
     /// and money to lend, and the New loan form open.
@@ -1302,7 +1304,7 @@ mod tests {
     #[gpui::test]
     fn escape_closes_the_list_and_a_choice_counts_as_typing(cx: &mut TestAppContext) {
         let (_, form, cx) = loan_form(cx);
-        let field = cx.debug_bounds("loan-client").expect("the client field is drawn");
+        let field = drawn(cx, "loan-client").expect("the client field is drawn").bounds;
         cx.simulate_click(field.center(), Modifiers::default());
         cx.run_until_parked();
         cx.simulate_keystrokes("escape");

@@ -501,6 +501,7 @@ mod reach_tests {
     use std::cell::Cell;
 
     use super::*;
+    use crate::ui::probe::{Probe as _, drawn};
 
     /// A small calendar button that reaches, 100px in from the corner.
     struct Probe(Rc<Cell<u32>>);
@@ -509,7 +510,7 @@ mod reach_tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let hits = self.0.clone();
             div().size_full().flex().items_start().p(px(100.)).child(
-                div().flex_none().flex().debug_selector(|| "probe-face".into()).child(
+                div().flex_none().flex().probe("probe-face").child(
                     Button::new("probe")
                         .icon(IconName::Calendar)
                         .kind(ButtonKind::Ghost)
@@ -536,7 +537,7 @@ mod reach_tests {
             move |_, _| Probe(hits)
         });
         cx.run_until_parked();
-        let face = cx.debug_bounds("probe-face").expect("the button is drawn");
+        let face = drawn(cx, "probe-face").expect("the button is drawn").bounds;
         assert_eq!((face.origin.x, face.origin.y, face.size.width, face.size.height), (px(100.), px(100.), px(28.), px(28.)));
         cx.simulate_click(face.center(), Modifiers::default());
         assert_eq!(hits.get(), 1);

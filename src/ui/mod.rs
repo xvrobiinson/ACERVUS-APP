@@ -8,6 +8,7 @@ pub mod kit;
 pub mod lists;
 pub mod pick_rows;
 pub mod pictures;
+pub mod probe;
 pub mod screens;
 pub mod theme;
 pub mod web_icon;

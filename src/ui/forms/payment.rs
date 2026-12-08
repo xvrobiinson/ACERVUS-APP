@@ -27,6 +27,7 @@ use crate::ui::components::{Tone, kv, pill, th};
 use crate::ui::kit::Saved;
 use crate::ui::kit::Segmented;
 use crate::ui::pick_rows::{Words, installment_row, loan_row};
+use crate::ui::probe::Probe as _;
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
 
 /// The three ways to apply a payment on an installment loan.
@@ -429,7 +430,7 @@ impl PaymentForm {
     /// Cash, transfer, card, check or other: a list in the native
     /// redesign's look (the web's select), buttons otherwise.
     fn paid_with_control(&self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
-        div().debug_selector(|| "pay-with".into()).child(sheet::tall(Select::new(&self.paid_list), p)).into_any_element()
+        div().probe("pay-with").child(sheet::tall(Select::new(&self.paid_list), p)).into_any_element()
     }
 
     /// Validates and saves; closes the dialog only on success. Bound to the
