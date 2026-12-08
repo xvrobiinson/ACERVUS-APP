@@ -5,13 +5,13 @@
 //! language setting.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::dialog::DialogButtonProps;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{WindowExt as _, button::ButtonVariant, h_flex, v_flex};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{error_banner, field, footer_with, value};
+use super::sheet;
+use super::{error_banner, value};
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::services::receipt_text::{self, ReceiptText, RuleLine, RuleSet, When, tags};
@@ -179,36 +179,33 @@ impl ReceiptTextForm {
     }
 
     /// Asks first, then puts back every built-in line and caption.
-    fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let alert = alert.entrance(gpui_kit::component::dialog::DialogEntrance::FadeSlide);
-            let form = form.clone();
-            alert
-                .title(t("Restore the original wording?", "¿Restaurar el texto original?"))
-                .description(t(
-                    "Every heading, line, caption and closing line you changed goes back to the wording receipts came with. Your changes are lost.",
-                    "Cada título, línea, texto de firma y línea final que cambiaste vuelve al texto original de los recibos. Tus cambios se pierden.",
-                ))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t("Restore", "Restaurar"))
-                        .ok_variant(ButtonVariant::Danger)
-                        .cancel_text(t("Cancel", "Cancelar"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let _ = form.update(cx, |f, cx| {
-                        f.save(ReceiptText::default(), t("Original wording restored", "Texto original restaurado"), window, cx)
-                    });
-                    true
-                })
+        // The web's sheet for a yes or no question (the native redesign).
+        let form = form.clone();
+        let act: crate::app::ConfirmAct = std::rc::Rc::new(move |window, cx| {
+            let _ = form.update(cx, |f, cx| {
+                f.save(ReceiptText::default(), t("Original wording restored", "Texto original restaurado"), window, cx)
+            });
         });
+        crate::app::open_confirm(
+            window,
+            cx,
+            t("Restore the original wording?", "¿Restaurar el texto original?"),
+            t(
+                "Every heading, line, caption and closing line you changed goes back to the wording receipts came with. Your changes are lost.",
+                "Cada título, línea, texto de firma y línea final que cambiaste vuelve al texto original de los recibos. Tus cambios se pierden.",
+            )
+            .to_string(),
+            t("Restore", "Restaurar"),
+            true,
+            act,
+        );
     }
 }
 
 impl Render for ReceiptTextForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let i = index(self.set);
         let count = self.lines[i].len();
@@ -236,7 +233,7 @@ impl Render for ReceiptTextForm {
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(Input::new(&line.input))
+                        .child(sheet::tall(Input::new(&line.input), &p))
                         .children(line.when.hint().map(|h| div().typeset(text::CAPTION).text_color(p.muted).child(h))),
                 )
                 .child(
@@ -255,98 +252,99 @@ impl Render for ReceiptTextForm {
                 )
         });
         let tag_help = tags().map(|(tag, what)| format!("{tag} {what}")).join(" · ");
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(t(
-                "This only changes the words on loan and payment receipts, never a loan's terms or numbers. Text you leave as it is stays in the language chosen in Settings.",
-                "Esto solo cambia las palabras de los recibos, nunca los términos ni las cifras de un préstamo. El texto que dejes igual sigue el idioma elegido en Configuración.",
-            )))
-            .child(field(&p, t("Heading on loan receipts", "Título en los recibos de préstamo"), Input::new(&self.heading), None, None))
-            .child(field(
-                &p,
-                t("Lines under it, for each loan type", "Líneas debajo, para cada tipo de préstamo"),
-                v_flex()
-                    .gap(px(space::S))
-                    .child(picker)
-                    .child(v_flex().gap(px(space::S)).children(rows).when(count == 0, |d| {
-                        d.child(div().typeset(text::CAPTION).text_color(p.muted).child(t(
-                            "No lines: receipts for this loan type print no “How payments work” section.",
-                            "Sin líneas: los recibos de este tipo de préstamo no imprimen la sección “Cómo funcionan los pagos”.",
-                        )))
-                    }))
-                    .child(
-                        h_flex().child(
-                            Button::new("add-line")
-                                .ghost()
-                                .small()
-                                .icon(IconName::Plus)
-                                .label(t("Add line", "Agregar línea"))
-                                .disabled(count >= 20)
-                                .on_click(cx.listener(|this, _, w, cx| this.add_line(w, cx))),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .p(px(space::S))
-                            .rounded(px(RADIUS_CONTROL))
-                            .bg(p.raised)
-                            .typeset(text::CAPTION)
-                            .text_color(p.muted)
-                            .child(tr!("Filled in from each loan: {tag_help}", "Se llenan con cada préstamo: {tag_help}")),
+        let fields = v_flex()
+        .gap(px(space::L))
+        .children(error_banner(&p, &self.error))
+        .child(div().typeset(text::BODY).text_color(p.muted).child(t(
+            "This only changes the words on loan and payment receipts, never a loan's terms or numbers. Text you leave as it is stays in the language chosen in Settings.",
+            "Esto solo cambia las palabras de los recibos, nunca los términos ni las cifras de un préstamo. El texto que dejes igual sigue el idioma elegido en Configuración.",
+        )))
+        .child(sheet::field(&p, t("Heading on loan receipts", "Título en los recibos de préstamo"), sheet::tall(Input::new(&self.heading), &p), None, None))
+        .child(sheet::field(
+            &p,
+            t("Lines under it, for each loan type", "Líneas debajo, para cada tipo de préstamo"),
+            v_flex()
+                .gap(px(space::S))
+                .child(picker)
+                .child(v_flex().gap(px(space::S)).children(rows).when(count == 0, |d| {
+                    d.child(div().typeset(text::CAPTION).text_color(p.muted).child(t(
+                        "No lines: receipts for this loan type print no “How payments work” section.",
+                        "Sin líneas: los recibos de este tipo de préstamo no imprimen la sección “Cómo funcionan los pagos”.",
+                    )))
+                }))
+                .child(
+                    h_flex().child(
+                        Button::new("add-line")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Plus)
+                            .label(t("Add line", "Agregar línea"))
+                            .disabled(count >= 20)
+                            .on_click(cx.listener(|this, _, w, cx| this.add_line(w, cx))),
                     ),
-                None,
-                None,
-            ))
-            .child(
-                h_flex()
-                    .gap(px(space::M))
-                    .items_start()
-                    .child(div().flex_1().min_w_0().child(field(
-                        &p,
-                        t("Client signature caption", "Texto bajo la firma del cliente"),
-                        Input::new(&self.client_sign),
-                        Some(t("The client's name follows when receipts print it", "Le sigue el nombre del cliente si se imprime").into()),
-                        None,
-                    )))
-                    .child(div().flex_1().min_w_0().child(field(
-                        &p,
-                        t("Company signature caption", "Texto bajo la firma de la empresa"),
-                        Input::new(&self.lender_sign),
-                        None,
-                        None,
-                    ))),
-            )
-            .child(
-                h_flex()
-                    .gap(px(space::M))
-                    .items_start()
-                    .child(div().flex_1().min_w_0().child(field(
-                        &p,
-                        t("Closing line on payment receipts", "Línea final en los recibos de pago"),
-                        Input::new(&self.payment_footer),
-                        None,
-                        None,
-                    )))
-                    .child(div().flex_1().min_w_0().child(field(
-                        &p,
-                        t("Closing line on loan receipts", "Línea final en los recibos de préstamo"),
-                        Input::new(&self.loan_footer),
-                        Some(t("Optional; printed under the signatures", "Opcional; se imprime bajo las firmas").into()),
-                        None,
-                    ))),
-            )
-            .child(footer_with(
-                &p,
-                Button::new("restore-wording")
-                    .danger_ghost()
-                    .label(t("Restore original wording", "Restaurar texto original"))
-                    .on_click(cx.listener(|this, _, w, cx| this.restore_defaults(w, cx))),
-                t("Save wording", "Guardar texto"),
-                !self.saved,
-                false,
-                cx.listener(|this, _, w, cx| this.submit(w, cx)),
-            ))
+                )
+                .child(
+                    div()
+                        .p(px(space::S))
+                        .rounded(px(RADIUS_CONTROL))
+                        .bg(p.raised)
+                        .typeset(text::CAPTION)
+                        .text_color(p.muted)
+                        .child(tr!("Filled in from each loan: {tag_help}", "Se llenan con cada préstamo: {tag_help}")),
+                ),
+            None,
+            None,
+        ))
+        .child(
+            h_flex()
+                .gap(px(space::M))
+                .items_start()
+                .child(div().flex_1().min_w_0().child(sheet::field(
+                    &p,
+                    t("Client signature caption", "Texto bajo la firma del cliente"),
+                    sheet::tall(Input::new(&self.client_sign), &p),
+                    Some(t("The client's name follows when receipts print it", "Le sigue el nombre del cliente si se imprime").into()),
+                    None,
+                )))
+                .child(div().flex_1().min_w_0().child(sheet::field(
+                    &p,
+                    t("Company signature caption", "Texto bajo la firma de la empresa"),
+                    sheet::tall(Input::new(&self.lender_sign), &p),
+                    None,
+                    None,
+                ))),
+        )
+        .child(
+            h_flex()
+                .gap(px(space::M))
+                .items_start()
+                .child(div().flex_1().min_w_0().child(sheet::field(
+                    &p,
+                    t("Closing line on payment receipts", "Línea final en los recibos de pago"),
+                    sheet::tall(Input::new(&self.payment_footer), &p),
+                    None,
+                    None,
+                )))
+                .child(div().flex_1().min_w_0().child(sheet::field(
+                    &p,
+                    t("Closing line on loan receipts", "Línea final en los recibos de préstamo"),
+                    sheet::tall(Input::new(&self.loan_footer), &p),
+                    Some(t("Optional; printed under the signatures", "Opcional; se imprime bajo las firmas").into()),
+                    None,
+                ))),
+        );
+        let footer = sheet::footer_with(
+            &p,
+            sheet::beside_field(Button::new("restore-wording"), &p)
+                .danger_ghost()
+                .label(t("Restore original wording", "Restaurar texto original"))
+                .on_click(cx.listener(|this, _, w, cx| this.restore_defaults(w, cx))),
+            t("Save wording", "Guardar texto"),
+            !self.saved,
+            false,
+            cx.listener(|this, _, w, cx| this.submit(w, cx)),
+        );
+        sheet::pinned(fields, footer, window)
     }
 }
 

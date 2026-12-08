@@ -29,6 +29,10 @@ pub struct Loan {
     pub late_fee_mode: FeeMode,
     /// What part of its interest is reinvested, from each date (0.15).
     pub reinvest: Vec<Reinvest>,
+    /// Its number for its client and its reference ("PA-0128-03"), given
+    /// once and never changed (V2 slice 4); none until the book is numbered.
+    pub loan_number: Option<i64>,
+    pub reference: Option<String>,
 }
 
 /// The reinvest choices as stored: "2026-11-10:60;2026-12-01:0".
@@ -55,7 +59,7 @@ pub fn set_choices(conn: &Connection, loan_id: i64, mode: FeeMode, reinvest: &[R
 }
 
 const COLUMNS: &str = "id, client_id, principal, period_rate, interest_period, frequency, method, installments, schedule_edited, \
-                       late_fee_rate, start_date, status, status_date, notes, created_at, late_fee_mode, reinvest";
+                       late_fee_rate, start_date, status, status_date, notes, created_at, late_fee_mode, reinvest, loan_number, ref";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<Loan> {
     let bad = |what: &str, v: String| {
@@ -91,6 +95,8 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<Loan> {
         created_at: r.get(14)?,
         late_fee_mode: FeeMode::from_key(&r.get::<_, String>(15)?),
         reinvest: decode_reinvest(&r.get::<_, String>(16)?),
+        loan_number: r.get(17)?,
+        reference: r.get(18)?,
     })
 }
 

@@ -15,7 +15,8 @@ use crate::domain::money::Cents;
 use crate::i18n::t;
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{empty_state, icon, sel};
+use crate::ui::components::{icon, sel};
+use crate::ui::kit::Empty;
 use crate::ui::kit::{Button, Card};
 use crate::ui::theme::{Palette, Typeset as _, space, tabular, text};
 
@@ -28,6 +29,11 @@ enum Go {
 }
 
 impl VzApp {
+    /// The late loans on the Loans screen (Needs attention's "All late loans").
+    pub(crate) fn go_late_loans(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_today(Go::LateLoans, window, cx);
+    }
+
     fn go_today(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
         match go {
             Go::LateLoans => {
@@ -54,7 +60,9 @@ impl VzApp {
             match l.display_status(today) {
                 DisplayStatus::Overdue => late.push((l.client_id, q.overdue_amount, q.days_overdue)),
                 // Only loans that still take payments.
-                DisplayStatus::Active | DisplayStatus::DueSoon if q.next_due.is_some_and(|d| d >= today && d <= week_end) => {
+                DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon
+                    if q.next_due.is_some_and(|d| d >= today && d <= week_end) =>
+                {
                     due_week.push(q.next_due_amount);
                 }
                 _ => {}
@@ -114,16 +122,14 @@ impl VzApp {
             )))
             .child(div().typeset(text::HEADING).text_color(p.text).child(t("Needs attention today", "Requiere atención hoy")));
         let body = if items.is_empty() {
-            empty_state(
-                p,
-                IconName::CircleCheck,
-                t("All clear", "Todo en orden"),
+            Empty::new(
+                "check",
                 t(
                     "Nothing needs you today: no late loans and nothing due this week.",
                     "Nada requiere tu atención hoy: ningún préstamo atrasado y nada vence esta semana.",
                 ),
-                None,
             )
+            .title(t("All clear", "Todo en orden"))
             .into_any_element()
         } else {
             let rows = items.into_iter().enumerate().map(|(i, (go, strong, rest))| {
@@ -186,7 +192,7 @@ impl VzApp {
         for l in &self.snap.book.loans {
             match l.display_status(today) {
                 DisplayStatus::Active | DisplayStatus::Restructured => ok += 1,
-                DisplayStatus::DueSoon => soon += 1,
+                DisplayStatus::DueToday | DisplayStatus::DueSoon => soon += 1,
                 DisplayStatus::Overdue if l.delinquency(today).days_overdue > crate::ui::components::LATE_OVER_DAYS => later += 1,
                 DisplayStatus::Overdue => late += 1,
                 DisplayStatus::Defaulted => gone += 1,
@@ -208,13 +214,11 @@ impl VzApp {
             .label(t("All loans", "Préstamos"))
             .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Loans, w, cx)));
         let body = if total == 0 {
-            empty_state(
-                p,
-                IconName::HandCoins,
-                t("No loans yet", "Aún no hay préstamos"),
+            Empty::new(
+                "loans",
                 t("Your loans show here by how they are being paid.", "Tus préstamos aparecen aquí según cómo se están pagando."),
-                None,
             )
+            .title(t("No loans yet", "Aún no hay préstamos"))
             .into_any_element()
         } else {
             let bar = crate::ui::kit::motion::fill_in(

@@ -2,10 +2,13 @@
 //! the accounting rules and committed atomically in one SQLite transaction.
 
 pub mod calendar;
+pub mod edge_pdf;
 pub mod export;
 pub mod hero_layout;
 mod lending;
 pub mod list_filters;
+pub mod loan_refs;
+pub(crate) mod numbering;
 pub mod overview_layout;
 pub mod picture;
 pub mod receipt;
@@ -110,6 +113,8 @@ pub struct Snapshot {
     /// next, oldest first. Shown as "#01" instead of the business's record
     /// number, which would tell a client how many loans the business has.
     pub loan_nos: HashMap<i64, u32>,
+    /// The letters new loan references start with ("PA").
+    pub ref_letters: String,
 }
 
 /// Numbers each client's loans 1, 2, 3… in the order they were made.
@@ -290,12 +295,31 @@ pub struct Store {
 impl Store {
     pub fn open(path: PathBuf) -> Result<Self> {
         let conn = database::open(&path)?;
-        Ok(Self { conn, path })
+        let mut store = Self { conn, path };
+        store.number_book()?;
+        Ok(store)
     }
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self { conn: database::open_in_memory().unwrap(), path: PathBuf::from(":memory:") }
+        let mut store = Self { conn: database::open_in_memory().unwrap(), path: PathBuf::from(":memory:") };
+        store.number_book().unwrap();
+        store
+    }
+
+    /// Numbers what a book kept on this PC has not numbered yet (owner pick
+    /// W1): once for older books, nothing after that, never a linked book.
+    fn number_book(&mut self) -> Result<()> {
+        let done = self.write(numbering::number_book)?;
+        if done.clients + done.loans > 0 {
+            log::info!("loan references added: {} clients, {} loans", done.clients, done.loans);
+        }
+        Ok(())
+    }
+
+    /// The letters of new loan references on a book kept on this PC.
+    pub fn set_ref_letters(&mut self, typed: &str) -> Result<String> {
+        self.write(|c| numbering::set_letters(c, typed))
     }
 
     pub fn path(&self) -> &Path {
@@ -317,6 +341,12 @@ impl Store {
 
     pub fn receipts_dir(&self) -> PathBuf {
         self.app_dir().join("receipts")
+    }
+
+    /// Save PDF's folders: the page and its PDF while Edge works, and Edge's
+    /// own profile for it.
+    pub fn pdf_folders(&self) -> (PathBuf, PathBuf) {
+        (self.receipts_dir().join("pdf-work"), self.app_dir().join("edge-pdf"))
     }
 
     /// Where reports (their printable pages and Excel files) are saved.
@@ -373,7 +403,8 @@ impl Store {
         let changes = changes::list(c)?;
         let logo = assets::get(c, assets::LOGO)?.map(Arc::from);
         let loan_nos = number_loans(&loans);
-        Ok(Snapshot { clients, loans, payments, capital, entries, changes, late_fees, logo, book, settings, loan_nos })
+        let ref_letters = numbering::letters(c)?;
+        Ok(Snapshot { clients, loans, payments, capital, entries, changes, late_fees, logo, book, settings, loan_nos, ref_letters })
     }
 
     /// Records late fees that have fallen due since the last check, keeping
@@ -460,6 +491,12 @@ impl Store {
         crate::sync::replica::local(&self.conn, entity, remote_id)
     }
 
+    /// Every record of a kind in a linked database with its cloud id: (cloud
+    /// id, local id). Change history names records by these.
+    pub fn cloud_ids(&self, entity: crate::sync::replica::Entity) -> Result<Vec<(String, i64)>> {
+        crate::sync::replica::all(&self.conn, entity)
+    }
+
     /// The changes waiting to be sent to the cloud, oldest first.
     pub fn outbox_waiting(&self) -> Result<Vec<Queued>> {
         outbox::waiting(&self.conn)
@@ -496,9 +533,64 @@ impl Store {
         outbox::drop_unsent(&self.conn, op_id)
     }
 
+    /// Debug starts in the isolated demo only (P1-9a captures): the outbox
+    /// becomes `ops`, the first refused when `refuse_first`.
+    pub fn demo_outbox(&mut self, ops: Vec<crate::sync::change::Op>, refuse_first: bool) -> Result<()> {
+        self.demo_only()?;
+        self.conn.execute("DELETE FROM outbox", [])?;
+        for op in ops {
+            outbox::push(&self.conn, op)?;
+        }
+        if refuse_first {
+            self.conn.execute(
+                "UPDATE outbox SET refused_at = '2026-12-07 14:00', error = '{\"code\":\"stale\"}' WHERE id = (SELECT MIN(id) FROM outbox)",
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
     /// The cloud business this database follows, if it is linked.
     pub fn cloud_link(&self) -> Result<Option<crate::sync::replica::Link>> {
         crate::sync::replica::link(&self.conn)
+    }
+
+    /// The clients, payments or money entries (`entity`) made on this PC
+    /// that the cloud's copy hasn't got yet (P1-9b's "Pending"). Nothing for
+    /// books kept only on this PC.
+    pub fn not_in_cloud(&self, entity: crate::sync::replica::Entity) -> Result<std::collections::HashSet<i64>> {
+        if self.cloud_link()?.is_none() {
+            return Ok(Default::default());
+        }
+        crate::sync::replica::not_in_cloud(&self.conn, entity)
+    }
+
+    /// The debug helpers below change only the isolated demo's books: a
+    /// debug build and a database marked synthetic by seed_demo.
+    fn demo_only(&self) -> Result<()> {
+        if !cfg!(debug_assertions) || self.pref("demo_database")?.as_deref() != Some("synthetic") {
+            anyhow::bail!("demo only");
+        }
+        Ok(())
+    }
+
+    /// Debug starts in the isolated demo only (P1-9b captures): marks these
+    /// books as the cloud copy of business `b1`, every record with a made-up
+    /// cloud id, so what is saved next waits like a real offline change.
+    pub fn demo_as_replica(&mut self) -> Result<()> {
+        self.demo_only()?;
+        self.conn.execute_batch(
+            "INSERT OR IGNORE INTO sync_state (id, business_id, business_name, timezone, user_id, role, today, settings_version, language, applied_at, restore_epoch)
+                 VALUES (1, 'b1', 'Préstamos Aurora', 'America/Santo_Domingo', 'u1', 'admin', date('now'), 0, 'en', datetime('now'), 0);
+             DELETE FROM remote_ids;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'client', id, 0, 'demo-c' || id, 0 FROM clients;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'loan', id, 0, 'demo-l' || id, 0 FROM loans;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'payment', id, 0, 'demo-p' || id, 0 FROM payments;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'capital', id, 0, 'demo-k' || id, 0 FROM capital_transactions;
+             INSERT INTO remote_ids (entity, local_id, seq, remote_id, version) SELECT 'entry', id, 0, 'demo-e' || id, 0 FROM cash_entries;
+             DELETE FROM outbox;",
+        )?;
+        Ok(())
     }
 
     /// Deletes every client, loan, payment and money movement, keeping
@@ -667,7 +759,11 @@ impl Store {
         Self::validate_client(input)?;
         self.write(|c| {
             let id = match editing {
-                None => clients::insert(c, input)?,
+                None => {
+                    let id = clients::insert(c, input)?;
+                    numbering::number_new_client(c, id)?;
+                    id
+                }
                 Some(id) => {
                     let old = clients::get(c, id)?.ok_or_else(|| anyhow!("client not found"))?;
                     clients::update(c, id, input)?;
@@ -774,7 +870,9 @@ impl Store {
             return Err(anyhow!("{}", crate::sync::refusal::cloud_backup_here()));
         }
         let dir = self.backups_dir();
-        database::restore_from(&mut self.conn, source, &dir)
+        let safety = database::restore_from(&mut self.conn, source, &dir)?;
+        self.number_book()?;
+        Ok(safety)
     }
 
     pub fn export_csv(&self, dir: &Path) -> Result<Vec<PathBuf>> {
@@ -914,6 +1012,8 @@ mod tests_clients;
 mod tests_installments;
 #[cfg(test)]
 mod tests_receipts;
+#[cfg(test)]
+mod tests_references;
 #[cfg(test)]
 mod tests_upgrade;
 #[cfg(test)]

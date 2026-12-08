@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,19 +16,19 @@ use crate::app::motion::Fresh;
 use crate::app::{LoanFilter, Route, VzApp};
 use crate::charts::line::{LineChart, Series};
 use crate::domain::ledger::DisplayStatus;
-use crate::domain::money::{Cents, percent_label};
+use crate::domain::money::{Cents, MoneyFormat, percent_label};
 use crate::domain::periods::{Period, interest_in};
-use crate::domain::portfolio::{CapitalKind, EntryKind, HistoryPoint, Summary};
+use crate::domain::portfolio::{EntryKind, HistoryPoint, Summary};
 use crate::i18n::{count, t};
 use crate::services::hero_layout::{self, Figure as HeroFig, Spot};
 use crate::services::overview_layout::{Block, Figure};
 use crate::services::settings::ChartRange;
 use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{avatar, empty_state, icon, kbd, kv, sel};
+use crate::ui::components::{avatar, icon, kbd, kv, sel};
+use crate::ui::kit::Empty;
 use crate::ui::kit::{
-    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, Fab, FabItem, FigureTone, GlassFigure, Glide, ListRow, Segmented, Stat,
-    StatCards,
+    Button, ButtonSize, Card, CountUp, Dropdown, DropdownItem, FigureTone, GlassFigure, Glide, ListRow, NameTip, Segmented, Stat, StatCards,
 };
 use crate::ui::theme::{Palette, Typeset as _, Width, palette, space, tabular, text};
 use crate::utils::dates::short_month_year;
@@ -72,13 +71,6 @@ fn count_label(n: usize) -> String {
     count(n, "loan", "loans", "préstamo", "préstamos")
 }
 
-/// Which screen's portfolio chart is being drawn; each keeps its own hover.
-#[derive(Clone, Copy)]
-pub(crate) enum ChartSlot {
-    Overview,
-    Analytics,
-}
-
 impl VzApp {
     pub(crate) fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // Whether Acervus support can see the books (the Owner and Admins).
@@ -106,6 +98,9 @@ impl VzApp {
                 Block::Reminders => this.reminders_list(&p, cx),
                 Block::Today => this.today_card(&p, cx),
                 Block::Status => this.status_card(&p, cx),
+                // Only the native redesign shows these (overview_blocks).
+                Block::Capital | Block::Clients => div().into_any_element(),
+                Block::Mine => this.mine_card(&p, cx),
             };
             if editing { this.block_frame(&p, b, el, cx) } else { el }
         };
@@ -158,7 +153,6 @@ impl VzApp {
             .when(editing, |d| d.child(self.customize_bar(&p, cx)))
             .children(self.support_banner(&p, cx))
             .children(self.pending_banner(&p, cx))
-            .children(self.render_setup(&p, w, cx))
             .children(body)
             .when(editing, |d| d.children(self.hidden_tray(&p, cx)))
             .children(end)
@@ -246,6 +240,7 @@ impl VzApp {
             .icon(IconName::Calendar)
             .kind(crate::ui::kit::ButtonKind::Ghost)
             .small()
+            .reach()
             .tooltip(Self::period_name(period))
             .rest_ink(palette(cx).figure().mute)
             .items(Period::ALL.iter().map(|x| {
@@ -383,67 +378,47 @@ impl VzApp {
         // Under the launch splash the amounts wait at zero, then count up
         // once it opens (a new id starts the count).
         let covering = self.motion.covering;
-        let viewport = f32::from(window.viewport_size().width);
-        let wide = viewport >= 1100.;
-        let gap = 12.;
-        let per_row = if wide { 6. } else { 3. };
         // The figures' row is the panel's width (content plus its padding).
         let row_w = self.content_width(window);
+        // The web: three a row below 1,100 of content.
+        let wide = row_w >= 1100.;
+        let gap = 12.;
+        let per_row = if wide { 6. } else { 3. };
         let inner = ((row_w - gap * (per_row - 1.)) / per_row - 38.).max(80.);
-        // Inter's figures are about 0.6em wide: the size that fits the card.
+        // Manrope's tabular figures are 0.62em wide at every weight, and a whole
+        // amount with its separators averages under that (measured, P1-2b): the
+        // size that fits the card.
         let fit = |text: &str| (inner / (text.chars().count().max(1) as f32 * 0.62)).clamp(14., 22.);
-        let toned = |v: Cents| match v.signum() {
-            1 => p.positive,
-            -1 => p.negative,
-            _ => h.mute,
-        };
         // A card (the clean look): the label with its icon at the top right,
-        // the amount, then up to two caption lines.
+        // the amount, then up to two caption lines (the web's on computers,
+        // Visual Evolution P1-5).
         let card = |id: &str,
                     glyph: IconName,
                     chip: (Hsla, Hsla),
                     label: &str,
                     value: Cents,
                     value_color: Hsla,
-                    lines: Vec<(String, Hsla)>,
+                    lines: Vec<Caption>,
                     action: Option<AnyElement>| {
             let size = fit(&money.format(value));
             GlassFigure::new(SharedString::from(format!("hero-six-{id}"))).compact().body(
                 v_flex()
-                    .h(px(104.))
-                    .justify_between()
+                    // The card grows with its lines (web: the title row two
+                    // lines tall, amounts lined up), never overlapping.
+                    .min_h(px(104.))
+                    .gap(px(10.))
                     .child(
                         h_flex()
                             .gap(px(6.))
-                            .h(px(28.))
-                            .child(
-                                div()
-                                    .flex_shrink(1.)
-                                    .min_w_0()
-                                    .truncate()
-                                    .typeset(text::CAPTION)
-                                    .text_color(h.mute)
-                                    .child(label.to_string()),
-                            )
-                            .child({
-                                let hint = six_hint(id);
-                                div()
-                                    .id(SharedString::from(format!("six-info-{id}")))
-                                    .flex_none()
-                                    .size(px(15.))
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(h.mute)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(9.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(h.mute)
-                                    .cursor_default()
-                                    .child("i")
-                                    .tooltip(move |w, cx| Tooltip::new(hint).build(w, cx))
-                            })
+                            .min_h(px(34.))
+                            .items_start()
+                            // The name explains the figure (no "i", as on the web).
+                            .child(div().flex_shrink(1.).min_w_0().typeset(text::CAPTION).child(NameTip::new(
+                                SharedString::from(format!("six-name-{id}")),
+                                label.to_string(),
+                                six_hint(id),
+                                h.mute,
+                            )))
                             .child(div().flex_1())
                             .children(action)
                             .child(
@@ -473,79 +448,67 @@ impl VzApp {
                                     if covering { 0 } else { value },
                                     move |c| money.format(c),
                                 )
+                                // A new amount after a payment wipes in (P1-8b 4A).
+                                .wipe()
                                 .color(value_color)
                             }),
                     )
                     .child(
                         v_flex()
-                            .h(px(32.))
-                            // Room for the arrow of a card that opens something.
-                            .pr(px(18.))
+                            // At the card's foot, with room for the arrow of a card that opens something.
+                            .flex_1()
                             .justify_end()
+                            .pr(px(18.))
                             .typeset(text::CAPTION)
                             .font_features(tabular())
-                            .children(lines.into_iter().map(|(l, c)| div().text_color(c).child(sel(l)))),
+                            .children(lines.into_iter().map(|c| {
+                                let (color, mark) = match c.tone {
+                                    Tone::Plain => (h.mute, None),
+                                    Tone::Up => (p.positive, Some(icon(IconName::ArrowUpRight, p.positive, 14.).into_any_element())),
+                                    Tone::Down => (p.negative, Some(icon(IconName::ArrowDownRight, p.negative, 14.).into_any_element())),
+                                    Tone::Late => {
+                                        (h.bad, Some(div().flex_none().size(px(6.)).rounded_full().bg(p.negative).into_any_element()))
+                                    }
+                                };
+                                // A line too long for a narrow card wraps under
+                                // itself instead of running past the edge, only
+                                // at its spaces: GPUI would also break after "("
+                                // or "+", splitting "(+15.8%)" (P1-12a).
+                                let words: Vec<String> = c.text.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect();
+                                h_flex().min_w_0().gap(px(4.)).text_color(color).children(mark).child(
+                                    h_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .gap_x(px(3.))
+                                        .children(words.into_iter().map(|w| div().whitespace_nowrap().child(sel(w)))),
+                                )
+                            })),
                     ),
             )
         };
-        let mute = h.mute;
-        // 1. Total portfolio value: the gain on what was invested.
-        let (gain, invested) = (s.gain(), s.net_invested());
-        let portfolio_lines = if invested > 0 {
-            let pct = percent_label(gain, invested).unwrap_or_default();
-            let inv = money.format(invested);
-            vec![
-                (format!("{} ({}{pct})", money.format_signed(gain), if gain > 0 { "+" } else { "" }), toned(gain)),
-                (tr!("on {inv} invested", "sobre {inv} invertido"), mute),
-            ]
-        } else {
-            vec![(t("No capital recorded yet", "Aún no hay capital registrado").to_string(), mute)]
-        };
-        // 2. Available capital: its share of the portfolio.
+        // The lines under the amounts (the web's on computers since
+        // 2026-11-30; Windows showed the amounts alone from 2026-11-29 until
+        // Visual Evolution P1-5).
         let pv = s.portfolio_value;
-        let cash_line = match percent_label(s.available_capital, pv) {
-            Some(pct) if pv > 0 => tr!("{pct} of portfolio", "{pct} de la cartera"),
-            _ => t("Ready to lend", "Listo para prestar").to_string(),
-        };
-        // 3. Available interest: what expenses took from it.
-        let interest_line = if s.expenses() > 0 {
-            let spent = money.format(s.expenses());
-            tr!("{spent} spent in expenses", "{spent} usado en gastos")
-        } else {
-            t("Interest and fees on hand", "Interés y cargos en mano").to_string()
-        };
-        // 4. Overdue amount: how many loans are behind.
-        let late = s.overdue_amount > 0;
-        let overdue_line = match s.overdue_loans {
-            0 => t("Nothing past due", "Nada vencido").to_string(),
-            1 => t("1 loan behind", "1 préstamo atrasado").to_string(),
-            n => tr!("{n} loans behind", "{n} préstamos atrasados"),
-        };
-        // 5. Capital lent out: across how many loans.
-        let lent_line = {
-            let n = count(s.active_loans, "active loan", "active loans", "préstamo activo", "préstamos activos");
-            tr!("across {n}", "en {n}")
-        };
-        // 6. Interest earned in the chosen period, against the one before.
         let period = self.settings().interest_period;
         let paid = || self.snap.payments.iter().filter(|x| x.reversed_at.is_none()).map(|x| (x.paid_on, x.interest));
-        let (earned, earned_lines) = match period.spans(self.today) {
-            None => (s.interest_collected, vec![(t("Received, all time", "Cobrado en total").to_string(), mute)]),
-            Some((now, before)) => {
-                let (a, b) = (interest_in(paid(), now), interest_in(paid(), before));
-                let diff = a - b;
-                let pct = (b > 0)
-                    .then(|| percent_label(diff, b).unwrap_or_default())
-                    .map(|x| format!(" ({}{x})", if diff > 0 { "+" } else { "" }));
-                let versus = match period {
-                    Period::Day => t("vs yesterday", "vs ayer"),
-                    Period::Week => t("vs last week", "vs la semana pasada"),
-                    Period::Month => t("vs last month", "vs el mes pasado"),
-                    _ => t("vs last year", "vs el año pasado"),
-                };
-                (a, vec![(format!("{}{}", money.format_signed(diff), pct.unwrap_or_default()), toned(diff)), (versus.to_string(), mute)])
-            }
+        let in_period = period.spans(self.today).map(|(now, before)| (interest_in(paid(), now), interest_in(paid(), before)));
+        let earned = in_period.map_or(s.interest_collected, |(now, _)| now);
+        let facts = SixFacts {
+            gain: s.gain(),
+            invested: s.net_invested(),
+            available_capital: s.available_capital,
+            portfolio_value: pv,
+            active_loans: s.active_loans,
+            expenses: s.expenses(),
+            earned: in_period,
+            period,
+            overdue_amount: s.overdue_amount,
+            overdue_loans: s.overdue_loans,
         };
+        let [portfolio_lines, cash_lines, lent_lines, interest_lines, earned_lines, overdue_lines] = six_lines(&facts, &money);
+        let late = s.overdue_amount > 0;
         let cards = vec![
             card(
                 "portfolio",
@@ -564,7 +527,7 @@ impl VzApp {
                 t("Available capital", "Capital disponible"),
                 s.available_capital,
                 h.ink,
-                vec![(cash_line, mute)],
+                cash_lines,
                 None,
             ),
             card(
@@ -574,7 +537,7 @@ impl VzApp {
                 t("Capital lent out", "Capital prestado"),
                 s.outstanding_principal,
                 h.ink,
-                vec![(lent_line, mute)],
+                lent_lines,
                 None,
             ),
             card(
@@ -583,8 +546,8 @@ impl VzApp {
                 (p.positive, p.positive_tint),
                 t("Available interest", "Interés disponible"),
                 s.available_interest,
-                h.ink,
-                vec![(interest_line, mute)],
+                h.soft,
+                interest_lines,
                 None,
             ),
             card(
@@ -604,7 +567,7 @@ impl VzApp {
                 t("Overdue amount", "Monto atrasado"),
                 s.overdue_amount,
                 if late { h.bad } else { h.ink },
-                vec![(overdue_line, if late { h.bad } else { mute })],
+                overdue_lines,
                 None,
             ),
         ];
@@ -620,189 +583,15 @@ impl VzApp {
         ];
         let cards: Vec<_> = cards.into_iter().zip(targets).map(|(c, to)| c.opens(self.link(to, cx))).collect();
         let gap = px(gap);
+        // The cards in a row are as tall as each other (the web's grid).
+        let row = || h_flex().gap(gap).items_stretch();
         if wide {
-            h_flex().gap(gap).children(cards).into_any_element()
+            row().children(cards).into_any_element()
         } else {
             let mut it = cards.into_iter();
             let first: Vec<_> = it.by_ref().take(3).collect();
-            v_flex().gap(px(16.)).child(h_flex().gap(gap).children(first)).child(h_flex().gap(gap).children(it)).into_any_element()
+            v_flex().gap(px(14.)).child(row().children(first)).child(row().children(it)).into_any_element()
         }
-    }
-
-    /// Arrange: a small quiet button (sliders and a short word) at the
-    /// hero's top right, over the figures (picked 2026-11-06), that opens
-    /// the Overview's arranging. `ink`: its words at rest on the picture.
-    pub(crate) fn arrange_button(&self, ink: Hsla, cx: &mut Context<Self>) -> AnyElement {
-        Button::new("ov-arrange")
-            .ghost()
-            .small()
-            .icon(IconName::SlidersHorizontal)
-            .label(t("Arrange", "Organizar"))
-            .rest_ink(ink)
-            .tooltip(t("Arrange this Overview", "Organizar este Resumen"))
-            .on_click(cx.listener(|this, _, _, cx| this.set_customizing(true, cx)))
-            .into_any_element()
-    }
-
-    /// The "+" button: what the person's role may add (Record payment
-    /// nearest, New record, New loan, Add capital), with the same shortcuts.
-    pub(crate) fn add_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.customizing {
-            return None;
-        }
-        let mut fab = Fab::new("add", t("Add", "Agregar")).start_open(self.add_open_at_start);
-        if self.can(Need::PaymentsRecord) {
-            fab = fab.item(
-                FabItem::new(
-                    t("Record payment", "Registrar pago"),
-                    IconName::Banknote,
-                    cx.listener(|this, _, w, cx| this.open_payment_form(None, w, cx)),
-                )
-                .hint("Ctrl+P")
-                .primary(),
-            );
-        }
-        fab = fab.item(
-            FabItem::new(
-                t("New record", "Nuevo registro"),
-                IconName::ReceiptText,
-                cx.listener(|this, _, w, cx| this.open_entry_form(EntryKind::Expense, None, w, cx)),
-            )
-            .hint("Ctrl+E"),
-        );
-        if self.can(Need::Loans) {
-            fab = fab.item(
-                FabItem::new(
-                    t("New loan", "Nuevo préstamo"),
-                    IconName::HandCoins,
-                    cx.listener(|this, _, w, cx| this.open_loan_form(None, w, cx)),
-                )
-                .hint("Ctrl+L"),
-            );
-        }
-        if self.can(Need::Money) {
-            fab = fab.item(FabItem::new(
-                t("Add capital", "Agregar capital"),
-                IconName::Landmark,
-                cx.listener(|this, _, w, cx| this.open_capital_form(CapitalKind::Contribution, w, cx)),
-            ));
-        }
-        Some(fab.into_any_element())
-    }
-
-    /// First-run checklist, shown until the first loan exists.
-    fn render_setup(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The first steps are an admin's to take.
-        if !self.snap.loans.is_empty() || !self.can(Need::Loans) {
-            return None;
-        }
-        let has_capital = !self.snap.capital.is_empty();
-        let has_client = !self.snap.clients.is_empty();
-        let done = [has_capital, has_client, false].iter().filter(|d| **d).count();
-        let step = |n: usize, done: bool, title: &str, body: &str, action: AnyElement| {
-            h_flex()
-                .flex_1()
-                .flex_basis(px(0.))
-                .min_w_0()
-                .items_start()
-                .gap(px(space::M))
-                .p(px(space::L))
-                .rounded(px(10.))
-                .bg(p.raised)
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .size(px(24.))
-                        .rounded_full()
-                        .justify_center()
-                        .bg(if done { p.positive_tint } else { p.surface })
-                        .border_1()
-                        .border_color(if done { p.positive_tint } else { p.border })
-                        .typeset(text::CAPTION)
-                        .font_features(tabular())
-                        .text_color(if done { p.positive } else { p.muted })
-                        .child(if done {
-                            icon(IconName::Check, p.positive, 14.).into_any_element()
-                        } else {
-                            n.to_string().into_any_element()
-                        }),
-                )
-                .child(
-                    v_flex()
-                        .gap(px(4.))
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().typeset(text::BODY_STRONG).text_color(p.text).child(title.to_string()))
-                        .child(div().typeset(text::CAPTION).text_color(p.muted).child(body.to_string()))
-                        .child(h_flex().pt(px(6.)).child(action)),
-                )
-        };
-        let steps = [
-            step(
-                1,
-                has_capital,
-                t("Record your starting capital", "Registra tu capital inicial"),
-                t("The money you have set aside to lend.", "El dinero que apartaste para prestar."),
-                Button::new("setup-capital")
-                    .small()
-                    .label(t("Add capital", "Agregar capital"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_capital_form(CapitalKind::Contribution, w, cx)))
-                    .into_any_element(),
-            ),
-            step(
-                2,
-                has_client,
-                t("Add a client", "Agrega un cliente"),
-                t("Name and optional contact details.", "Nombre y datos de contacto opcionales."),
-                Button::new("setup-client")
-                    .small()
-                    .label(t("New client", "Nuevo cliente"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_client_form(None, w, cx)))
-                    .into_any_element(),
-            ),
-            step(
-                3,
-                false,
-                t("Create the first loan", "Crea el primer préstamo"),
-                t("See what the client pays, and when, before you confirm.", "Mira qué paga el cliente, y cuándo, antes de confirmar."),
-                Button::new("setup-loan")
-                    .small()
-                    .primary()
-                    .label(t("New loan", "Nuevo préstamo"))
-                    .on_click(cx.listener(|this, _, w, cx| this.open_loan_form(None, w, cx)))
-                    .into_any_element(),
-            ),
-        ];
-        Some(
-            Card::new()
-                .title(t("Set up your lending book", "Configura tu cartera"))
-                .action(
-                    div()
-                        .typeset(text::CAPTION)
-                        .text_color(p.muted)
-                        .font_features(tabular())
-                        .child(tr!("{done} of 3 done", "{done} de 3 listos")),
-                )
-                .child(
-                    v_flex()
-                        .px(px(space::XL))
-                        .pb(px(space::XL))
-                        .gap(px(space::L))
-                        .child(div().text_color(p.muted).child(t(
-                            "Three steps, and every figure on this screen comes from what you record.",
-                            "Tres pasos, y cada cifra de esta pantalla sale de lo que registres.",
-                        )))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(space::M))
-                                .when(w >= Width::Medium, |d| d.flex_row().items_stretch())
-                                .when(w < Width::Medium, |d| d.flex_col())
-                                .children(steps),
-                        ),
-                )
-                .into_any_element(),
-        )
     }
 
     /// The figure cards, in the person's order. While arranging, hidden
@@ -986,6 +775,7 @@ impl VzApp {
                     .icon(IconName::Calendar)
                     .kind(crate::ui::kit::ButtonKind::Ghost)
                     .small()
+                    .reach()
                     .align_end()
                     .tooltip(t("Choose the period", "Elegir el período"))
                     .items(Period::ALL.iter().map(|x| {
@@ -1032,18 +822,8 @@ impl VzApp {
         }
     }
 
-    pub(crate) fn growth_chart(
-        &self,
-        p: &Palette,
-        points: &[HistoryPoint],
-        slot: ChartSlot,
-        height: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (hover, id) = match slot {
-            ChartSlot::Overview => (self.chart_hover, "growth"),
-            ChartSlot::Analytics => (self.analytics_hover, "an-growth"),
-        };
+    pub(crate) fn growth_chart(&self, p: &Palette, points: &[HistoryPoint], height: f32, cx: &mut Context<Self>) -> AnyElement {
+        let (hover, id) = (self.chart_hover, "growth");
         let ds = self.settings().date_style;
         let span_days = match (points.first(), points.last()) {
             (Some(a), Some(b)) => (b.date - a.date).num_days(),
@@ -1076,10 +856,7 @@ impl VzApp {
         let weak = cx.entity().downgrade();
         let handler = Rc::new(move |h: Option<usize>, _: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |app, cx| {
-                match slot {
-                    ChartSlot::Overview => app.chart_hover = h,
-                    ChartSlot::Analytics => app.analytics_hover = h,
-                }
+                app.chart_hover = h;
                 cx.notify();
             });
         });
@@ -1122,7 +899,7 @@ impl VzApp {
             .into_any_element()
     }
 
-    fn growth_card(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn growth_card(&self, p: &Palette, w: Width, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let range = self.settings().chart_range;
         let points = self.chart_points(range);
@@ -1176,16 +953,14 @@ impl VzApp {
         };
 
         let body = if points.is_empty() {
-            empty_state(
-                p,
-                IconName::ChartLine,
-                t("No history yet", "Aún no hay historial"),
+            Empty::new(
+                "chart",
                 t(
                     "Portfolio value is charted from your capital, loans and payments as soon as you record them.",
                     "El valor de la cartera se grafica con tu capital, préstamos y pagos en cuanto los registres.",
                 ),
-                None,
             )
+            .title(t("No history yet", "Aún no hay historial"))
             .into_any_element()
         } else {
             v_flex()
@@ -1212,7 +987,7 @@ impl VzApp {
                         )
                         .child(legend),
                 )
-                .child(self.growth_chart(p, &points, ChartSlot::Overview, chart_height, cx))
+                .child(self.growth_chart(p, &points, chart_height, cx))
                 .into_any_element()
         };
         Card::new()
@@ -1225,7 +1000,7 @@ impl VzApp {
             .into_any_element()
     }
 
-    fn allocation_card(&self, p: &Palette, s: &Summary, beside: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn allocation_card(&self, p: &Palette, s: &Summary, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let total = s.portfolio_value.max(0);
         let mut cash_c = p.accent;
@@ -1348,8 +1123,8 @@ impl VzApp {
                 .leading(avatar(p, &name, client_id, 32.))
                 .title(name)
                 .subtitle({
-                    let (when, id) = (ds.format_short(pay.paid_on, self.today), self.snap.loan_no(pay.loan_id));
-                    tr!("{when} · Loan #{id}", "{when} · Préstamo #{id}")
+                    let (when, id) = (ds.format_short(pay.paid_on, self.today), self.snap.loan_label(pay.loan_id));
+                    tr!("{when} · Loan {id}", "{when} · Préstamo {id}")
                 })
                 .trailing(
                     v_flex()
@@ -1369,16 +1144,16 @@ impl VzApp {
         });
         let body = if recent.is_empty() {
             Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::Receipt,
-                    t("No payments yet", "Aún no hay pagos"),
-                    t(
-                        "Payments you record show here with their split between interest and capital.",
-                        "Los pagos que registres aparecen aquí con su división entre interés y capital.",
-                    ),
-                    None,
-                ))
+                .child(
+                    Empty::new(
+                        "receipt",
+                        t(
+                            "Payments you record show here with their split between interest and capital.",
+                            "Los pagos que registres aparecen aquí con su división entre interés y capital.",
+                        ),
+                    )
+                    .title(t("No payments yet", "Aún no hay pagos")),
+                )
                 .into_any_element()
         } else {
             v_flex().gap(px(space::S)).children(rows).into_any_element()
@@ -1396,20 +1171,20 @@ impl VzApp {
     /// Today's WhatsApp reminders: clients whose installment is due
     /// tomorrow or today, or who are late, each with a button that opens
     /// WhatsApp with the message written. Sent ones say so until tomorrow.
-    fn reminders_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn reminders_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         use crate::services::whatsapp::Due;
         let money = self.settings().money();
         let all = self.wa_reminders();
         let left = all.iter().filter(|r| !self.wa_sent(r)).count();
         let rows = all.iter().enumerate().map(|(i, r)| {
-            let (id, no) = (r.loan_id, self.snap.loan_no(r.loan_id));
+            let (id, no) = (r.loan_id, self.snap.loan_label(r.loan_id));
             let when = {
                 let id = &no;
                 match r.due {
-                    Due::Tomorrow => tr!("Loan #{id} · due tomorrow", "Préstamo #{id} · vence mañana"),
-                    Due::Today => tr!("Loan #{id} · due today", "Préstamo #{id} · vence hoy"),
-                    Due::Late(1) => tr!("Loan #{id} · 1 day late", "Préstamo #{id} · 1 día de atraso"),
-                    Due::Late(n) => tr!("Loan #{id} · {n} days late", "Préstamo #{id} · {n} días de atraso"),
+                    Due::Tomorrow => tr!("Loan {id} · due tomorrow", "Préstamo {id} · vence mañana"),
+                    Due::Today => tr!("Loan {id} · due today", "Préstamo {id} · vence hoy"),
+                    Due::Late(1) => tr!("Loan {id} · 1 day late", "Préstamo {id} · 1 día de atraso"),
+                    Due::Late(n) => tr!("Loan {id} · {n} days late", "Préstamo {id} · {n} días de atraso"),
                 }
             };
             let late = matches!(r.due, Due::Late(_));
@@ -1471,29 +1246,24 @@ impl VzApp {
                 .trailing(action)
                 .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(id), w, cx)))
         });
-        let body = if all.is_empty() {
-            Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::MessageCircle,
-                    t("No reminders today", "Sin recordatorios hoy"),
-                    t(
+        let body =
+            if all.is_empty() {
+                Card::new()
+                .child(Empty::new("bell", t(
                         "Clients with an installment due tomorrow or today, or who are late, appear here to remind on WhatsApp.",
                         "Aquí aparecen los clientes con una cuota que vence mañana u hoy, o atrasados, para recordarles por WhatsApp.",
-                    ),
-                    None,
-                ))
+                    )).title(t("No reminders today", "Sin recordatorios hoy")))
                 .into_any_element()
-        } else {
-            v_flex().gap(px(space::S)).children(rows).into_any_element()
-        };
+            } else {
+                v_flex().gap(px(space::S)).children(rows).into_any_element()
+            };
         section(p, t("WhatsApp reminders", "Recordatorios por WhatsApp"), (left > 0).then(|| left.to_string()), div(), body)
             .into_any_element()
     }
 
     /// Loans that are late or due soon, each row its own small card under
     /// a section heading (trying out boxed rows here first).
-    fn attention_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn attention_list(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         let ds = self.settings().date_style;
         let record = self.can(Need::PaymentsRecord);
@@ -1504,7 +1274,8 @@ impl VzApp {
             .iter()
             .filter_map(|l| {
                 let st = l.display_status(self.today);
-                matches!(st, DisplayStatus::Overdue | DisplayStatus::DueSoon).then(|| (l, st, l.delinquency(self.today)))
+                matches!(st, DisplayStatus::Overdue | DisplayStatus::DueToday | DisplayStatus::DueSoon)
+                    .then(|| (l, st, l.delinquency(self.today)))
             })
             .collect();
         items.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.days_overdue.cmp(&a.2.days_overdue)).then(a.2.next_due.cmp(&b.2.next_due)));
@@ -1512,7 +1283,7 @@ impl VzApp {
         let rows = items.iter().take(5).enumerate().map(|(i, (l, st, q))| {
             let name = self.snap.client_name(l.client_id).to_string();
             let loan_id = l.id;
-            let id = self.snap.loan_no(l.id);
+            let id = self.snap.loan_label(l.id);
             let overdue = *st == DisplayStatus::Overdue;
             // The amount to collect now sits on the right, never truncated;
             // the subtitle only says which loan and since or until when.
@@ -1520,13 +1291,13 @@ impl VzApp {
             let when = match (overdue, if overdue { q.overdue_since } else { q.next_due }) {
                 (true, Some(d)) => {
                     let when = ds.format_short(d, self.today);
-                    tr!("Loan #{id} · past due since {when}", "Préstamo #{id} · vencido desde el {when}")
+                    tr!("Loan {id} · past due since {when}", "Préstamo {id} · vencido desde el {when}")
                 }
                 (false, Some(d)) => {
                     let when = ds.format_short(d, self.today);
-                    tr!("Loan #{id} · due {when}", "Préstamo #{id} · vence el {when}")
+                    tr!("Loan {id} · due {when}", "Préstamo {id} · vence el {when}")
                 }
-                _ => tr!("Loan #{id}", "Préstamo #{id}"),
+                _ => tr!("Loan {id}", "Préstamo {id}"),
             };
             ListRow::new(("attn", loan_id as u64))
                 .boxed(true)
@@ -1558,20 +1329,23 @@ impl VzApp {
         });
         let body = if count == 0 {
             Card::new()
-                .child(empty_state(
-                    p,
-                    IconName::CircleCheck,
-                    t("Everything is current", "Todo al día"),
-                    if self.snap.book.loans.is_empty() {
-                        t("Loans that are overdue or due soon will appear here.", "Aquí aparecerán los préstamos atrasados o por vencer.")
-                    } else {
-                        t(
-                            "No loan is overdue or due in the next few days.",
-                            "Ningún préstamo está atrasado ni por vencer en los próximos días.",
-                        )
-                    },
-                    None,
-                ))
+                .child(
+                    Empty::new(
+                        "check",
+                        if self.snap.book.loans.is_empty() {
+                            t(
+                                "Loans that are overdue or due soon will appear here.",
+                                "Aquí aparecerán los préstamos atrasados o por vencer.",
+                            )
+                        } else {
+                            t(
+                                "No loan is overdue or due in the next few days.",
+                                "Ningún préstamo está atrasado ni por vencer en los próximos días.",
+                            )
+                        },
+                    )
+                    .title(t("Everything is current", "Todo al día")),
+                )
                 .into_any_element()
         } else {
             v_flex().gap(px(space::S)).children(rows).into_any_element()
@@ -1608,11 +1382,109 @@ fn figure_link(f: HeroFig, period: Period) -> CardLink {
         HeroFig::CollectedMonth => CardLink::Payments(Period::Month),
         HeroFig::ExpectedInterest => CardLink::Calendar(crate::ui::screens::calendar::CalendarView::Month),
         HeroFig::DueNext7 => CardLink::Calendar(crate::ui::screens::calendar::CalendarView::Week),
-        HeroFig::ToConfirm => CardLink::Route(Route::Payments),
+        HeroFig::ToConfirm => CardLink::ToConfirm,
     }
 }
 
-fn six_hint(id: &str) -> &'static str {
+/// A caption line under one of the six figures (the web's `six-sub`): its
+/// words and tone. A change gets an arrow, loans behind a red dot.
+#[derive(Debug, PartialEq)]
+struct Caption {
+    text: String,
+    tone: Tone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Tone {
+    Plain,
+    Up,
+    Down,
+    Late,
+}
+
+/// What the six figures' lines are worked out from.
+struct SixFacts {
+    gain: Cents,
+    invested: Cents,
+    available_capital: Cents,
+    portfolio_value: Cents,
+    active_loans: usize,
+    expenses: Cents,
+    /// Interest earned in the chosen period and the one before it; `None`
+    /// for all time.
+    earned: Option<(Cents, Cents)>,
+    period: Period,
+    overdue_amount: Cents,
+    overdue_loans: usize,
+}
+
+/// The lines under the six figures, in the cards' order: portfolio,
+/// available capital, lent out, available interest, interest earned, overdue.
+fn six_lines(f: &SixFacts, money: &MoneyFormat) -> [Vec<Caption>; 6] {
+    let plain = |text: String| Caption { text, tone: Tone::Plain };
+    let change = |diff: Cents, text: String| Caption {
+        text,
+        tone: match diff.signum() {
+            1 => Tone::Up,
+            -1 => Tone::Down,
+            _ => Tone::Plain,
+        },
+    };
+    // "+RD$61,070.00 (+16.1%)": the percent carries the amount's sign.
+    let signed = |diff: Cents, base: Cents| {
+        let pct = percent_label(diff, base).map(|x| format!(" ({}{x})", if diff > 0 { "+" } else { "" }));
+        format!("{}{}", money.format_signed(diff), pct.unwrap_or_default())
+    };
+    // 1. Total portfolio value: the gain on what was invested.
+    let portfolio = if f.invested > 0 {
+        let inv = money.format(f.invested);
+        vec![change(f.gain, signed(f.gain, f.invested)), plain(tr!("on {inv} invested", "sobre {inv} invertido"))]
+    } else {
+        vec![plain(t("No capital recorded yet", "Aún no hay capital registrado").to_string())]
+    };
+    // 2. Available capital: its share of the portfolio.
+    let cash = match percent_label(f.available_capital, f.portfolio_value) {
+        Some(pct) if f.portfolio_value > 0 => tr!("{pct} of portfolio", "{pct} de la cartera"),
+        _ => t("Ready to lend", "Listo para prestar").to_string(),
+    };
+    // 3. Capital lent out: across how many loans.
+    let lent = {
+        let n = count(f.active_loans, "active loan", "active loans", "préstamo activo", "préstamos activos");
+        tr!("across {n}", "en {n}")
+    };
+    // 4. Available interest: what expenses took from it.
+    let interest = if f.expenses > 0 {
+        let spent = money.format(f.expenses);
+        tr!("{spent} spent in expenses", "{spent} usado en gastos")
+    } else {
+        t("Interest and fees on hand", "Interés y cargos en mano").to_string()
+    };
+    // 5. Interest earned in the chosen period, against the one before.
+    let earned = match f.earned {
+        None => vec![plain(t("Received, all time", "Cobrado en total").to_string())],
+        Some((now, before)) => {
+            let versus = match f.period {
+                Period::Day => t("vs yesterday", "vs ayer"),
+                Period::Week => t("vs last week", "vs la semana pasada"),
+                Period::Month => t("vs last month", "vs el mes pasado"),
+                _ => t("vs last year", "vs el año pasado"),
+            };
+            vec![change(now - before, signed(now - before, before)), plain(versus.to_string())]
+        }
+    };
+    // 6. Overdue amount: how many loans are behind (red, with a dot, when any).
+    let overdue = Caption {
+        text: match f.overdue_loans {
+            0 => t("Nothing past due", "Nada vencido").to_string(),
+            1 => t("1 loan behind", "1 préstamo atrasado").to_string(),
+            n => tr!("{n} loans behind", "{n} préstamos atrasados"),
+        },
+        tone: if f.overdue_amount > 0 { Tone::Late } else { Tone::Plain },
+    };
+    [portfolio, vec![plain(cash)], vec![plain(lent)], vec![plain(interest)], earned, vec![overdue]]
+}
+
+pub(crate) fn six_hint(id: &str) -> &'static str {
     match id {
         "portfolio" => t(
             "Everything the business has: money on hand plus what borrowers still owe you in capital and interest due.",
@@ -1660,6 +1532,78 @@ mod tests {
         assert_eq!(go(HeroFig::CollectedMonth), CardLink::Payments(Period::Month));
         assert_eq!(go(HeroFig::ExpectedInterest), CardLink::Calendar(CalendarView::Month));
         assert_eq!(go(HeroFig::DueNext7), CardLink::Calendar(CalendarView::Week));
-        assert_eq!(go(HeroFig::ToConfirm), CardLink::Route(Route::Payments));
+        assert_eq!(go(HeroFig::ToConfirm), CardLink::ToConfirm);
+    }
+
+    fn facts() -> SixFacts {
+        SixFacts {
+            gain: 6_107_000,
+            invested: 38_000_000,
+            available_capital: 25_150_000,
+            portfolio_value: 44_107_000,
+            active_loans: 7,
+            expenses: 350_000,
+            earned: Some((450_000, 650_000)),
+            period: Period::Month,
+            overdue_amount: 1_017_000,
+            overdue_loans: 4,
+        }
+    }
+
+    fn lines(f: &SixFacts) -> Vec<Vec<(String, Tone)>> {
+        six_lines(f, &MoneyFormat::default()).into_iter().map(|c| c.into_iter().map(|x| (x.text, x.tone)).collect()).collect()
+    }
+
+    fn line(text: &str, tone: Tone) -> (String, Tone) {
+        (text.to_string(), tone)
+    }
+
+    /// The six figures' lines (Visual Evolution P1-5) say what the web's do.
+    #[test]
+    fn the_six_figures_lines_read_like_the_webs() {
+        assert_eq!(
+            lines(&facts()),
+            vec![
+                vec![line("+$61,070.00 (+16.1%)", Tone::Up), line("on $380,000.00 invested", Tone::Plain)],
+                vec![line("57.0% of portfolio", Tone::Plain)],
+                vec![line("across 7 active loans", Tone::Plain)],
+                vec![line("$3,500.00 spent in expenses", Tone::Plain)],
+                vec![line("\u{2212}$2,000.00 (\u{2212}30.8%)", Tone::Down), line("vs last month", Tone::Plain)],
+                vec![line("4 loans behind", Tone::Late)],
+            ]
+        );
+    }
+
+    #[test]
+    fn the_six_figures_lines_cover_the_empty_and_even_cases() {
+        let f = SixFacts {
+            gain: -50_000,
+            invested: 0,
+            available_capital: 0,
+            portfolio_value: 0,
+            active_loans: 1,
+            expenses: 0,
+            earned: Some((10_000, 10_000)),
+            period: Period::Week,
+            overdue_amount: 0,
+            overdue_loans: 0,
+        };
+        let l = lines(&f);
+        assert_eq!(l[0], vec![line("No capital recorded yet", Tone::Plain)]);
+        assert_eq!(l[1], vec![line("Ready to lend", Tone::Plain)]);
+        assert_eq!(l[2], vec![line("across 1 active loan", Tone::Plain)]);
+        assert_eq!(l[3], vec![line("Interest and fees on hand", Tone::Plain)]);
+        // The same as before: no arrow, no sign.
+        assert_eq!(l[4], vec![line("$0.00 (0.0%)", Tone::Plain), line("vs last week", Tone::Plain)]);
+        assert_eq!(l[5], vec![line("Nothing past due", Tone::Plain)]);
+        // A loss on what was invested; nothing earned the period before (no percent).
+        let f = SixFacts { invested: 100_000, earned: Some((5_000, 0)), period: Period::Day, overdue_loans: 1, overdue_amount: 1, ..f };
+        let l = lines(&f);
+        assert_eq!(l[0][0], line("\u{2212}$500.00 (\u{2212}50.0%)", Tone::Down));
+        assert_eq!(l[4], vec![line("+$50.00", Tone::Up), line("vs yesterday", Tone::Plain)]);
+        assert_eq!(l[5], vec![line("1 loan behind", Tone::Late)]);
+        // All time: what was received, with nothing to compare.
+        let l = lines(&SixFacts { earned: None, period: Period::All, ..facts() });
+        assert_eq!(l[4], vec![line("Received, all time", Tone::Plain)]);
     }
 }

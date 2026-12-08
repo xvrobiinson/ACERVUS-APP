@@ -255,22 +255,22 @@ impl WaMsg {
             WaMsg::Tomorrow => format!(
                 "{} {thanks}",
                 t(
-                    "Hi {client}, a friendly reminder that your installment of {amount} on loan #{loan} is due tomorrow, {date}.",
-                    "Hola {client}, le recordamos que su cuota de {amount} del préstamo #{loan} vence mañana, {date}."
+                    "Hi {client}, a friendly reminder that your installment of {amount} on loan {loan} is due tomorrow, {date}.",
+                    "Hola {client}, le recordamos que su cuota de {amount} del préstamo {loan} vence mañana, {date}."
                 )
             ),
             WaMsg::Today => format!(
                 "{} {thanks}",
                 t(
-                    "Hi {client}, your installment of {amount} on loan #{loan} is due today, {date}.",
-                    "Hola {client}, su cuota de {amount} del préstamo #{loan} vence hoy, {date}."
+                    "Hi {client}, your installment of {amount} on loan {loan} is due today, {date}.",
+                    "Hola {client}, su cuota de {amount} del préstamo {loan} vence hoy, {date}."
                 )
             ),
             WaMsg::Late => format!(
                 "{} {thanks}",
                 t(
-                    "Hi {client}, loan #{loan} has {amount} past due since {date}. Please get in touch with us to bring it up to date.",
-                    "Hola {client}, el préstamo #{loan} tiene {amount} atrasado desde el {date}. Por favor comuníquese con nosotros para ponerse al día."
+                    "Hi {client}, loan {loan} has {amount} past due since {date}. Please get in touch with us to bring it up to date.",
+                    "Hola {client}, el préstamo {loan} tiene {amount} atrasado desde el {date}. Por favor comuníquese con nosotros para ponerse al día."
                 )
             ),
             WaMsg::ReceiptTop => String::new(),
@@ -279,9 +279,12 @@ impl WaMsg {
     }
 }
 
-/// Fills a message's tags; unknown ones stay as written.
+/// Fills a message's tags; unknown ones stay as written. {loan} is a
+/// reference ("PA-0128-03") or "#02" before it has one, so wording saved when
+/// it was a bare number ("#{loan}") doesn't print "##02" (the web's `fillWa`).
 pub fn fill_wa(template: &str, tags: &[(&str, String)]) -> String {
-    tags.iter().fold(template.to_string(), |s, (k, v)| s.replace(&format!("{{{k}}}"), v))
+    let plain = template.replace("#{loan}", "{loan}");
+    tags.iter().fold(plain, |s, (k, v)| s.replace(&format!("{{{k}}}"), v))
 }
 
 /// Line breaks are kept (a message has lines); other control characters go.
@@ -523,12 +526,12 @@ ya pasó el {date}.
         assert_eq!(pairs["receipt_wa_today"], "", "unchanged ones stay built-in");
         let back = ReceiptText::from_map(|k| pairs.get(k).cloned());
         assert_eq!(back, w);
-        let tags = [("client", "Marta".to_string()), ("date", "Nov 10".to_string()), ("business", "Préstamos Valdez".to_string())];
+        let tags = [("client", "Marta".to_string()), ("date", "Nov 10".to_string()), ("business", "Préstamos Aurora".to_string())];
         assert_eq!(
             fill_wa(&back.wa(WaMsg::Late), &tags),
             "Hola Marta,
 ya pasó el Nov 10.
-Préstamos Valdez"
+Préstamos Aurora"
         );
         w.wa[WaMsg::Today.index()] = Some("x".repeat(WA_MAX + 1));
         assert!(w.problem().is_some());

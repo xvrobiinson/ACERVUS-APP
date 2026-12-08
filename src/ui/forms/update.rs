@@ -7,7 +7,8 @@ use futures::StreamExt as _;
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
-use super::{error_banner, footer_with};
+use super::error_banner;
+use super::sheet;
 use crate::app::VzApp;
 use crate::i18n::t;
 use crate::sync::auth::Endpoints;
@@ -20,9 +21,27 @@ pub struct UpdateForm {
     app: WeakEntity<VzApp>,
     release: Release,
     endpoints: Endpoints,
-    /// Downloading: how far (0–1, or unknown).
-    progress: Option<Option<f32>>,
-    error: Option<String>,
+}
+
+/// The download's bar (the update window and Settings › About).
+pub fn progress_bar(p: &crate::ui::theme::Palette, done: f32) -> Div {
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded(px(2.))
+        .bg(p.neutral_tint)
+        .child(div().h_full().rounded(px(2.)).bg(p.accent).w(relative(done.clamp(0.0, 1.0))))
+}
+
+/// What the download's button or line says while it runs.
+pub fn downloading_label(done: Option<f32>) -> String {
+    match done {
+        Some(f) => {
+            let pct = (f * 100.0).round() as u32;
+            tr!("Downloading… {pct}%", "Descargando… {pct}%")
+        }
+        None => t("Downloading…", "Descargando…").to_string(),
+    }
 }
 
 /// Release notes as a list, one dot per line (the update window and
@@ -38,8 +57,17 @@ pub fn notes_list(p: &crate::ui::theme::Palette, notes: Vec<String>) -> impl Ite
 }
 
 impl UpdateForm {
-    pub fn new(app: WeakEntity<VzApp>, release: Release, endpoints: Endpoints) -> Self {
-        Self { app, release, endpoints, progress: None, error: None }
+    /// Follows the app's download, which may already be under way.
+    pub fn new(app: WeakEntity<VzApp>, release: Release, endpoints: Endpoints, cx: &mut Context<Self>) -> Self {
+        if let Some(a) = app.upgrade() {
+            cx.observe(&a, |_, _, cx| cx.notify()).detach();
+        }
+        Self { app, release, endpoints }
+    }
+
+    /// The download: how far, and why it last stopped.
+    fn download(&self, cx: &App) -> (Option<Option<f32>>, Option<String>) {
+        self.app.upgrade().map(|a| (a.read(cx).updates.download, a.read(cx).updates.download_error.clone())).unwrap_or_default()
     }
 
     /// The notes in the language the app is shown in.
@@ -48,12 +76,22 @@ impl UpdateForm {
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.progress.is_some() {
+        let app = self.app.clone();
+        // One download at a time, wherever the window was opened from.
+        let started = app
+            .update(cx, |a, cx| {
+                if a.updates.download.is_some() {
+                    return false;
+                }
+                a.updates.download = Some(None);
+                a.updates.download_error = None;
+                cx.notify();
+                true
+            })
+            .unwrap_or(false);
+        if !started {
             return;
         }
-        self.progress = Some(None);
-        self.error = None;
-        cx.notify();
         let (ep, release) = (self.endpoints.clone(), self.release.clone());
         let dir = std::env::temp_dir().join("acervus-update");
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Option<f32>>();
@@ -63,12 +101,12 @@ impl UpdateForm {
             })
         });
         cx.spawn_in(window, async move |this, cx| {
-            // The bar follows the download until it ends.
+            // The bar follows the download until it ends, window open or not.
             let follow = async {
                 while let Some(p) = rx.next().await {
-                    if this
-                        .update(cx, |f, cx| {
-                            f.progress = Some(p);
+                    if app
+                        .update(cx, |a, cx| {
+                            a.updates.download = Some(p);
                             cx.notify();
                         })
                         .is_err()
@@ -94,9 +132,9 @@ impl UpdateForm {
                         .to_string(),
                         DownloadError::Failed(e) => tr!("The download failed: {e}", "La descarga falló: {e}"),
                     };
-                    let _ = this.update(cx, |f, cx| {
-                        f.progress = None;
-                        f.error = Some(why);
+                    let _ = app.update(cx, |a, cx| {
+                        a.updates.download = None;
+                        a.updates.download_error = Some(why);
                         cx.notify();
                     });
                     return;
@@ -105,11 +143,27 @@ impl UpdateForm {
             // The installer runs on its own; the app closes so it can be replaced.
             let opened =
                 cx.background_spawn(async move { crate::shell::open(&installer).recv().unwrap_or_else(|_| Err("stopped".into())) }).await;
-            let _ = this.update(cx, |f, cx| match opened {
-                Ok(()) => cx.quit(),
+            // The app closes for the installer only from the update window, as
+            // before: closed, a form may be open with unsaved work, so the
+            // person closes the app themselves (P1-9a review).
+            let window_open = this.upgrade().is_some();
+            let _ = app.update_in(cx, |a, window, cx| match opened {
+                Ok(()) if window_open => cx.quit(),
+                Ok(()) => {
+                    a.updates.download = None;
+                    a.notify_success(
+                        t(
+                            "The installer is open. Close Acervus to finish the update.",
+                            "El instalador está abierto. Cierra Acervus para terminar la actualización.",
+                        ),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                }
                 Err(e) => {
-                    f.progress = None;
-                    f.error = Some(tr!("The installer couldn't be opened: {e}", "No se pudo abrir el instalador: {e}"));
+                    a.updates.download = None;
+                    a.updates.download_error = Some(tr!("The installer couldn't be opened: {e}", "No se pudo abrir el instalador: {e}"));
                     cx.notify();
                 }
             });
@@ -136,52 +190,45 @@ impl UpdateForm {
 }
 
 impl Render for UpdateForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let (new, current) = (self.release.version.clone(), env!("CARGO_PKG_VERSION"));
         let notes = self.notes().to_vec();
-        let busy = self.progress.is_some();
-        let label = match self.progress {
-            Some(Some(f)) => {
-                let pct = (f * 100.0).round() as u32;
-                tr!("Downloading… {pct}%", "Descargando… {pct}%")
-            }
-            Some(None) => t("Downloading…", "Descargando…").to_string(),
+        let (progress, error) = self.download(cx);
+        let busy = progress.is_some();
+        let label = match progress {
+            Some(done) => downloading_label(done),
             None => t("Update now", "Actualizar ahora").to_string(),
         };
-        let bar = self.progress.flatten().map(|f| {
-            div()
-                .h(px(4.))
-                .w_full()
-                .rounded(px(2.))
-                .bg(p.neutral_tint)
-                .child(div().h_full().rounded(px(2.)).bg(p.accent).w(relative(f.clamp(0.0, 1.0))))
-        });
-        let download = Button::new("update-download")
+        let bar = progress.flatten().map(|f| progress_bar(&p, f));
+        let download = sheet::beside_field(Button::new("update-download"), &p)
             .ghost()
             .label(t("Download", "Descargar"))
             .disabled(busy)
             .on_click(cx.listener(|f, _, w, cx| f.download_in_browser(w, cx)));
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(
-                div()
-                    .typeset(text::BODY)
-                    .text_color(p.text)
-                    .child(tr!("Version {new} is ready. You have {current}.", "La versión {new} está lista. Tienes la {current}.")),
-            )
-            .child(
-                v_flex()
-                    .gap(px(space::S))
-                    .child(div().typeset(text::HEADING).text_color(p.text).child(t("What's new", "Novedades")))
-                    .children(notes_list(&p, notes)),
-            )
-            .children(bar)
-            .child(div().typeset(text::CAPTION).text_color(p.faint).child(t(
-                "The app closes while the new version installs. Your data stays as it is.",
-                "La app se cierra mientras se instala la versión nueva. Tus datos se quedan como están.",
-            )))
-            .child(footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))))
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &error))
+                .child(
+                    div()
+                        .typeset(text::BODY)
+                        .text_color(p.text)
+                        .child(tr!("Version {new} is ready. You have {current}.", "La versión {new} está lista. Tienes la {current}.")),
+                )
+                .child(
+                    v_flex()
+                        .gap(px(space::S))
+                        .child(div().typeset(text::HEADING).text_color(p.text).child(t("What's new", "Novedades")))
+                        .children(notes_list(&p, notes)),
+                )
+                .children(bar)
+                .child(div().typeset(text::CAPTION).text_color(p.faint).child(t(
+                    "The app closes while the new version installs. Your data stays as it is.",
+                    "La app se cierra mientras se instala la versión nueva. Tus datos se quedan como están.",
+                ))),
+            sheet::footer_with(&p, download, &label, !busy, busy, cx.listener(|f, _, w, cx| f.submit(w, cx))),
+            window,
+        )
     }
 }

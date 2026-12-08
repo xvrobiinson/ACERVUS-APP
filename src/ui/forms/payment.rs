@@ -10,10 +10,8 @@ use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
 use super::loan::Choice;
-use super::{
-    DATE_WIDTH, choice_tile, date_field, error_banner, field, field_row, footer, grow_field, invalid_date, panel, picked_date,
-    reason_input, value,
-};
+use super::sheet;
+use super::{choice_tile, date_field, error_banner, field_row, grow_field, invalid_date, panel, picked_date, reason_input, value};
 use crate::app::VzApp;
 use crate::database::repositories::payments::{AllocationMode, PaidWith};
 use crate::domain::installments::{Applied, Instruction, PlanState};
@@ -26,7 +24,9 @@ use crate::services::{
 use crate::sync::change::Change;
 use crate::tr;
 use crate::ui::components::{Tone, kv, pill, th};
-use crate::ui::kit::{Button, Segmented};
+use crate::ui::kit::Saved;
+use crate::ui::kit::Segmented;
+use crate::ui::pick_rows::{Words, installment_row, loan_row};
 use crate::ui::theme::{Palette, RADIUS_CONTROL, Typeset as _, palette, space, tabular, text};
 
 /// The three ways to apply a payment on an installment loan.
@@ -44,6 +44,9 @@ enum PayOption {
 pub(crate) const LAST_PAID_WITH: &str = "last_paid_with";
 
 pub struct PaymentForm {
+    /// The save was kept and the button says so; the form closes by
+    /// itself (P1-7b, `sheet::hold_then`).
+    pub(crate) done: Option<Saved>,
     app: WeakEntity<VzApp>,
     snap: Rc<Snapshot>,
     loan: Entity<SelectState<Vec<Choice>>>,
@@ -54,6 +57,8 @@ pub struct PaymentForm {
     notes: Entity<InputState>,
     /// How it was paid: as recorded, or the way used last on this PC.
     paid_with: PaidWith,
+    /// Paid with as a list (the native redesign's look, the web's select).
+    paid_list: Entity<SelectState<Vec<Choice>>>,
     show_fee: bool,
     print_receipt: bool,
     /// The payment being edited, if any. Its loan can't change.
@@ -63,6 +68,10 @@ pub struct PaymentForm {
     option: PayOption,
     target: Entity<SelectState<Vec<Choice>>>,
     target_seq: Option<u32>,
+    /// Something was chosen in a picker: it counts as typing (item 6), so
+    /// Escape asks before throwing it away. Picking the choice already shown
+    /// counts too; filling a list from code doesn't (Select emits nothing).
+    pub(crate) chose: bool,
     /// Option 2 with amounts chosen per installment.
     manual: bool,
     /// The ways to apply it are showing (a payment applied another way, or
@@ -138,23 +147,22 @@ impl PaymentForm {
         let existing = editing.and_then(|id| snap.payment(id).cloned());
         let loan_id = existing.as_ref().map(|x| x.loan_id).or(loan_id);
         let money = snap.settings.money();
+        let ds = snap.settings.date_style;
+        let (money_text, day_text) = (|c: Cents| money.format(c), |d: chrono::NaiveDate| ds.format(d));
+        let words = Words { money: &money_text, day: &day_text };
         let mut open: Vec<_> = snap.book.loans.iter().filter(|l| l.facts.status == ContractStatus::Active).collect();
         open.sort_by(|a, b| snap.client_name(a.client_id).cmp(snap.client_name(b.client_id)).then(a.id.cmp(&b.id)));
         let choices: Vec<Choice> = open
             .iter()
             .map(|l| {
                 let name = snap.client_name(l.client_id);
-                let (id, no) = (l.id, snap.loan_no(l.id));
-                let owed = match l.plan_state(today) {
+                let reference = snap.loan_label(l.id);
+                let payoff = match l.plan_state(today) {
                     Some(s) => s.payoff(),
                     None => owed_at_payment(&l.facts, &l.payments, today).payoff(),
                 };
-                let owed = money.format(owed);
-                let title = {
-                    let id = no;
-                    tr!("{name} — Loan #{id} · {owed} owed", "{name} — Préstamo #{id} · debe {owed}")
-                };
-                Choice { id, title: title.into() }
+                let row = loan_row(name, &reference, payoff, &l.delinquency(today), today, &words);
+                Choice::rich(l.id, format!("{name} · {reference}"), row)
             })
             .collect();
         let loan_id = loan_id.or_else(|| (choices.len() == 1).then(|| choices[0].id));
@@ -180,6 +188,7 @@ impl PaymentForm {
             )
         });
         let date = date_field(existing.as_ref().map_or(today, |x| x.paid_on), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let reason = reason_input(window, cx);
         let custom = existing.as_ref().filter(|x| x.mode == AllocationMode::Custom);
         let money_input = |v: Option<Cents>, window: &mut Window, cx: &mut Context<Self>| {
@@ -198,6 +207,7 @@ impl PaymentForm {
         let mut subs = vec![
             cx.subscribe_in(&loan, window, |this, _, ev: &SelectEvent<Vec<Choice>>, window, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.loan_id = *v;
                 this.error = None;
                 this.target_seq = None;
@@ -206,6 +216,7 @@ impl PaymentForm {
             }),
             cx.subscribe_in(&target, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
                 let SelectEvent::Confirm(v) = ev;
+                this.chose = true;
                 this.target_seq = v.map(|s| s as u32);
                 cx.notify();
             }),
@@ -216,7 +227,19 @@ impl PaymentForm {
         }
         let print_receipt = snap.settings.receipt_after_payment;
         let paid_with = existing.as_ref().and_then(|x| x.paid_with).or(last_paid_with).unwrap_or(PaidWith::Cash);
+        let ways: Vec<Choice> = PaidWith::ALL.iter().enumerate().map(|(i, w)| Choice::new(i as i64, w.label())).collect();
+        let at = PaidWith::ALL.iter().position(|w| *w == paid_with).map(IndexPath::new);
+        let paid_list = cx.new(|cx| SelectState::new(ways, at, window, cx));
+        subs.push(cx.subscribe_in(&paid_list, window, |this, _, ev: &SelectEvent<Vec<Choice>>, _, cx| {
+            let SelectEvent::Confirm(v) = ev;
+            if let Some(w) = v.and_then(|i| PaidWith::ALL.get(i as usize)) {
+                this.chose = true;
+                this.paid_with = *w;
+                cx.notify();
+            }
+        }));
         let mut form = Self {
+            done: None,
             app,
             snap,
             loan,
@@ -226,6 +249,7 @@ impl PaymentForm {
             date,
             notes,
             paid_with,
+            paid_list,
             show_fee: existing.as_ref().is_some_and(|x| x.fee > 0),
             print_receipt,
             editing,
@@ -233,6 +257,7 @@ impl PaymentForm {
             option,
             target,
             target_seq: existing.as_ref().and_then(|x| x.target_seq),
+            chose: false,
             manual: existing.as_ref().is_some_and(|x| x.mode == AllocationMode::Spread),
             other_way,
             spread: Vec::new(),
@@ -271,11 +296,15 @@ impl PaymentForm {
         let money = self.snap.settings.money();
         let ds = self.snap.settings.date_style;
         let open: Vec<_> = state.installments.iter().filter(|x| x.remaining() > 0).collect();
+        let today = crate::utils::dates::today();
+        let (money_text, day_text) = (|c: Cents| money.format(c), |d: chrono::NaiveDate| ds.format(d));
+        let words = Words { money: &money_text, day: &day_text };
         let choices: Vec<Choice> = open
             .iter()
             .map(|x| {
                 let (k, when, owes) = (x.seq, ds.format(x.due), money.format(x.remaining()));
-                Choice { id: k as i64, title: tr!("Installment {k} · due {when} · {owes}", "Cuota {k} · vence {when} · {owes}").into() }
+                let title = tr!("Installment {k} · due {when} · {owes}", "Cuota {k} · vence {when} · {owes}");
+                Choice::rich(k as i64, title, installment_row(k, x.due, x.remaining(), today, &words))
             })
             .collect();
         let target = self.target_seq.filter(|s| open.iter().any(|x| x.seq == *s)).or(open.first().map(|x| x.seq));
@@ -397,18 +426,18 @@ impl PaymentForm {
         cx.notify();
     }
 
-    /// Cash, transfer, card, check or other.
-    fn paid_with_control(&self, cx: &mut Context<Self>) -> Segmented {
-        let options = PaidWith::ALL.map(|w| (w, SharedString::from(w.label())));
-        Segmented::pick("paid-with", options, self.paid_with, cx, |this: &mut Self, w, _, cx| {
-            this.paid_with = w;
-            cx.notify();
-        })
+    /// Cash, transfer, card, check or other: a list in the native
+    /// redesign's look (the web's select), buttons otherwise.
+    fn paid_with_control(&self, p: &Palette, _cx: &mut Context<Self>) -> AnyElement {
+        div().debug_selector(|| "pay-with".into()).child(sheet::tall(Select::new(&self.paid_list), p)).into_any_element()
     }
 
     /// Validates and saves; closes the dialog only on success. Bound to the
     /// dialog's Confirm action (Enter) and to the primary button.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.done.is_some() {
+            return;
+        }
         self.show_errors = true;
         let (Some(loan_id), Some(date)) = (self.loan_id, picked_date(&self.date, cx)) else {
             cx.notify();
@@ -455,61 +484,69 @@ impl PaymentForm {
                         // Remember the choice for next time.
                         app.update_settings(|s| s.receipt_after_payment = print, window, cx);
                     }
-                    Ok((id, closed))
+                    // Undo's operation, taken now: another save during the
+                    // hold would be the app's last one by then (P1-7b).
+                    Ok((id, closed, app.last_op()))
                 }
                 Err(e) => Err(app.error_message(&e)),
             }
         });
         match result {
-            Ok(Ok((payment_id, closed))) => {
-                window.close_dialog(cx);
-                let _ = self.app.update(cx, |app, cx| {
-                    if editing.is_some() {
-                        app.notify_success(
-                            t(
-                                "Payment updated. The loan's payments were worked out again.",
-                                "Pago actualizado. Los pagos del préstamo se recalcularon.",
-                            ),
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    let paid = app.settings().money().format(amount);
-                    let collector = app.role() == Some(crate::sync::wire::Role::Collector);
-                    let msg = if collector {
-                        tr!(
-                            "Collected {paid}. It counts once the office confirms it.",
-                            "Cobrado {paid}. Cuenta cuando la oficina lo confirme."
-                        )
-                    } else if closed {
-                        tr!("Payment of {paid} recorded. The loan is paid off.", "Pago de {paid} registrado. El préstamo quedó saldado.")
-                    } else {
-                        tr!("Payment of {paid} recorded", "Pago de {paid} registrado")
-                    };
-                    // Undo, by the change as sent to the cloud (its operation id).
-                    match app.last_op() {
-                        Some(op) => {
-                            let me = cx.entity().downgrade();
-                            let local = (!collector).then_some(payment_id);
-                            app.notify_with_action(
-                                msg,
-                                t("Undo", "Deshacer"),
-                                move |window, cx| {
-                                    let op = op.clone();
-                                    let _ = me.update(cx, |app, cx| app.undo_payment(op, local, window, cx));
-                                },
+            Ok(Ok((payment_id, closed, op))) => {
+                self.done = Some(super::saved_answer(&self.app, cx));
+                cx.notify();
+                sheet::hold_then(window, cx, move |this, window, cx| {
+                    window.close_dialog(cx);
+                    let _ = this.app.update(cx, |app, cx| {
+                        if editing.is_some() {
+                            app.notify_success(
+                                t(
+                                    "Payment updated. The loan's payments were worked out again.",
+                                    "Pago actualizado. Los pagos del préstamo se recalcularon.",
+                                ),
                                 window,
                                 cx,
                             );
+                            return;
                         }
-                        None => app.notify_success(msg, window, cx),
-                    }
-                    app.show_saved_check(cx);
-                    app.mark_fresh(crate::app::motion::Fresh::Payment(payment_id));
-                    if print {
-                        app.payment_receipt_after_save(payment_id, window, cx);
-                    }
+                        let paid = app.settings().money().format(amount);
+                        let collector = app.role() == Some(crate::sync::wire::Role::Collector);
+                        let msg = if collector {
+                            tr!(
+                                "Collected {paid}. It counts once the office confirms it.",
+                                "Cobrado {paid}. Cuenta cuando la oficina lo confirme."
+                            )
+                        } else if closed {
+                            tr!(
+                                "Payment of {paid} recorded. The loan is paid off.",
+                                "Pago de {paid} registrado. El préstamo quedó saldado."
+                            )
+                        } else {
+                            tr!("Payment of {paid} recorded", "Pago de {paid} registrado")
+                        };
+                        // Undo, by the change as sent to the cloud (its operation id).
+                        match op {
+                            Some(op) => {
+                                let me = cx.entity().downgrade();
+                                let local = (!collector).then_some(payment_id);
+                                app.notify_with_action(
+                                    msg,
+                                    t("Undo", "Deshacer"),
+                                    move |window, cx| {
+                                        let op = op.clone();
+                                        let _ = me.update(cx, |app, cx| app.undo_payment(op, local, window, cx));
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }
+                            None => app.notify_success(msg, window, cx),
+                        }
+                        app.mark_fresh(crate::app::motion::Fresh::Payment(payment_id));
+                        if print {
+                            app.payment_receipt_after_save(payment_id, window, cx);
+                        }
+                    });
                 });
             }
             Ok(Err(msg)) => {
@@ -524,9 +561,9 @@ impl PaymentForm {
         if self.editing.is_some() {
             let lid = self.loan_id.unwrap_or_default();
             let name = self.snap.loan(lid).map(|l| self.snap.client_name(l.client_id).to_string()).unwrap_or_default();
-            let lid = self.snap.loan_no(lid);
+            let lid = self.snap.loan_label(lid);
             div()
-                .h(px(32.))
+                .h(px(sheet::FIELD_H))
                 .px(px(space::M))
                 .flex()
                 .items_center()
@@ -534,13 +571,16 @@ impl PaymentForm {
                 .bg(p.raised)
                 .typeset(text::BODY)
                 .text_color(p.muted)
-                .child(tr!("{name} — Loan #{lid}", "{name} — Préstamo #{lid}"))
+                .child(tr!("{name} — Loan {lid}", "{name} — Préstamo {lid}"))
                 .into_any_element()
         } else {
-            Select::new(&self.loan)
-                .placeholder(t("Choose a client's loan", "Elige el préstamo de un cliente"))
-                .search_placeholder(t("Search by client", "Buscar por cliente"))
-                .into_any_element()
+            sheet::tall(
+                Select::new(&self.loan)
+                    .placeholder(t("Choose a client's loan", "Elige el préstamo de un cliente"))
+                    .search_placeholder(t("Search by client", "Buscar por cliente")),
+                p,
+            )
+            .into_any_element()
         }
     }
 
@@ -554,7 +594,7 @@ impl PaymentForm {
             .child(div().typeset(text::BODY).child(t("Open the receipt to print after saving", "Abrir el recibo para imprimir al guardar")))
     }
 
-    fn render_installments(&mut self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_installments(&mut self, p: &Palette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let money = self.snap.settings.money();
         let ds = self.snap.settings.date_style;
         let picked = picked_date(&self.date, cx);
@@ -629,21 +669,27 @@ impl PaymentForm {
             _ => None,
         };
         let amount_input = |this: &Self, label: &str| {
-            field(p, label, Input::new(&this.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), None, None)
-                .children(covers.clone().map(|c| div().typeset(text::CAPTION).text_color(p.muted).child(c)))
+            sheet::field(
+                p,
+                label,
+                sheet::tall(Input::new(&this.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), p),
+                None,
+                None,
+            )
+            .children(covers.clone().map(|c| div().typeset(text::CAPTION).text_color(p.muted).child(c)))
         };
         let quick = |id: &'static str, label: String, cents: Cents, cx: &mut Context<Self>| {
-            Button::new(id).small().label(label).on_click(cx.listener(move |this, _, w, cx| this.set_amount(cents, w, cx)))
+            sheet::quick(id, label, p).on_click(cx.listener(move |this, _, w, cx| this.set_amount(cents, w, cx)))
         };
         let controls: AnyElement = match self.option {
             PayOption::Installment => {
                 let target = open.iter().find(|x| Some(x.seq) == self.target_seq);
                 v_flex()
                     .gap(px(space::M))
-                    .child(field(
+                    .child(sheet::field(
                         p,
                         t("Installment", "Cuota"),
-                        Select::new(&self.target).placeholder(t("Choose the installment", "Elige la cuota")),
+                        sheet::tall(Select::new(&self.target).placeholder(t("Choose the installment", "Elige la cuota")), p),
                         None,
                         None,
                     ))
@@ -713,17 +759,17 @@ impl PaymentForm {
                         )
                         .into_any_element()
                 };
-                v_flex().gap(px(space::M)).when(self.other_way, |d| d.child(mode)).child(body).into_any_element()
+                v_flex().gap(px(space::M)).when(self.other_way, |d| d.child(sheet::choice(mode, p))).child(body).into_any_element()
             }
             PayOption::Custom => {
                 let owed = |f: fn(&crate::domain::installments::InstallmentState) -> Cents| open.iter().map(f).sum::<Cents>();
                 let (fees, interest, capital) = (owed(|x| x.unpaid_fee()), owed(|x| x.unpaid_interest()), owed(|x| x.unpaid_principal()));
                 let part = |label: &str, input: &Entity<InputState>, max: Cents| {
                     let m = money.format(max);
-                    grow_field(field(
+                    grow_field(sheet::field(
                         p,
                         label,
-                        Input::new(input).prefix(div().text_color(p.muted).child(money.symbol.clone())),
+                        sheet::tall(Input::new(input).prefix(div().text_color(p.muted).child(money.symbol.clone())), p),
                         Some(tr!("Owed now: {m}", "Se debe ahora: {m}")),
                         None,
                     ))
@@ -830,68 +876,79 @@ impl PaymentForm {
             n => Some(tr!("{n} later payments will be worked out again", "{n} pagos posteriores se volverán a calcular")),
         };
 
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(p, &self.error))
-            .child(field(p, t("Loan", "Préstamo"), self.loan_control(p), None, None).children(summary))
-            .when(self.other_way, |d| d.child(field(p, t("How to apply it", "Cómo aplicarlo"), options, None, None)))
-            .child({
-                let date = div().w(px(DATE_WIDTH)).flex_none().child(field(
-                    p,
-                    t("Date received", "Fecha del pago"),
-                    self.date.clone(),
-                    date_hint,
-                    date_err,
-                ));
-                // The split and per-installment amounts need the full width.
-                if self.option == PayOption::Custom || (self.option == PayOption::Spread && self.manual) {
-                    v_flex().gap(px(space::L)).child(date).child(controls).into_any_element()
-                } else {
-                    field_row().child(grow_field(controls)).child(date).into_any_element()
-                }
-            })
-            .child(
-                div()
-                    .id("other-way")
-                    .typeset(text::LABEL)
-                    .text_color(p.accent_text)
-                    .cursor_pointer()
-                    .child(if self.other_way {
-                        t("Back to oldest first", "Volver a lo más antiguo primero")
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(p, &self.error))
+                .child(sheet::field(p, t("Loan", "Préstamo"), self.loan_control(p), None, None).children(summary))
+                .when(self.other_way, |d| d.child(sheet::field(p, t("How to apply it", "Cómo aplicarlo"), options, None, None)))
+                .child({
+                    let date = sheet::date_column(p).child(sheet::field(
+                        p,
+                        t("Date received", "Fecha del pago"),
+                        self.date.clone(),
+                        date_hint,
+                        date_err,
+                    ));
+                    // The split and per-installment amounts need the full width.
+                    if self.option == PayOption::Custom || (self.option == PayOption::Spread && self.manual) {
+                        v_flex().gap(px(space::L)).child(date).child(controls).into_any_element()
                     } else {
-                        t("Apply it another way", "Aplicarlo de otra forma")
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.other_way = !this.other_way;
-                        if !this.other_way {
-                            this.option = PayOption::Spread;
-                            this.manual = false;
-                        }
-                        this.error = None;
-                        cx.notify();
-                    })),
-            )
-            .child(field(p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
-            .child(field(p, t("Note", "Nota"), Input::new(&self.notes), None, None))
-            .child(panel(p).child(preview_el))
-            .when(editing, |d| d.child(field(p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None)))
-            .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(footer(
+                        field_row().child(grow_field(controls)).child(date).into_any_element()
+                    }
+                })
+                .child(
+                    div()
+                        .id("other-way")
+                        .typeset(text::LABEL)
+                        .text_color(p.accent_text)
+                        .cursor_pointer()
+                        .child(if self.other_way {
+                            t("Back to oldest first", "Volver a lo más antiguo primero")
+                        } else {
+                            t("Apply it another way", "Aplicarlo de otra forma")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.other_way = !this.other_way;
+                            if !this.other_way {
+                                this.option = PayOption::Spread;
+                                this.manual = false;
+                            }
+                            this.error = None;
+                            cx.notify();
+                        })),
+                )
+                .child(sheet::field(p, t("Paid with", "Forma de pago"), self.paid_with_control(p, cx), None, None))
+                .child(sheet::field(p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), p), None, None))
+                .child(panel(p).child(preview_el))
+                .when(editing, |d| {
+                    d.child(sheet::field(
+                        p,
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), p),
+                        None,
+                        None,
+                    ))
+                })
+                .when(!editing, |d| d.child(self.receipt_switch(cx))),
+            sheet::save_footer(
                 p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
-            .into_any_element()
+            ),
+            window,
+        )
+        .into_any_element()
     }
 }
 
 impl Render for PaymentForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         if self.is_installment_loan() {
-            return self.render_installments(&p, cx);
+            return self.render_installments(&p, window, cx);
         }
         let money = self.snap.settings.money();
         let today = crate::utils::dates::today();
@@ -997,18 +1054,14 @@ impl Render for PaymentForm {
                 .when(interest > 0, |d| {
                     let label = money.format(interest);
                     d.child(
-                        Button::new("fill-interest")
-                            .small()
-                            .label(tr!("Interest {label}", "Interés {label}"))
+                        sheet::quick("fill-interest", tr!("Interest {label}", "Interés {label}"), &p)
                             .on_click(cx.listener(move |this, _, w, cx| this.set_amount(interest, w, cx))),
                     )
                 })
                 .when(payoff > 0, |d| {
                     let label = money.format(payoff);
                     d.child(
-                        Button::new("fill-payoff")
-                            .small()
-                            .label(tr!("Pay off {label}", "Saldar {label}"))
+                        sheet::quick("fill-payoff", tr!("Pay off {label}", "Saldar {label}"), &p)
                             .on_click(cx.listener(move |this, _, w, cx| this.set_amount(payoff, w, cx))),
                     )
                 })
@@ -1016,70 +1069,81 @@ impl Render for PaymentForm {
 
         let can_submit = matches!(preview, Some(Ok(_))) && fee.is_ok() && !locked;
         let editing = self.editing.is_some();
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(field(&p, t("Loan", "Préstamo"), self.loan_control(&p), None, loan_err).children(summary))
-            .child(
-                field_row()
-                    .child(grow_field(
-                        field(
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .child(sheet::field(&p, t("Loan", "Préstamo"), self.loan_control(&p), None, loan_err).children(summary))
+                .child(
+                    field_row()
+                        .child(grow_field(
+                            sheet::field(
+                                &p,
+                                t("Amount received", "Monto recibido"),
+                                sheet::tall(Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                                None,
+                                amount_err,
+                            )
+                            .children(quick_el),
+                        ))
+                        .child(sheet::date_column(&p).child(sheet::field(
                             &p,
-                            t("Amount received", "Monto recibido"),
-                            Input::new(&self.amount).prefix(div().text_color(p.muted).child(money.symbol.clone())),
-                            None,
-                            amount_err,
-                        )
-                        .children(quick_el),
-                    ))
-                    .child(div().w(px(DATE_WIDTH)).flex_none().child(field(
-                        &p,
-                        t("Date received", "Fecha del pago"),
-                        self.date.clone(),
-                        date_hint,
-                        date_err,
-                    ))),
-            )
-            .child(if self.show_fee {
-                field(
-                    &p,
-                    t("Late or extra charge", "Mora u otro cargo"),
-                    Input::new(&self.fee).prefix(div().text_color(p.muted).child(money.symbol.clone())),
-                    Some(
-                        t(
-                            "A charge added to this payment, such as a late fee. It is paid before interest.",
-                            "Un cargo sumado a este pago, como la mora. Se paga antes del interés.",
-                        )
-                        .into(),
-                    ),
-                    if let Err(e) = &fee { Some(e.clone()) } else { None },
+                            t("Date received", "Fecha del pago"),
+                            self.date.clone(),
+                            date_hint,
+                            date_err,
+                        ))),
                 )
-                .into_any_element()
-            } else {
-                div()
-                    .id("add-fee")
-                    .typeset(text::LABEL)
-                    .text_color(p.accent_text)
-                    .cursor_pointer()
-                    .child(t("+ Add a charge", "+ Agregar un cargo"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_fee = true;
-                        cx.notify();
-                    }))
+                .child(if self.show_fee {
+                    sheet::field(
+                        &p,
+                        t("Late or extra charge", "Mora u otro cargo"),
+                        sheet::tall(Input::new(&self.fee).prefix(div().text_color(p.muted).child(money.symbol.clone())), &p),
+                        Some(
+                            t(
+                                "A charge added to this payment, such as a late fee. It is paid before interest.",
+                                "Un cargo sumado a este pago, como la mora. Se paga antes del interés.",
+                            )
+                            .into(),
+                        ),
+                        if let Err(e) = &fee { Some(e.clone()) } else { None },
+                    )
                     .into_any_element()
-            })
-            .child(field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(cx), None, None))
-            .child(field(&p, t("Note", "Nota"), Input::new(&self.notes), None, None))
-            .child(panel(&p).child(allocation))
-            .when(editing, |d| d.child(field(&p, t("Reason for the change", "Motivo del cambio"), Input::new(&self.reason), None, None)))
-            .when(!editing, |d| d.child(self.receipt_switch(cx)))
-            .child(footer(
+                } else {
+                    div()
+                        .id("add-fee")
+                        .typeset(text::LABEL)
+                        .text_color(p.accent_text)
+                        .cursor_pointer()
+                        .child(t("+ Add a charge", "+ Agregar un cargo"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_fee = true;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .child(sheet::field(&p, t("Paid with", "Forma de pago"), self.paid_with_control(&p, cx), None, None))
+                .child(sheet::field(&p, t("Note", "Nota"), sheet::tall(Input::new(&self.notes), &p), None, None))
+                .child(panel(&p).child(allocation))
+                .when(editing, |d| {
+                    d.child(sheet::field(
+                        &p,
+                        t("Reason for the change", "Motivo del cambio"),
+                        sheet::tall(Input::new(&self.reason), &p),
+                        None,
+                        None,
+                    ))
+                })
+                .when(!editing, |d| d.child(self.receipt_switch(cx))),
+            sheet::save_footer(
                 &p,
                 if editing { t("Save changes", "Guardar cambios") } else { t("Record payment", "Registrar pago") },
                 can_submit,
-                false,
+                self.done,
                 cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            ))
-            .into_any_element()
+            ),
+            window,
+        )
+        .into_any_element()
     }
 }

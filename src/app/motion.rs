@@ -2,30 +2,14 @@
 //! a badge that counted up, a sync that just finished, a payment just
 //! saved, a row just added, a layout just rearranged.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
 use super::VzApp;
-
-/// A count shown on a badge, and how many times it went up (each time
-/// restarts the badge's pop).
-#[derive(Default)]
-pub(crate) struct Counter {
-    seen: Option<usize>,
-    bumps: u32,
-}
-
-impl Counter {
-    /// Notes the count now shown; the number of rises so far.
-    pub(crate) fn see(&mut self, n: usize) -> u32 {
-        if self.seen.is_some_and(|s| n > s) {
-            self.bumps += 1;
-        }
-        self.seen = Some(n);
-        self.bumps
-    }
-}
+use crate::ui::kit::SplashPlan;
 
 /// A record the person just added, whose row glows for a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,14 +19,10 @@ pub(crate) enum Fresh {
 
 #[derive(Default)]
 pub(crate) struct Motion {
-    pub(crate) overdue: Counter,
     /// The sync was sending changes at the last frame.
     pub(crate) sync_was_sending: bool,
     /// "Up to date" shows until then, after sending finished.
     pub(crate) up_to_date_until: Option<Instant>,
-    /// The saved check, numbered so each one draws afresh.
-    pub(crate) saved: Option<(u32, Instant)>,
-    saved_count: u32,
     fresh: Vec<(Fresh, Instant)>,
     /// Blocks slide to their new places until then.
     glide_until: Option<Instant>,
@@ -53,10 +33,41 @@ pub(crate) struct Motion {
     /// one shown now slid in.
     settings_page: Option<(String, u8)>,
     settings_dir: i8,
-    /// The launch splash is showing, and (`covering`) its intro hides the
+    /// The launch splash, while it shows; `covering` while it hides the
     /// screen, which then arrives as the splash opens.
-    pub(crate) splash: bool,
+    pub(crate) splash: Option<SplashRun>,
     pub(crate) covering: bool,
+    /// Where the rail's ring is this frame, for the splash's logo to fly to
+    /// (set while the rail is laid out; none without a rail).
+    pub(crate) rail_mark: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// A splash playing: when it started, how, and when the app was ready.
+pub(crate) struct SplashRun {
+    /// Its first frame (the clock starts when it is first drawn, so a slow
+    /// first paint doesn't eat into the ring).
+    started: Option<Instant>,
+    plan: SplashPlan,
+    ready: Option<Duration>,
+    /// Debug captures: the splash held still at this moment.
+    held: Option<Duration>,
+}
+
+impl SplashRun {
+    fn at(&self) -> Duration {
+        self.held.unwrap_or_else(|| self.started.map_or(Duration::ZERO, |s| s.elapsed()))
+    }
+
+    /// The splash drawn this frame.
+    pub(crate) fn element(&self, rail_mark: &Rc<Cell<Option<Bounds<Pixels>>>>) -> crate::ui::kit::Splash {
+        let line = crate::i18n::t("Still loading…", "Todavía cargando…");
+        crate::ui::kit::Splash::new(self.plan, self.at(), self.ready, rail_mark.clone(), line)
+    }
+
+    /// The splash's logo flies to the rail's ring (the real one waits).
+    pub(crate) fn flies(&self) -> bool {
+        !self.plan.still()
+    }
 }
 
 struct Deciding {
@@ -117,25 +128,40 @@ impl Motion {
 }
 
 impl VzApp {
-    /// Plays the launch splash over the first screen.
+    /// Plays the launch splash over the first screen, until the app is ready.
     pub(crate) fn play_splash(&mut self, cx: &mut Context<Self>) {
-        use crate::ui::kit::Splash;
-        self.motion.splash = true;
+        let plan = SplashPlan::new(cx.reduce_motion());
+        self.motion.splash = Some(SplashRun { started: None, plan, ready: None, held: None });
         self.motion.covering = true;
-        self.later(Splash::OUT, cx, |app| app.motion.covering = false);
-        self.later(Splash::SHOWN, cx, |app| app.motion.splash = false);
+        cx.notify();
     }
 
-    /// Draws the green check in the middle of the window for a moment.
-    pub(crate) fn show_saved_check(&mut self, cx: &mut Context<Self>) {
-        self.motion.saved_count += 1;
-        self.motion.saved = Some((self.motion.saved_count, Instant::now()));
-        let shown = self.motion.saved_count;
-        self.later(crate::ui::kit::SavedCheck::SHOWN, cx, move |app| {
-            if app.motion.saved.is_some_and(|(n, _)| n == shown) {
-                app.motion.saved = None;
-            }
-        });
+    /// Debug captures: the splash held at `at`, the app ready at `ready`.
+    pub(crate) fn hold_splash(&mut self, at: Duration, ready: Option<Duration>) {
+        let plan = SplashPlan::new(false);
+        self.motion.splash = Some(SplashRun { started: None, plan, ready, held: Some(at) });
+        self.motion.covering = splash_step(plan, at, ready, false).covering;
+    }
+
+    /// Moves the splash on, once a frame before anything is laid out: notes
+    /// when the app is ready, keeps the screen back until the splash opens,
+    /// and removes it when it is over.
+    pub(crate) fn tick_splash(&mut self) {
+        self.motion.rail_mark.set(None);
+        let Some(run) = self.motion.splash.as_mut().filter(|r| r.held.is_none()) else {
+            return;
+        };
+        run.started.get_or_insert_with(Instant::now);
+        let (plan, at, ready) = (run.plan, run.at(), run.ready);
+        // Only asked while waiting: once ready, it stays ready.
+        let now = ready.is_none() && self.ready_to_show();
+        let step = splash_step(plan, at, ready, now);
+        self.motion.covering = step.covering;
+        match self.motion.splash.as_mut() {
+            Some(_) if step.over => self.motion.splash = None,
+            Some(run) => run.ready = step.ready,
+            None => {}
+        }
     }
 
     /// Makes the row of a record just added glow.
@@ -149,14 +175,20 @@ impl VzApp {
         self.motion.glide_until = Some(Instant::now() + GLIDE_WINDOW);
     }
 
-    /// Notes the sync's state; after sending ends with nothing left, shows
-    /// "Up to date" for a moment.
-    pub(crate) fn note_sync(&mut self, sending: bool, synced: bool, cx: &mut Context<Self>) {
-        if self.motion.sync_was_sending && !sending && synced {
+    /// Notes the sync's state; once the changes that waited are gone and the
+    /// cloud accepted at least one of them for this business, shows "Up to
+    /// date" for a moment. Changes that only left (a switch, Undo of an unsent
+    /// one) never say they reached the server (P1-9a review).
+    pub(crate) fn note_sync(&mut self, waiting: bool, synced: bool, cx: &mut Context<Self>) {
+        let accepted = self.cloud.as_ref().is_some_and(|c| c.accepted_here);
+        if self.motion.sync_was_sending && !waiting && synced && accepted {
             self.motion.up_to_date_until = Some(Instant::now() + UP_TO_DATE);
             self.later(UP_TO_DATE, cx, |_| {});
         }
-        self.motion.sync_was_sending = sending;
+        if !waiting && let Some(c) = &mut self.cloud {
+            c.accepted_here = false;
+        }
+        self.motion.sync_was_sending = waiting;
     }
 
     /// Runs `f` after `wait`, then redraws.
@@ -169,5 +201,73 @@ impl VzApp {
             });
         })
         .detach();
+    }
+}
+
+/// The splash at `at`: when the app was ready (kept once known), whether it
+/// still hides the screen, and whether it is over. `ready_now`: the app is
+/// ready this frame. After `SplashPlan::GIVE_UP` it counts as ready, so the
+/// splash can never keep the person out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SplashStep {
+    pub(crate) ready: Option<Duration>,
+    pub(crate) covering: bool,
+    pub(crate) over: bool,
+}
+
+pub(crate) fn splash_step(plan: SplashPlan, at: Duration, ready: Option<Duration>, ready_now: bool) -> SplashStep {
+    let ready = ready.or_else(|| (ready_now || at >= SplashPlan::GIVE_UP).then_some(at));
+    let over = ready.is_some_and(|r| at >= plan.ends_at(r));
+    SplashStep { ready, covering: !over && ready.is_none_or(|r| at < plan.reveal_at(r)), over }
+}
+
+#[cfg(test)]
+mod splash_tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    const fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn it_covers_until_the_app_is_ready_then_opens_and_ends() {
+        let plan = SplashPlan::new(false);
+        let waiting = splash_step(plan, ms(5000), None, false);
+        assert_eq!(waiting, SplashStep { ready: None, covering: true, over: false });
+        // Ready at 5 s: it opens 180 ms later and is gone 1,050 ms after that.
+        let ready = splash_step(plan, ms(5000), None, true);
+        assert_eq!(ready, SplashStep { ready: Some(ms(5000)), covering: true, over: false });
+        assert!(!splash_step(plan, ms(5180), ready.ready, false).covering);
+        assert!(!splash_step(plan, ms(6229), ready.ready, false).over);
+        assert_eq!(splash_step(plan, ms(6230), ready.ready, false), SplashStep { ready: Some(ms(5000)), covering: false, over: true });
+    }
+
+    #[test]
+    fn once_ready_it_never_goes_back_to_waiting() {
+        let plan = SplashPlan::new(false);
+        let step = splash_step(plan, ms(3000), Some(ms(2000)), false);
+        assert_eq!(step.ready, Some(ms(2000)), "kept, though the app is not ready this frame");
+        assert!(!step.covering);
+    }
+
+    #[test]
+    fn it_gives_up_waiting_so_nobody_is_kept_out() {
+        let plan = SplashPlan::new(false);
+        assert!(splash_step(plan, SplashPlan::GIVE_UP - ms(1), None, false).covering);
+        let gave_up = splash_step(plan, SplashPlan::GIVE_UP, None, false);
+        assert_eq!(gave_up.ready, Some(SplashPlan::GIVE_UP));
+        let end = plan.ends_at(SplashPlan::GIVE_UP);
+        assert_eq!(splash_step(plan, end, gave_up.ready, false), SplashStep { ready: gave_up.ready, covering: false, over: true });
+    }
+
+    #[test]
+    fn without_animation_it_is_gone_soon_after_ready() {
+        let plan = SplashPlan::new(true);
+        let ready = splash_step(plan, ms(0), None, true);
+        assert!(ready.covering, "the logo shows for 350 ms");
+        assert!(!splash_step(plan, ms(350), ready.ready, false).covering);
+        assert!(splash_step(plan, ms(600), ready.ready, false).over);
     }
 }

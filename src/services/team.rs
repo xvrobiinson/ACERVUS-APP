@@ -10,11 +10,6 @@ use crate::sync::wire::{Role, Snapshot, TeamMember, TeamStatus};
 
 /// How often an open app says "I'm here" (convex/team.ts BEAT_MS).
 pub const BEAT_SECS: u64 = 60;
-/// The Team column shows from this window width; below it, the people button.
-pub const COLUMN_FROM: f32 = 1600.;
-/// The column's width with its margin, open and folded.
-pub const COLUMN_W: f32 = 336.;
-pub const FOLDED_W: f32 = 92.;
 
 fn rank(r: Role) -> u8 {
     match r {

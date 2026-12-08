@@ -1,5 +1,5 @@
-//! The sign-in screen (the web sign-in's look, V1 2026-11-25, D51): a sage
-//! wash, the Deep Emerald mark in the corner and one solid card in the
+//! The sign-in screen (the web sign-in's look; Midnight on the Mist since
+//! Visual Evolution P1-4a): the Mist wash, the navy mark in the corner and one solid card in the
 //! signed-out colors (`Palette::signed_out`) holding the email
 //! code steps (signing in, or making an account with a name) and "Continue
 //! with Google". It takes the whole window while open. The app needs an
@@ -29,8 +29,8 @@ const CARD_W: f32 = 380.0;
 static GOOGLE_G: LazyLock<Arc<Image>> =
     LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Svg, include_bytes!("../../../assets/google-g.svg").to_vec())));
 
-/// The square tile with the step's icon at the top of the card: a mint
-/// tint with the icon in the accent; it sits flat in dark.
+/// The square tile with the step's icon at the top of the card: a soft
+/// navy tint with the icon in the accent; it sits flat in dark.
 fn tile(p: &Palette, name: IconName) -> Div {
     div()
         .size(px(52.))
@@ -44,7 +44,7 @@ fn tile(p: &Palette, name: IconName) -> Div {
 }
 
 /// A text field on the card: a soft fill with no frame, and a ring in the
-/// link green while it has the cursor (the web's field).
+/// link colour while it has the cursor (the web's field).
 fn field(p: &Palette, state: &Entity<InputState>, glyph: IconName, window: &Window, cx: &App) -> Input {
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     Input::new(state)

@@ -131,12 +131,11 @@ pub fn default_for(role: Option<Role>) -> Layout {
     let s = |big: Pick, a: Pick, b: Pick| Slot { big, rows: [a, b] };
     use Figure::*;
     match role {
-        Some(Role::Collector) => [
-            s(Some(Overdue), Some(OverdueLoans), None),
-            s(Some(DueNext7), Some(ActiveLoans), None),
-            s(Some(Receivable), None, None),
-            s(Some(ToConfirm), None, None),
-        ],
+        // The amounts alone (owner, 2026-11-29): the four cards the same
+        // size, nothing under the amounts. Lines can still be added in Arrange.
+        Some(Role::Collector) => {
+            [s(Some(Overdue), None, None), s(Some(DueNext7), None, None), s(Some(Receivable), None, None), s(Some(ToConfirm), None, None)]
+        }
         _ => [
             s(Some(Portfolio), Some(Gain6m), Some(ExpectedInterest)),
             s(Some(LentOut), Some(ActiveLoans), Some(DueNext7)),
@@ -218,7 +217,9 @@ mod tests {
         assert!(text.starts_with(r#"[{"big":"portfolio","rows":["gain6m","expectedInterest"]}"#), "{text}");
         assert_eq!(parse(&text, Some(Role::Admin)), l);
         let collector = to_text(&default_for(Some(Role::Collector)));
-        assert!(collector.contains(r#"{"big":"overdue","rows":["overdueLoans","none"]}"#));
+        assert!(collector.contains(r#"{"big":"overdue","rows":["none","none"]}"#));
+        // A collector's four cards show the amounts alone.
+        assert!(default_for(Some(Role::Collector)).iter().all(|s| s.big.is_some() && s.rows == [None, None]));
     }
 
     #[test]

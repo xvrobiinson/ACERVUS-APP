@@ -7,7 +7,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::date_field::{DateChanged, DateField};
-use super::{danger_footer, date_field, error_banner, field, picked_date, value};
+use super::sheet;
+use super::{date_field, error_banner, picked_date, value};
 use crate::app::{Route, VzApp};
 use crate::i18n::t;
 use crate::sync::change::Change;
@@ -60,8 +61,8 @@ impl ReasonKind {
                 "Se elimina el movimiento y tus saldos se recalculan sin él. Lo que era queda en el historial de cambios.",
             ),
             ReasonKind::DeleteClient(_) => t(
-                "The client is removed. What their details were is kept in the change history.",
-                "Se elimina el cliente. Sus datos quedan en el historial de cambios.",
+                "Only clients without loans can be deleted. The deletion is kept in the history.",
+                "Solo se pueden eliminar clientes sin préstamos. La eliminación queda en el historial.",
             ),
             ReasonKind::WaiveFee(..) => t(
                 "The late fee no longer counts and the loan's payments are worked out again. It stays in the list, marked as waived, and can be restored.",
@@ -122,6 +123,7 @@ impl ReasonForm {
             })
         });
         let date = date_field(crate::utils::dates::today(), window, cx);
+        date.update(cx, |d, _| d.tall = true);
         let subs = vec![
             cx.subscribe_in(&reason, window, |_, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::Change = ev {
@@ -191,16 +193,19 @@ impl ReasonForm {
 }
 
 impl Render for ReasonForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
         let defaulting = matches!(self.kind, ReasonKind::MarkDefaulted(_));
         let can = !defaulting || picked_date(&self.date, cx).is_some();
-        v_flex()
-            .gap(px(space::L))
-            .children(error_banner(&p, &self.error))
-            .child(div().typeset(text::BODY).text_color(p.muted).child(self.kind.explanation()))
-            .when(defaulting, |d| d.child(field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
-            .child(field(&p, t("Reason", "Motivo"), Input::new(&self.reason), None, None))
-            .child(danger_footer("confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))))
+        sheet::pinned(
+            v_flex()
+                .gap(px(space::L))
+                .children(error_banner(&p, &self.error))
+                .child(div().typeset(text::BODY).text_color(p.muted).child(self.kind.explanation()))
+                .when(defaulting, |d| d.child(sheet::field(&p, t("Date", "Fecha"), self.date.clone(), None, None)))
+                .child(sheet::field(&p, t("Reason", "Motivo"), sheet::tall(Input::new(&self.reason), &p), None, None)),
+            sheet::danger_footer(&p, "confirm", self.kind.confirm_label(), can, cx.listener(|this, _, w, cx| this.submit(w, cx))),
+            window,
+        )
     }
 }

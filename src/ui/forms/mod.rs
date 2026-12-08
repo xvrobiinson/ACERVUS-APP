@@ -17,10 +17,12 @@ pub mod payment;
 pub mod profile;
 pub mod reason;
 pub mod receipt_text;
+pub mod ref_letters;
 pub mod reports;
 pub mod reset;
 pub mod restore;
 pub mod schedule;
+pub mod sheet;
 pub mod update;
 pub mod wa_text;
 
@@ -28,12 +30,11 @@ use std::cell::Cell;
 
 use chrono::NaiveDate;
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::i18n::t;
-use crate::ui::kit::Button;
 use crate::ui::theme::{Palette, RADIUS_CARD, RADIUS_CONTROL, Typeset as _, space, text};
 use date_field::DateField;
 
@@ -49,6 +50,11 @@ const DIALOG_INSET: f32 = 2.0 * space::L;
 /// error appears the control nudges side to side once and the message
 /// slides in under it.
 pub fn field(p: &Palette, label: &str, control: impl IntoElement, hint: Option<String>, error: Option<String>) -> Div {
+    labeled(p, label, p.text, control, hint, error)
+}
+
+/// [`field`] with the label in `ink`.
+fn labeled(p: &Palette, label: &str, ink: Hsla, control: impl IntoElement, hint: Option<String>, error: Option<String>) -> Div {
     let control = match &error {
         Some(e) => crate::ui::kit::motion::shake(control, SharedString::from(format!("shake-{label}-{e}"))),
         None => control.into_any_element(),
@@ -56,7 +62,7 @@ pub fn field(p: &Palette, label: &str, control: impl IntoElement, hint: Option<S
     v_flex()
         .gap(px(6.))
         .min_w_0()
-        .child(div().typeset(text::LABEL).text_color(p.text).child(label.to_string()))
+        .child(div().typeset(text::LABEL).text_color(ink).child(label.to_string()))
         .child(control)
         .when_some(error.clone(), |d, e| {
             let id = SharedString::from(format!("error-{label}-{e}"));
@@ -98,71 +104,18 @@ pub fn date_field(date: NaiveDate, window: &mut Window, cx: &mut App) -> Entity<
     cx.new(|cx| DateField::new(date, window, cx))
 }
 
-/// Cancel, then `primary`, at the right.
-fn actions(primary: Button) -> Div {
-    h_flex()
-        .justify_end()
-        .gap(px(space::S))
-        .child(Button::new("cancel").label(t("Cancel", "Cancelar")).on_click(|_, window, cx| window.close_dialog(cx)))
-        .child(primary)
+/// How a main form's Save answers once kept (P1-7b): "Saved here" while
+/// this PC is offline and the change waits to be sent, else "Saved".
+pub(crate) fn saved_answer(app: &WeakEntity<crate::app::VzApp>, cx: &App) -> crate::ui::kit::Saved {
+    use crate::app::SyncStatus;
+    match app.upgrade().and_then(|a| a.read(cx).read_sync_status()) {
+        Some(SyncStatus::Offline(_)) => crate::ui::kit::Saved::Here,
+        _ => crate::ui::kit::Saved::Saved,
+    }
 }
 
-/// Footer with Cancel and the primary action.
-pub fn footer(
-    p: &Palette,
-    primary_label: &str,
-    enabled: bool,
-    busy: bool,
-    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    footer_with(p, div(), primary_label, enabled, busy, on_primary)
-}
-
-/// `footer` with a secondary action on the left, such as "Restore".
-pub fn footer_with(
-    p: &Palette,
-    left: impl IntoElement,
-    primary_label: &str,
-    enabled: bool,
-    busy: bool,
-    on_primary: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    h_flex()
-        .justify_between()
-        .items_center()
-        .gap(px(space::S))
-        .pt(px(space::XL))
-        .mt(px(space::S))
-        .border_t_1()
-        .border_color(p.rule)
-        .child(left)
-        .child(actions(
-            Button::new("submit").primary().label(primary_label.to_string()).loading(busy).disabled(!enabled).on_click(on_primary),
-        ))
-}
-
-/// Footer of a confirmation that destroys or removes something: Cancel and
-/// a danger button.
-pub fn danger_footer(
-    id: &'static str,
-    label: &str,
-    enabled: bool,
-    on_confirm: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    actions(Button::new(id).danger().label(label.to_string()).disabled(!enabled).on_click(on_confirm)).pt(px(space::S))
-}
-
-pub fn error_banner(p: &Palette, error: &Option<String>) -> Option<Div> {
-    error.as_ref().map(|e| {
-        div()
-            .px(px(space::M))
-            .py(px(space::S))
-            .rounded(px(RADIUS_CONTROL))
-            .bg(p.negative_tint)
-            .typeset(text::BODY)
-            .text_color(p.negative)
-            .child(e.clone())
-    })
+pub fn error_banner(_p: &Palette, error: &Option<String>) -> Option<crate::ui::kit::Banner> {
+    error.as_ref().map(|e| crate::ui::kit::Banner::new(crate::ui::kit::BannerTone::Error, e.clone()))
 }
 
 /// An inset panel inside a dialog for previews (the schedule, how a
@@ -214,7 +167,7 @@ pub(crate) fn test_app(cx: &mut TestAppContext, store: crate::services::Store) -
     use std::rc::Rc;
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::ui::theme::install(Default::default(), cx);
+        crate::ui::theme::install(Default::default(), Default::default(), cx);
         cx.set_reduce_motion(true);
     });
     let slot = Rc::new(RefCell::new(None));
