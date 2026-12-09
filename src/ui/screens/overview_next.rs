@@ -14,7 +14,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::app::links::CardLink;
 use crate::app::{Route, VzApp};
+use crate::domain::periods::Period;
 use crate::i18n::t;
 use crate::services::overview_layout::Block;
 use crate::services::settings::{ColorTheme, MidnightNote};
@@ -181,7 +183,10 @@ impl VzApp {
                     Block::Figures => continue,
                 };
                 // Arranging comes before the card's own links and buttons.
-                let el = if arranging {
+                let el = if !arranging && let Some(to) = card_opens(*b) {
+                    crate::ui::kit::Opens::new(SharedString::from(format!("ov-opens-{}", b.key())), el, self.link(to, cx))
+                        .into_any_element()
+                } else if arranging {
                     let inert = div()
                         .relative()
                         .flex()
@@ -942,6 +947,7 @@ impl VzApp {
                 .child(label)
                 .when(on, |d| d.child(div().absolute().left_0().right_0().bottom(px(-1.)).h(px(2.)).rounded(px(2.)).bg(line)))
                 .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
                     chosen.update(cx, |c, cx| {
                         *c = to_confirm;
                         cx.notify();
@@ -1112,7 +1118,10 @@ impl VzApp {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(t("Details", "Detalles"))
-                        .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Money, w, cx))),
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.navigate(Route::Money, w, cx)
+                        })),
                 );
             all.push((e.occurred_on, row.into_any_element()));
         }
@@ -1145,7 +1154,11 @@ impl VzApp {
                 .cursor_pointer()
                 .bg(p.raised)
                 .hover(|s| s.bg(p.hover))
-                .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Payments, w, cx)))
+                .on_click(cx.listener(|this, _, w, cx| {
+                    // Payments as it was, not the card's (which clears its filter).
+                    cx.stop_propagation();
+                    this.navigate(Route::Payments, w, cx)
+                }))
                 .child(avatar(p, &w.collector_name, 0, 36.))
                 .child(
                     v_flex()
@@ -1202,6 +1215,20 @@ fn chip(p: &Palette, n: usize, late: bool) -> Div {
 }
 
 /// A small ghost link in a card's head ("All late loans").
+/// Where each Overview card opens (Project 02's table, P2-6a): the section
+/// it is about. Its rows and buttons keep their own clicks.
+pub(crate) fn card_opens(b: Block) -> Option<CardLink> {
+    Some(match b {
+        Block::Today => CardLink::LateLoans,
+        Block::Recent | Block::Mine => CardLink::Payments(Period::All),
+        Block::Growth => CardLink::Route(Route::Analytics),
+        Block::Money | Block::Capital => CardLink::Route(Route::Money),
+        Block::Clients => CardLink::Route(Route::Clients),
+        Block::Reminders => CardLink::CalendarToday,
+        Block::Figures | Block::Attention | Block::Status => return None,
+    })
+}
+
 fn ghost_link(
     id: &'static str,
     label: &'static str,
@@ -1221,7 +1248,10 @@ fn ghost_link(
         .text_color(p.text)
         .hover(move |s| s.bg(hover))
         .child(label)
-        .on_click(cx.listener(move |this, _, w, cx| go(this, w, cx)))
+        .on_click(cx.listener(move |this, _, w, cx| {
+            cx.stop_propagation();
+            go(this, w, cx)
+        }))
         .into_any_element()
 }
 
@@ -1245,4 +1275,26 @@ fn month_name(m0: u32) -> &'static str {
 fn weekday_short(d: chrono::Weekday) -> &'static str {
     [t("Mon", "lun"), t("Tue", "mar"), t("Wed", "mié"), t("Thu", "jue"), t("Fri", "vie"), t("Sat", "sáb"), t("Sun", "dom")]
         [d.num_days_from_monday() as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::services::overview_web::web_name;
+
+    /// Every card the web has opens its section here too, and none starts a
+    /// money action (the plan's table).
+    #[test]
+    fn every_card_opens_its_section() {
+        for b in Block::ALL {
+            let to = card_opens(b);
+            assert_eq!(to.is_some(), web_name(b).is_some(), "{b:?}");
+            assert!(!matches!(to, Some(CardLink::Pay(..))), "{b:?}");
+        }
+        assert_eq!(card_opens(Block::Today), Some(CardLink::LateLoans));
+        assert_eq!(card_opens(Block::Growth), Some(CardLink::Route(Route::Analytics)));
+        assert_eq!(card_opens(Block::Reminders), Some(CardLink::CalendarToday));
+    }
 }

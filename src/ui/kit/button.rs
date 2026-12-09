@@ -379,7 +379,14 @@ impl RenderOnce for Button {
         // The hover, tooltip and click go on the wider area when it reaches.
         let reaching = self.reach && square;
         let tip = self.tooltip.filter(|_| !self.loading);
-        let click = self.on_click.filter(|_| live);
+        // A pressed button is the only thing pressed: a card it sits in
+        // (`Opens`) doesn't open too.
+        let click: Option<ClickHandler> = self.on_click.filter(|_| live).map(|f| -> ClickHandler {
+            Rc::new(move |e, w, cx| {
+                cx.stop_propagation();
+                f(e, w, cx)
+            })
+        });
         let mut on_hover = Some(on_hover);
         let mut wiring = Some((tip, click));
 

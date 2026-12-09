@@ -175,6 +175,18 @@ only once the person's cards there are settled with the account (a row made
 by the figures alone would read as the default cards), and an answer asked
 for before a pick never undoes it (`figure_picks`). The interest period and
 the tour stay per account.
+Card links (P2-6a, the plan's table): every Overview card opens its section
+(`card_opens`, `kit::Opens`: the hand, the figures' arrow on hover; not
+while arranging): Needs attention today the late loans, Payments and My
+recent payments Payments, the growth chart Portfolio, Where your money is
+and Loans and capital Money, Clients Clients, the reminders the Calendar's
+week on today (`CardLink::LateLoans`, `CardLink::CalendarToday`). Rows and
+buttons inside keep their own clicks: the kit's `Button` and `ListRow`,
+`open_row` and the cards' own links stop theirs from reaching the card.
+None starts a money action. A card a role may no longer see leaves the page
+and keeps its place. Anything new that takes a click inside an Overview card
+stops it (`cx.stop_propagation()`, or use a kit control), else the card
+opens too.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
@@ -579,7 +591,7 @@ while armed), `Splash` (the launch splash, also after signing
 in), `Toast` (the bottom-center message from `notify_success`/`notify_error`;
 it takes no clicks, so it never blocks a button), `kit::motion` (rise, shake, pop, swing), `Segmented` (`Segmented::pick`, cells
 fit their labels), `Dropdown` + `DropdownItem` (`.danger`, `.disabled`,
-`.hint`), `Overlay`, `PickRow` (a picker's choice on two lines,
+`.hint`), `Opens` (a whole card that opens its place, P2-6a), `Overlay`, `PickRow` (a picker's choice on two lines,
 `PickTone`), `SortHeader` + `Sort` (sortable column header, `.right`
 for number columns; used on Clients and Loans, approved 2026-10-27), and
 `kit::interact` (hover state, color mixing) for custom elements that need

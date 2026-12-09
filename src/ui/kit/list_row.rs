@@ -139,7 +139,13 @@ impl RenderOnce for ListRow {
                     })),
             )
             .children(self.trailing)
-            .when_some(self.on_click, |d, f| d.cursor_pointer().on_hover(on_hover).on_click(move |e, w, cx| f(e, w, cx)))
+            .when_some(self.on_click, |d, f| {
+                // The row opens, not the card around it (`Opens`).
+                d.cursor_pointer().on_hover(on_hover).on_click(move |e, w, cx| {
+                    cx.stop_propagation();
+                    f(e, w, cx)
+                })
+            })
             .with_spring(scoped(&self.id, "fill"), SpringAnimation::new(motion::CONTROL).to(hovered && clickable), move |d, t| {
                 match (boxed, t.0 > 0.01) {
                     (true, false) => d.bg(face(&p)),
