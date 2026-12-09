@@ -1000,6 +1000,9 @@ impl VzApp {
     fn swap_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let look = self.settings().clone();
         self.store = store;
+        // Arranging belonged to the books that were open.
+        self.overview_draft = None;
+        self.customizing = false;
         self.history.clear();
         self.route = super::Route::Overview;
         self.reload(cx);
@@ -1886,6 +1889,39 @@ mod tests {
         // Once the list drops it, it is forgotten.
         cx.update(|window, cx| app.update(cx, |app, cx| app.on_cloud_event(Event::Businesses(list(&["b2", "b3"])), window, cx)));
         assert!(cx.update(|_, cx| app.read(cx).cloud.as_ref().unwrap().refused.is_empty()));
+    }
+
+    /// Done on a cloud business keeps the cards as this person's, waiting
+    /// for the account; switching away while arranging drops the draft.
+    #[gpui::test]
+    fn arranging_on_a_cloud_business(cx: &mut gpui::TestAppContext) {
+        use crate::services::overview_layout::Block;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1", "b2"], "b1");
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.start_arranging(cx);
+                a.edit_layout(|l| l.set_shown(Block::Growth, false), window, cx);
+                a.finish_arranging(window, cx);
+            })
+        });
+        cx.run_until_parked();
+        app.update(cx, |a, _| {
+            let s = a.settings();
+            assert!(!s.overview_layout.shows(Block::Growth));
+            assert_eq!(s.overview_owner, "demo@example.com");
+            assert!(s.overview_pending, "the sync goes nowhere, so it still waits");
+            assert!(a.overview_waiting());
+            assert!(!a.customizing && a.overview_draft.is_none());
+        });
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.start_arranging(cx);
+                a.edit_layout(|l| l.set_shown(Block::Money, false), window, cx);
+            })
+        });
+        removed(&app, cx, "b1");
+        app.update(cx, |a, _| assert!(!a.customizing && a.overview_draft.is_none()));
     }
 
     #[gpui::test]

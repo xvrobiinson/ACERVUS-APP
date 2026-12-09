@@ -227,6 +227,8 @@ pub struct VzApp {
     derived: derived::Derived,
     /// The Overview is being arranged (Customize).
     pub(crate) customizing: bool,
+    /// What arranging shows and changes: kept only on Done (P2 pick 5A).
+    pub(crate) overview_draft: Option<crate::services::overview_layout::OverviewLayout>,
     /// The profile panel is open (the face at the rail's foot).
     pub(crate) account_open: bool,
     /// The profile panel's focus while it is open (Escape closes it).
@@ -450,6 +452,7 @@ impl VzApp {
             motion: Default::default(),
             derived: Default::default(),
             customizing: false,
+            overview_draft: None,
             account_open: false,
             account_focus: None,
             tour_at: None,
@@ -624,7 +627,7 @@ impl VzApp {
                             app.settings_panel = Some(panel);
                             app.settings_page = page;
                         }
-                        "customize" => app.customizing = true,
+                        "customize" => app.start_arranging(cx),
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
                         "account" => app.open_account(window, cx),
@@ -1046,6 +1049,11 @@ impl VzApp {
     }
 
     pub fn navigate(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        // Leaving the Overview while arranging asks first when something changed.
+        if self.customizing && route != Route::Overview {
+            self.leave_arranging(Some(route), window, cx);
+            return;
+        }
         // Analytics shows the business's totals: admins only.
         let route = if route == Route::Analytics && !self.can(Need::Books) { Route::Overview } else { route };
         // A settings popup belongs to the Settings page; the Team drawer to the page it opened over.
@@ -1069,6 +1077,11 @@ impl VzApp {
     }
 
     fn go_back(&mut self, _: &GoBack, window: &mut Window, cx: &mut Context<Self>) {
+        // Back while arranging is Cancel.
+        if self.customizing {
+            self.leave_arranging(None, window, cx);
+            return;
+        }
         if let Some(prev) = self.history.pop() {
             self.route = prev;
             self.crew.drawer = None;
@@ -1646,6 +1659,10 @@ impl Render for VzApp {
                     if !this.settings_back(cx) {
                         this.close_settings_panel(cx);
                     }
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "escape" && this.customizing && !gpui_kit::component::WindowExt::has_active_dialog(w, cx) {
+                    // Escape is Cancel while arranging.
+                    this.leave_arranging(None, w, cx);
                     cx.stop_propagation();
                 } else if e.keystroke.key == "escape"
                     && this.tour_at.is_some()
