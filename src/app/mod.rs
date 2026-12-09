@@ -229,6 +229,8 @@ pub struct VzApp {
     pub(crate) customizing: bool,
     /// What arranging shows and changes: kept only on Done (P2 pick 5A).
     pub(crate) overview_draft: Option<crate::services::overview_layout::OverviewLayout>,
+    /// "Add a card" is open over the arranging page (P2-6c).
+    pub(crate) library: Option<crate::ui::screens::card_library::Library>,
     /// Counts the figures picked here, so an account answer asked for before
     /// a pick never undoes it (`app::overview_cards`).
     pub(crate) figure_picks: u64,
@@ -456,6 +458,7 @@ impl VzApp {
             derived: Default::default(),
             customizing: false,
             overview_draft: None,
+            library: None,
             figure_picks: 0,
             account_open: false,
             account_focus: None,
@@ -632,6 +635,11 @@ impl VzApp {
                             app.settings_page = page;
                         }
                         "customize" => app.start_arranging(cx),
+                        // Arranging with "Add a card" open (P2-6c).
+                        "library" => {
+                            app.start_arranging(cx);
+                            app.open_library(window, cx);
+                        }
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
                         "account" => app.open_account(window, cx),

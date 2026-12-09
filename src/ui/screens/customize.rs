@@ -1,6 +1,7 @@
 //! Arranging the Overview (Customize) works on a draft: each block gets a
 //! bar to drag it by, arrows to move it, its sizes and Hide, and its own
-//! links and buttons are off; hidden blocks wait in a tray at the bottom.
+//! links and buttons are off; hidden blocks wait in Add a card
+//! (`card_library`).
 //! The blocks slide to their new places at once, but nothing is kept until
 //! Done, which saves on this PC and, on a cloud business, sends the cards
 //! to the account. Cancel, Escape, Back or leaving the page ask before
@@ -120,7 +121,7 @@ impl VzApp {
             return;
         };
         if !self.draft_changed() {
-            self.drop_draft(cx);
+            self.drop_draft(window, cx);
             self.load_overview(window, cx);
             return;
         }
@@ -142,7 +143,7 @@ impl VzApp {
         if self.settings().overview_layout != draft {
             return;
         }
-        self.drop_draft(cx);
+        self.drop_draft(window, cx);
         if cloud {
             self.send_overview(true, window, cx);
             // Figures picked while arranging waited for the cards.
@@ -186,16 +187,17 @@ impl VzApp {
     /// Ends arranging without keeping anything, asks the account again for
     /// an answer that waited while arranging, then goes to `then`, if any.
     fn discard_draft(&mut self, then: Option<crate::app::Route>, window: &mut Window, cx: &mut Context<Self>) {
-        self.drop_draft(cx);
+        self.drop_draft(window, cx);
         self.load_overview(window, cx);
         if let Some(route) = then {
             self.navigate(route, window, cx);
         }
     }
 
-    /// Ends arranging without keeping anything.
-    pub(crate) fn drop_draft(&mut self, cx: &mut Context<Self>) {
+    /// Ends arranging without keeping anything; Add a card closes with it.
+    pub(crate) fn drop_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.arm_glide();
+        self.close_library(window, cx);
         self.overview_draft = None;
         self.customizing = false;
         cx.notify();
@@ -224,6 +226,15 @@ impl VzApp {
                         )),
                 ),
             )
+            .child({
+                let news = self.library_news();
+                Button::new("ov-layout-add")
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label(t("Add a card", "Añadir una tarjeta"))
+                    .when(news > 0, |b| b.suffix(super::card_library::new_mark(p)))
+                    .on_click(cx.listener(|this, _, w, cx| this.open_library(w, cx)))
+            })
             .child(
                 Button::new("ov-layout-reset")
                     .ghost()
@@ -321,36 +332,6 @@ impl VzApp {
             .child(bar)
             .child(content)
             .into_any_element()
-    }
-
-    /// Hidden blocks, each a button that brings it back.
-    pub(crate) fn hidden_tray(&self, p: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let layout = self.shown_layout();
-        let hidden: Vec<Block> = self.overview_blocks().into_iter().filter(|b| !layout.shows(*b)).collect();
-        if hidden.is_empty() {
-            return None;
-        }
-        Some(
-            h_flex()
-                .flex_wrap()
-                .gap(px(space::S))
-                .p(px(space::M))
-                .rounded(px(RADIUS_CARD))
-                .border_1()
-                .border_dashed()
-                .border_color(p.control)
-                .text_color(p.muted)
-                .child(icon(IconName::EyeOff, p.faint, 14.))
-                .child(t("Hidden from your Overview:", "Ocultos en tu Resumen:"))
-                .children(hidden.into_iter().map(|b| {
-                    Button::new(SharedString::from(format!("ov-show-{}", b.key())))
-                        .small()
-                        .icon(IconName::Plus)
-                        .label(b.label())
-                        .on_click(cx.listener(move |this, _, w, cx| this.edit_layout(|l| l.set_shown(b, true), w, cx)))
-                }))
-                .into_any_element(),
-        )
     }
 }
 

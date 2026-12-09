@@ -49,8 +49,8 @@ struct Status {
 
 impl VzApp {
     /// The Overview. Arranging shows the same page under its bar: the
-    /// figures, then each card framed with its tools (and taking no clicks),
-    /// then the hidden ones.
+    /// figures, then each card framed with its tools (and taking no clicks);
+    /// the hidden ones are in Add a card.
     pub(crate) fn render_overview_next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.customizing {
             let p = palette(cx);
@@ -62,7 +62,6 @@ impl VzApp {
                 .child(self.customize_bar(&p, cx))
                 .child(figures)
                 .children(blocks)
-                .children(self.hidden_tray(&p, cx))
                 // Room at the page's end.
                 .child(div().h(px(64.)))
                 .into_any_element();

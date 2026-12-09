@@ -157,7 +157,7 @@ this PC's layout goes up if it was arranged, else the default (pick 7A,
 Arranging (P2-5b, pick 5A; `ui/screens/customize.rs`) works on a draft
 (`overview_draft`, `shown_layout`) shown on the Overview itself: each card
 framed with its bar (drag, arrows, its sizes, Hide) and its own links and
-buttons off (an occluding layer), the hidden ones in a tray below. Done keeps
+buttons off (an occluding layer), the hidden ones in Add a card (P2-6c). Done keeps
 it ("Overview saved", or "Saved on this PC…" when the account hasn't taken
 it); Cancel, Escape, Back or leaving the page ask "Discard your changes?"
 when something changed; Restore default changes the draft only; switching
@@ -203,6 +203,19 @@ names are due, late, week, coll, cash, top; the older line (`key`) leaves
 them out (an older build has none). Who may have which card is
 `blocks_for(role)` in `customize.rs`. Loan rows on the Overview's cards are
 `loan_row`.
+Add a card (P2-6c, pick 9A; the web's `overview-gallery.tsx`): while
+arranging, "Add a card" in the bar (marked New while some are) opens a
+drawer from the right (`ui/screens/card_library.rs`, the drawers' glass)
+with the cards the person may have and the draft hides: New ones first, then
+"Hidden from your Overview", each drawn small (`preview`), with what it is,
+its sizes and Add (to the draft, at the end: `add_card`). It replaced the
+hidden tray. New is a newer card (`Block::NEW`) the person hasn't seen in
+the library; opening it marks them all seen (`services::card_library`),
+per person and business: this PC's `overview_seen` with `seen_owner`, and
+the account's row (`overview:save`'s `seen`, the web's names, at most 40;
+with the cards on Done, else alone at the next answer once the cards are
+settled, `may_go_alone`; both copies count). Ending arranging or switching
+business closes it. Debug start: `library`.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
@@ -685,7 +698,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `library` (with Add a card open), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
   `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
   that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the

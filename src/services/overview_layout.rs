@@ -455,6 +455,14 @@ impl OverviewLayout {
         }
     }
 
+    /// Puts a card from the library back on the Overview, at the end (the
+    /// web's `addCard`).
+    pub fn add_card(&mut self, b: Block) {
+        self.blocks.retain(|x| *x != b);
+        self.blocks.push(b);
+        self.set_shown(b, true);
+    }
+
     pub fn set_figure_shown(&mut self, f: Figure, shown: bool) {
         self.hidden_figures.retain(|x| *x != f);
         if !shown {
@@ -524,6 +532,20 @@ mod tests {
         // A collector's own payments take Payments' place.
         assert_eq!(l.rows(&COLLECTOR), vec![vec![Today, Mine], vec![Recent, Clients], vec![Reminders]]);
         assert_eq!((l.size_of(Capital), l.size_of(Reminders), l.size_of(Today)), (Size::S, Size::L, Size::M));
+    }
+
+    /// A card added from the library shows again, at the end.
+    #[test]
+    fn an_added_card_goes_last() {
+        let mut l = OverviewLayout::default();
+        l.add_card(Cash);
+        assert!(l.shows(Cash));
+        assert_eq!(l.blocks.last(), Some(&Cash));
+        l.set_shown(Growth, false);
+        l.add_card(Growth);
+        assert!(l.shows(Growth));
+        assert_eq!(l.blocks[l.blocks.len() - 2..], [Cash, Growth]);
+        assert_eq!(l.blocks.len(), Block::ALL.len());
     }
 
     /// The six newer cards are on nobody's Overview until added, take the

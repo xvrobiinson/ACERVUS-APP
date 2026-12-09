@@ -3,6 +3,7 @@
 pub mod analytics;
 pub mod calendar;
 pub mod calendar_next;
+pub(crate) mod card_library;
 pub mod client_next;
 pub mod clients;
 pub mod clients_next;
