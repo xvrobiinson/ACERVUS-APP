@@ -243,7 +243,7 @@ impl VzApp {
         }
         let value = format!("{}:{TOUR_VERSION}", if done { "done" } else { "skipped" });
         self.update_settings(|s| s.tour = value.clone(), window, cx);
-        self.send_prefs(None, None, Some(value));
+        self.send_prefs(None, Some(value));
         cx.notify();
     }
 

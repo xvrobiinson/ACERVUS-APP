@@ -1,8 +1,10 @@
-//! The person's own Overview choices that follow them to every device, the
-//! same as the web app (convex/prefs.ts): the hero's four figures and the
-//! period Interest earned shows. This PC keeps a copy in its settings, for
-//! offline; online, the account's copy wins, and a copy made here before
-//! the account had one goes up. The colour theme follows the web's own rules
+//! The person's own choices that follow them to every device, the same as
+//! the web app (convex/prefs.ts): the period Interest earned shows and the
+//! tour. This PC keeps a copy in its settings, for offline; online, the
+//! account's copy wins, and a copy made here before the account had one goes
+//! up. The hero's four figures are kept per business since Project 02 (pick
+//! 3A, `app::overview_cards`): the account's older copy is only read, as
+//! the start for a business that has none here. The colour theme follows the web's own rules
 //! (`src/lib/palette-account.ts`, `PaletteSync`); light, dark or Auto stays
 //! this PC's.
 
@@ -80,33 +82,38 @@ impl VzApp {
         let Some(answer) = self.cloud_query("prefs:mine", json!({})) else { return };
         cx.spawn_in(window, async move |this, cx| {
             let Outcome::Accepted(v) = answer.await.unwrap_or(Outcome::NoAnswer) else { return };
-            let _ = this.update(cx, |app, cx| app.take_prefs(&v, cx));
+            let _ = this.update_in(cx, |app, window, cx| app.take_prefs(&v, window, cx));
         })
         .detach();
     }
 
     /// The account's copy replaces this PC's; with none there yet, this
-    /// PC's goes up.
-    fn take_prefs(&mut self, v: &Value, cx: &mut Context<Self>) {
+    /// PC's goes up. The figures only start from the account's.
+    pub(super) fn take_prefs(&mut self, v: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let mut s = self.snap.settings.clone();
-        let (mut hero_up, mut period_up, mut tour_up) = (None, None, None);
+        let (mut period_up, mut tour_up) = (None, None);
         match v.get("tour").and_then(Value::as_str) {
             Some(t) => s.tour = t.to_string(),
             None if !s.tour.is_empty() => tour_up = Some(s.tour.clone()),
             None => {}
         }
         self.prefs_known = true;
-        match v.get("hero").and_then(Value::as_str) {
-            Some(h) => s.hero_figures = h.to_string(),
-            None if !s.hero_figures.is_empty() => hero_up = Some(s.hero_figures.clone()),
-            None => {}
+        let figures = starting_figures(&s.hero_figures, v);
+        let started = figures.is_some();
+        if let Some(h) = figures {
+            s.hero_figures = h;
+            // This person's own: they may go up for this business.
+            if let Some(me) = self.overview_author() {
+                s.hero_owner = me;
+                s.hero_pending = false;
+            }
         }
         match v.get("interestPeriod").and_then(Value::as_str) {
             Some(p) => s.interest_period = Period::from_key(p),
             None => period_up = Some(s.interest_period),
         }
-        if hero_up.is_some() || period_up.is_some() || tour_up.is_some() {
-            self.send_prefs(hero_up, period_up, tour_up);
+        if period_up.is_some() || tour_up.is_some() {
+            self.send_prefs(period_up, tour_up);
         }
         let step = self.palette_sync.answer(v.get("palette").and_then(Value::as_str), s.color_theme);
         if let Some(t) = step.apply {
@@ -126,6 +133,10 @@ impl VzApp {
             if repaint {
                 self.apply_theme(cx);
             }
+        }
+        // The business's row may have none yet: these go up for it.
+        if started {
+            self.load_overview(window, cx);
         }
     }
 
@@ -164,11 +175,8 @@ impl VzApp {
 
     /// Sends a change to the account. Offline it isn't sent; this PC keeps
     /// it and the next change online carries it up.
-    pub(crate) fn send_prefs(&self, hero: Option<String>, period: Option<Period>, tour: Option<String>) {
+    pub(crate) fn send_prefs(&self, period: Option<Period>, tour: Option<String>) {
         let mut args = serde_json::Map::new();
-        if let Some(h) = hero {
-            args.insert("hero".into(), h.into());
-        }
         if let Some(p) = period {
             args.insert("interestPeriod".into(), p.key().into());
         }
@@ -185,16 +193,26 @@ impl VzApp {
         hero_layout::parse(&self.settings().hero_figures, self.role())
     }
 
+    /// Kept for this business at once; on a cloud business it also goes to
+    /// the account as this person's (`send_figures`).
     pub(crate) fn set_hero_layout(&mut self, layout: Layout, window: &mut Window, cx: &mut Context<Self>) {
         let text = hero_layout::to_text(&layout);
-        self.update_settings(|s| s.hero_figures = text.clone(), window, cx);
-        self.send_prefs(Some(text), None, None);
+        self.figure_picks += 1;
+        self.update_settings(|s| s.hero_figures = text, window, cx);
+        self.send_figures(window, cx);
     }
 
     pub(crate) fn set_interest_period(&mut self, period: Period, window: &mut Window, cx: &mut Context<Self>) {
         self.update_settings(|s| s.interest_period = period, window, cx);
-        self.send_prefs(None, Some(period), None);
+        self.send_prefs(Some(period), None);
     }
+}
+
+/// The account's figures (`prefs:mine`'s `hero`), as the start for a
+/// business with none chosen here yet; never over a choice made here.
+fn starting_figures(here: &str, account: &Value) -> Option<String> {
+    let h = account.get("hero").and_then(Value::as_str)?;
+    (here.is_empty() && !h.is_empty()).then(|| h.to_string())
 }
 
 #[cfg(test)]
@@ -251,5 +269,15 @@ mod tests {
         assert_eq!(s.answer(Some("midnight"), Emerald), step(None, Some(Emerald)));
         assert_eq!(s.sent, Some(Emerald));
         assert!(s.settled);
+    }
+
+    /// The account's figures only start a business with none chosen here.
+    #[test]
+    fn the_accounts_figures_only_fill_an_empty_choice() {
+        let account = json!({ "hero": "[1]" });
+        assert_eq!(starting_figures("", &account), Some("[1]".into()));
+        assert_eq!(starting_figures("[2]", &account), None);
+        assert_eq!(starting_figures("", &json!({})), None);
+        assert_eq!(starting_figures("", &json!({ "hero": "" })), None);
     }
 }

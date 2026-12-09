@@ -470,9 +470,15 @@ pub struct Settings {
     /// The period Interest earned shows on the Overview (the person's,
     /// kept with their account; this is this PC's copy).
     pub interest_period: crate::domain::periods::Period,
-    /// The hero's four figures as the person chose them, the JSON saved to
-    /// their account (`services::hero_layout`); empty for the defaults.
+    /// The hero's four figures as the person chose them for this business
+    /// (`services::hero_layout`; a cloud business's also goes with the
+    /// account, `app::overview_cards`); empty for the defaults.
     pub hero_figures: String,
+    /// Whose figures those are on a cloud business (their email; empty: not
+    /// with an account yet).
+    pub hero_owner: String,
+    /// A change to the figures made here waits for that person's account.
+    pub hero_pending: bool,
     /// The WhatsApp reminders sent from this PC today
     /// (`whatsapp::Reminder::key`); older days are dropped.
     pub wa_sent: Vec<String>,
@@ -522,6 +528,8 @@ impl Default for Settings {
             welcome_colored: false,
             interest_period: crate::domain::periods::Period::Month,
             hero_figures: String::new(),
+            hero_owner: String::new(),
+            hero_pending: false,
             wa_sent: Vec::new(),
             tour: String::new(),
             last_backup_at: None,
@@ -608,6 +616,8 @@ impl Settings {
             welcome_colored: flag("welcome_colored", d.welcome_colored),
             interest_period: get("interest_period").map(crate::domain::periods::Period::from_key).unwrap_or_default(),
             hero_figures: get("hero_figures").unwrap_or_default().to_string(),
+            hero_owner: get("hero_owner").unwrap_or_default().to_string(),
+            hero_pending: flag("hero_pending", false),
             wa_sent: get("wa_sent").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default(),
             tour: get("tour").unwrap_or_default().to_string(),
             last_backup_at: get("last_backup_at").map(str::to_string),
@@ -658,6 +668,8 @@ impl Settings {
             ("welcome_colored", b(self.welcome_colored)),
             ("interest_period", self.interest_period.key().into()),
             ("hero_figures", self.hero_figures.clone()),
+            ("hero_owner", self.hero_owner.clone()),
+            ("hero_pending", b(self.hero_pending)),
             ("wa_sent", self.wa_sent.join(",")),
             ("tour", self.tour.clone()),
         ];
@@ -810,11 +822,15 @@ mod tests {
         s.overview_layout.set_size(Block::Recent, Size::L);
         s.overview_owner = "someone@example.com".into();
         s.overview_pending = true;
+        s.hero_figures = "[]".into();
+        s.hero_owner = "someone@example.com".into();
+        s.hero_pending = true;
         let back = Settings::from_map(&map(s.to_pairs()));
         assert_eq!(
             (back.overview_layout, back.overview_owner, back.overview_pending),
             (s.overview_layout.clone(), s.overview_owner.clone(), true)
         );
+        assert_eq!((back.hero_figures, back.hero_owner, back.hero_pending), ("[]".into(), s.hero_owner.clone(), true));
         // Only the older line: arranged, it is kept; as shipped, the new default.
         let old = "blocks=figures,recent,growth;hidden=money";
         let carried = Settings::from_map(&map(vec![("overview_layout2", old.into())])).overview_layout;

@@ -1924,6 +1924,81 @@ mod tests {
         app.update(cx, |a, _| assert!(!a.customizing && a.overview_draft.is_none()));
     }
 
+    /// The made-up person `signed_in` signs in as.
+    const ME: &str = "demo@example.com";
+
+    /// The four figures are kept per business: a pick waits as this
+    /// person's until the account takes it; otherwise the business's row
+    /// wins, unless the answer was asked for before a pick.
+    #[gpui::test]
+    fn the_figures_go_with_the_business(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1"], "b1");
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                // Before the cards are settled with the account, a pick only waits.
+                let picked = a.hero_layout();
+                a.set_hero_layout(picked, window, cx);
+                let s = a.settings();
+                assert!(!s.hero_figures.is_empty());
+                assert_eq!((s.hero_owner.as_str(), s.hero_pending), (ME, true));
+                assert!(s.overview_owner.is_empty(), "the figures didn't settle the cards");
+                assert!(a.figures_waiting() && a.overview_waiting());
+                // The first answer: nothing there, so the cards go up, then the figures.
+                let picks = a.figure_picks;
+                a.take_overview("b1", &serde_json::Value::Null, picks, window, cx);
+                assert_eq!(a.settings().overview_owner, ME);
+                assert!(a.figures_waiting(), "still waiting: the sync goes nowhere");
+                // Waiting: the account's copy doesn't replace it.
+                let row = serde_json::json!({ "layout": null, "hero": "[]", "updatedAt": 1 });
+                a.take_overview("b1", &row, picks, window, cx);
+                assert_ne!(a.settings().hero_figures, "[]");
+                // Once taken, the business's row wins...
+                a.update_settings(|s| s.hero_pending = false, window, cx);
+                a.take_overview("b1", &row, picks, window, cx);
+                assert_eq!(a.settings().hero_figures, "[]");
+                // ...but not an answer asked for before a pick.
+                let picked = a.hero_layout();
+                a.set_hero_layout(picked, window, cx);
+                let mine = a.settings().hero_figures.clone();
+                a.update_settings(|s| s.hero_pending = false, window, cx);
+                a.take_overview("b1", &row, picks, window, cx);
+                assert_eq!(a.settings().hero_figures, mine);
+            })
+        });
+    }
+
+    /// A shared PC: another person's figures make way, and this person
+    /// starts from their account's, which then go up for the business.
+    #[gpui::test]
+    fn another_persons_figures_make_way(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1"], "b1");
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.update_settings(
+                    |s| {
+                        s.overview_owner = ME.into();
+                        s.hero_figures = "[\"theirs\"]".into();
+                        s.hero_owner = "other@example.com".into();
+                        s.hero_pending = true;
+                    },
+                    window,
+                    cx,
+                );
+                let picks = a.figure_picks;
+                a.take_overview("b1", &serde_json::Value::Null, picks, window, cx);
+                let s = a.settings();
+                assert_eq!((s.hero_figures.as_str(), s.hero_owner.as_str(), s.hero_pending), ("", ME, false));
+                // The account's older copy starts this business's.
+                a.take_prefs(&serde_json::json!({ "hero": "[]" }), window, cx);
+                assert_eq!((a.settings().hero_figures.as_str(), a.settings().hero_owner.as_str()), ("[]", ME));
+                a.take_overview("b1", &serde_json::Value::Null, picks, window, cx);
+                assert!(a.figures_waiting(), "they go up as this person's");
+            })
+        });
+    }
+
     #[gpui::test]
     fn a_removal_of_another_business_is_ignored(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

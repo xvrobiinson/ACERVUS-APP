@@ -137,6 +137,10 @@ impl VzApp {
         self.drop_draft(cx);
         if cloud {
             self.send_overview(true, window, cx);
+            // Figures picked while arranging waited for the cards.
+            if self.figures_waiting() {
+                self.send_figures(window, cx);
+            }
         } else {
             self.notify_success(t("Overview saved", "Resumen guardado"), window, cx);
         }
