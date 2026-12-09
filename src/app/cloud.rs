@@ -999,6 +999,9 @@ impl VzApp {
 
     fn swap_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let look = self.settings().clone();
+        // A note being typed belongs to the books that were open.
+        self.keep_typed_note(true, window, cx);
+        self.note = None;
         self.store = store;
         // Arranging belonged to the books that were open, Add a card too.
         self.close_library(window, cx);
@@ -1950,15 +1953,15 @@ mod tests {
                 let theirs = Block::NEW.iter().filter(|b| a.overview_blocks().contains(b)).count();
                 assert!(theirs >= 3);
                 assert_eq!(a.library_news(), theirs, "another person's seen cards don't count");
-                let row = serde_json::json!({ "layout": null, "seen": ["due", "notes"], "updatedAt": 1 });
+                let row = serde_json::json!({ "layout": null, "seen": ["due", "goals"], "updatedAt": 1 });
                 a.take_overview("b1", &row, a.figure_picks, window, cx);
-                assert_eq!(a.seen_here(), ["due", "notes"]);
+                assert_eq!(a.seen_here(), ["due", "goals"]);
                 assert_eq!(a.settings().seen_owner, ME);
                 assert_eq!(a.library_news(), theirs - 1);
                 a.start_arranging(cx);
                 a.open_library(window, cx);
                 assert_eq!(a.library_news(), 0);
-                assert_eq!(a.seen_here()[..2], ["due", "notes"], "a newer app's name stays");
+                assert_eq!(a.seen_here()[..2], ["due", "goals"], "a newer app's name stays");
                 // An answer that hasn't got them yet doesn't take them back.
                 a.take_overview("b1", &row, a.figure_picks, window, cx);
                 assert_eq!(a.library_news(), 0);
@@ -1968,6 +1971,89 @@ mod tests {
         // Leaving the business ends arranging and closes Add a card.
         removed(&app, cx, "b1");
         app.update(cx, |a, _| assert!(a.library.is_none() && !a.customizing));
+    }
+
+    /// Sticky Notes on a cloud business: the note is this person's, waits as
+    /// "Saved on this PC" until the account takes it, and the account's copy
+    /// shows unless a change waits or the note is being typed; another
+    /// person's note on this PC never shows. Leaving the business drops the
+    /// box.
+    #[gpui::test]
+    fn the_note_is_the_persons_and_waits_for_the_account(cx: &mut gpui::TestAppContext) {
+        use crate::services::sticky_note::Kept;
+        use crate::sync::outbox::Outcome;
+        use serde_json::{Value, json};
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1"], "b1");
+        let theirs = Kept { text: "Theirs".into(), pending: true };
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.store.set_pref("note:other@example.com", Some(&theirs.to_text())).unwrap();
+                let input = a.note_input(window, cx);
+                assert_eq!(input.read(cx).value().to_string(), "", "another person's note doesn't show");
+                input.update(cx, |s, cx| s.insert("Mine", window, cx));
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.keep_typed_note(true, window, cx);
+                assert_eq!(a.kept_note(), Kept { text: "Mine".into(), pending: true });
+                assert_eq!(a.note_foot(cx).as_deref(), Some("Saved on this PC"));
+                // The account's copy doesn't replace a change that waits.
+                a.take_note("b1", ME, &json!({ "text": "From the web", "updatedAt": 1 }), a.note_keeps, window, cx);
+                assert_eq!(a.kept_note().text, "Mine");
+                // An answer for older text, another person or another business
+                // changes nothing; the account taking it does.
+                a.note_sent("b1", ME, "Older", &Outcome::Accepted(Value::Null), cx);
+                a.note_sent("b1", "other@example.com", "Mine", &Outcome::Accepted(Value::Null), cx);
+                a.note_sent("b2", ME, "Mine", &Outcome::Accepted(Value::Null), cx);
+                assert!(a.kept_note().pending);
+                a.note_sent("b1", ME, "Mine", &Outcome::NoAnswer, cx);
+                assert!(a.kept_note().pending, "no answer: it waits");
+                a.note_sent("b1", ME, "Mine", &Outcome::Accepted(Value::Null), cx);
+                assert_eq!(a.kept_note(), Kept { text: "Mine".into(), pending: false });
+                assert_eq!(a.note_foot(cx).as_deref(), Some("Saved"));
+                // Typed on another device: it shows here.
+                a.take_note("b1", ME, &json!({ "text": "From the web", "updatedAt": 2 }), a.note_keeps, window, cx);
+                assert_eq!(a.kept_note().text, "From the web");
+                assert_eq!(a.note.as_ref().unwrap().input.read(cx).value().to_string(), "From the web");
+                // An answer asked for before a note was kept here is older.
+                let asked = a.note_keeps;
+                a.note.as_mut().unwrap().typed = true;
+                a.keep_typed_note(false, window, cx);
+                a.take_note("b1", ME, &json!({ "text": "Stale", "updatedAt": 0 }), asked, window, cx);
+                assert_eq!(a.kept_note().text, "From the web", "the stale answer is dropped");
+                a.note_sent("b1", ME, "From the web", &Outcome::Accepted(Value::Null), cx);
+                // Deleted elsewhere.
+                a.take_note("b1", ME, &Value::Null, a.note_keeps, window, cx);
+                assert_eq!(a.kept_note(), Kept::default());
+                // An answer for someone else or another business is not this note's.
+                a.take_note("b1", "other@example.com", &json!({ "text": "X", "updatedAt": 3 }), a.note_keeps, window, cx);
+                a.take_note("b2", ME, &json!({ "text": "X", "updatedAt": 3 }), a.note_keeps, window, cx);
+                assert_eq!(a.kept_note(), Kept::default());
+                let stored = a.store.pref("note:other@example.com").unwrap();
+                assert_eq!(Kept::parse(stored.as_deref()), theirs, "theirs stays as it was");
+                let input = a.note.as_ref().unwrap().input.clone();
+                input.update(cx, |s, cx| s.insert("Typing", window, cx));
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                // Being typed: what is typed wins.
+                a.take_note("b1", ME, &json!({ "text": "Elsewhere", "updatedAt": 4 }), a.note_keeps, window, cx);
+                assert_eq!(a.note.as_ref().unwrap().input.read(cx).value().to_string(), "Typing");
+            })
+        });
+        // Leaving the business keeps what was typed, as this person's and
+        // waiting for the account, and drops the box.
+        removed(&app, cx, "b1");
+        app.update(cx, |a, _| {
+            assert!(a.note.is_none());
+            let kept = Kept::parse(a.store.pref(&format!("note:{ME}")).unwrap().as_deref());
+            assert_eq!(kept, Kept { text: "Typing".into(), pending: true });
+        });
     }
 
     /// The four figures are kept per business: a pick waits as this

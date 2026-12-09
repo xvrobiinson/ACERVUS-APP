@@ -216,6 +216,29 @@ the account's row (`overview:save`'s `seen`, the web's names, at most 40;
 with the cards on Done, else alone at the next answer once the cards are
 settled, `may_go_alone`; both copies count). Ending arranging or switching
 business closes it. Debug start: `library`.
+Sticky Notes (P2-7, pick 8A; `Block::Notes`, web name `notes`, S/M/L, in
+`Block::NEW` so it starts in the library; everyone may have it; it opens
+nothing): one plain-text note per person and business, typed in the card
+(`notes_card` in `more_cards.rs`, a gpui-component `Textarea` with no frame).
+At most 2,000 characters as the account counts them (UTF-16; a longer paste
+is cut, `sticky_note::cut`), control characters but tabs and line breaks
+dropped (`clean`). It is kept on this PC 1 second after typing stops, when
+the box loses focus, on leaving the Overview, before the books change and
+when the window closes (`app/sticky_note.rs`, `keep_typed_note`), under the
+person's email (`note:<email>`, `Store::pref`; `note:` on books kept only on
+this PC, where nothing goes up), so on a shared PC one person's note never
+shows for another. On a cloud business it then goes up (`notes:save`) and
+says "Saved on this PC" until the account takes it, then "Saved"; near the
+limit it says how many characters are left. The account's copy
+(`notes:mine`) is read with the cards and when the Overview opens (Back
+too), only while the card is on it; it wins unless a change waits here, the
+box is being typed in or has focus, or a note was kept here since it was
+asked for (`note_keeps`; `services::sticky_note::step`). Restore, Move
+books and the data export never send it; the daily and Drive copies, being
+copies of the whole file, carry every note this PC keeps for that business
+(on a shared PC, others' too, in the Owner's Drive copy; the owner kept
+this, 2026-12-09). Debug start: `notes`
+(the card first, with a made-up note).
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
@@ -698,7 +721,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `library` (with Add a card open), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `library` (with Add a card open), `notes` (the Sticky Notes card first, with a made-up note), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
   `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
   that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the

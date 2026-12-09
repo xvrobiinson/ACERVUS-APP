@@ -89,10 +89,10 @@ mod tests {
         let off = [Block::Growth, Block::DueToday, Block::Cash];
         assert_eq!(fresh(&off, &[]), vec![Block::DueToday, Block::Cash]);
         assert_eq!(fresh(&off, &names(&["due"])), vec![Block::Cash]);
-        let opened = all_seen(&names(&["notes"]));
+        let opened = all_seen(&names(&["goals"]));
         assert!(fresh(&off, &opened).is_empty());
         // A name a newer app keeps stays, first.
-        assert_eq!(opened[0], "notes");
+        assert_eq!(opened[0], "goals");
         assert_eq!(opened.len(), 1 + Block::NEW.len());
         // Opening twice adds nothing.
         assert_eq!(all_seen(&opened), opened);

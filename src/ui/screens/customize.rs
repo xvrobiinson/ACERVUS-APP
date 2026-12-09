@@ -144,6 +144,8 @@ impl VzApp {
             return;
         }
         self.drop_draft(window, cx);
+        // A Sticky Notes card just added shows the account's note.
+        self.load_note(window, cx);
         if cloud {
             self.send_overview(true, window, cx);
             // Figures picked while arranging waited for the cards.
@@ -346,12 +348,13 @@ mod tests {
     use crate::services::overview_layout::{Block, OverviewLayout};
 
     /// Who may have which card (the web's `allowedBlocks`): the six newer
-    /// cards' first three are everyone's, the office's three need the books.
+    /// cards' first three are everyone's, the office's three need the books;
+    /// everyone may keep a Sticky Note.
     #[test]
     fn the_office_cards_need_the_books() {
         use crate::sync::wire::Role;
         let office = [Block::Collected, Block::Cash, Block::TopBalances];
-        let everyone = [Block::DueToday, Block::Overdue, Block::NextDays];
+        let everyone = [Block::DueToday, Block::Overdue, Block::NextDays, Block::Notes];
         for role in [None, Some(Role::Owner), Some(Role::Admin), Some(Role::Manager), Some(Role::Accountant), Some(Role::Collector)] {
             let shown = super::blocks_for(role);
             assert!(everyone.iter().all(|b| shown.contains(b)), "{role:?}");

@@ -185,6 +185,7 @@ impl VzApp {
                     Block::Collected => self.collected_card(p),
                     Block::Cash => self.cash_card(p),
                     Block::TopBalances => self.top_balances_card(p, layout.size_of(*b), cx),
+                    Block::Notes => self.notes_card(p, window, cx),
                     Block::Figures => continue,
                 };
                 // Arranging comes before the card's own links and buttons.
@@ -1245,7 +1246,8 @@ pub(crate) fn card_opens(b: Block) -> Option<CardLink> {
         Block::Collected => CardLink::Payments(Period::Month),
         Block::Cash => CardLink::Route(Route::Money),
         Block::TopBalances => CardLink::Loans(crate::app::LoanFilter::Open),
-        Block::Figures | Block::Attention | Block::Status => return None,
+        // A note is typed in, never opened (the plan's table).
+        Block::Figures | Block::Attention | Block::Status | Block::Notes => return None,
     })
 }
 
@@ -1304,13 +1306,14 @@ mod tests {
     use super::*;
     use crate::services::overview_web::web_name;
 
-    /// Every card the web has opens its section here too, and none starts a
-    /// money action (the plan's table).
+    /// Every card the web has opens its section here too, Sticky Notes
+    /// excepted (it is typed in), and none starts a money action (the plan's
+    /// table).
     #[test]
     fn every_card_opens_its_section() {
         for b in Block::ALL {
             let to = card_opens(b);
-            assert_eq!(to.is_some(), web_name(b).is_some(), "{b:?}");
+            assert_eq!(to.is_some(), web_name(b).is_some() && b != Block::Notes, "{b:?}");
             assert!(!matches!(to, Some(CardLink::Pay(..))), "{b:?}");
         }
         assert_eq!(card_opens(Block::Today), Some(CardLink::LateLoans));
@@ -1320,5 +1323,6 @@ mod tests {
         assert_eq!(card_opens(Block::Overdue), Some(CardLink::LateLoans));
         assert_eq!(card_opens(Block::Collected), Some(CardLink::Payments(Period::Month)));
         assert_eq!(card_opens(Block::TopBalances), Some(CardLink::Loans(crate::app::LoanFilter::Open)));
+        assert_eq!(card_opens(Block::Notes), None);
     }
 }

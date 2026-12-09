@@ -79,7 +79,7 @@ pub(crate) fn figures_step(answer: &Value, here: Here, local: &str, me: &str) ->
 }
 
 /// Whether a save is over: taken, or refused for good.
-fn settled(outcome: &Outcome) -> bool {
+pub(super) fn settled(outcome: &Outcome) -> bool {
     match outcome {
         Outcome::Accepted(_) => true,
         Outcome::Refused(v) => refused_for_good(v),
@@ -97,7 +97,7 @@ fn refused_for_good(v: &Value) -> bool {
 
 impl VzApp {
     /// The cloud business open here, if any.
-    fn overview_business(&self) -> Option<String> {
+    pub(super) fn overview_business(&self) -> Option<String> {
         self.cloud.as_ref()?.linked.clone()
     }
 
@@ -129,6 +129,8 @@ impl VzApp {
     /// opens, whenever the cloud comes back, and after arranging with nothing
     /// to send.
     pub(crate) fn load_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The Sticky Notes card's note comes the same times (`app::sticky_note`).
+        self.load_note(window, cx);
         let Some(business) = self.overview_business() else { return };
         let Some(answer) = self.cloud_query("overview:mine", json!({ "businessId": business })) else { return };
         let picks = self.figure_picks;

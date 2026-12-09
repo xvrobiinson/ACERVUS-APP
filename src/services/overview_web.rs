@@ -41,6 +41,7 @@ pub fn web_name(b: Block) -> Option<&'static str> {
         Block::Collected => Some("coll"),
         Block::Cash => Some("cash"),
         Block::TopBalances => Some("top"),
+        Block::Notes => Some("notes"),
         Block::Figures | Block::Attention | Block::Status => None,
     }
 }
@@ -158,18 +159,18 @@ mod tests {
 
     #[test]
     fn a_newer_apps_cards_keep_their_place() {
-        let saved = r#"{"blocks":["goals","attention","notes","recent","goals"],"hidden":["loose"],"size":{"notes":"l","goals":"s","attention":"l"}}"#;
+        let saved = r#"{"blocks":["goals","attention","tasks","recent","goals"],"hidden":["loose"],"size":{"tasks":"l","goals":"s","attention":"l"}}"#;
         let l = from_text(saved, &OverviewLayout::default());
-        assert_eq!(l.other.cards, vec![("goals".to_string(), None), ("notes".to_string(), Some("attention".to_string()))]);
+        assert_eq!(l.other.cards, vec![("goals".to_string(), None), ("tasks".to_string(), Some("attention".to_string()))]);
         // Moved and saved here, they come back where they were, next to the same cards.
         let mut moved = l.clone();
         moved.drop_onto(Recent, Today);
         let back = from_text(&to_text(&moved), &OverviewLayout::default());
         assert_eq!(back, moved);
         let v: Value = serde_json::from_str(&to_text(&moved)).unwrap();
-        assert_eq!(v["blocks"].as_array().unwrap()[..4], [json!("goals"), json!("recent"), json!("attention"), json!("notes")]);
+        assert_eq!(v["blocks"].as_array().unwrap()[..4], [json!("goals"), json!("recent"), json!("attention"), json!("tasks")]);
         assert!(v["hidden"].as_array().unwrap().contains(&json!("loose")));
-        assert_eq!(v["size"]["notes"], json!("l"));
+        assert_eq!(v["size"]["tasks"], json!("l"));
     }
 
     #[test]
