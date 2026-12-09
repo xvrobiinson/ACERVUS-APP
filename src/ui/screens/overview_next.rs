@@ -46,12 +46,24 @@ struct Status {
 }
 
 impl VzApp {
-    /// The Overview. Arranging keeps the older editor (`render_overview`).
+    /// The Overview. Arranging shows the same page under its bar: the
+    /// figures, then each card framed with its tools (and taking no clicks),
+    /// then the hidden ones.
     pub(crate) fn render_overview_next(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.customizing {
+            let p = palette(cx);
+            let width = self.content_width(window);
             let figures = self.hero_figures(window, cx);
-            let editor = self.render_overview(window, cx);
-            return v_flex().gap(px(14.)).child(figures).child(editor).into_any_element();
+            let blocks = self.next_blocks(&p, width, window, cx);
+            return v_flex()
+                .gap(px(14.))
+                .child(self.customize_bar(&p, cx))
+                .child(figures)
+                .children(blocks)
+                .children(self.hidden_tray(&p, cx))
+                // Room at the page's end.
+                .child(div().h(px(64.)))
+                .into_any_element();
         }
         self.load_support(window, cx);
         let p = palette(cx);
@@ -72,7 +84,7 @@ impl VzApp {
         let figures = div().relative().child(self.hero_figures(window, cx)).child(tour_mark("figures", &self.tour_targets));
         let setup = self.setup_card(width, window, cx);
         let blocks = self.next_blocks(&p, width, window, cx);
-        let arrange = h_flex().justify_center().pt(px(4.)).child(self.arrange_link(&p, cx));
+        let arrange = v_flex().items_center().gap(px(4.)).pt(px(4.)).child(self.arrange_link(&p, cx)).children(self.saved_here_note(&p));
         v_flex()
             .gap(px(14.))
             .child(top)
@@ -146,8 +158,9 @@ impl VzApp {
         let w = crate::ui::theme::Width::of(width);
         let s = self.summary_now();
         let allowed: Vec<Block> = self.overview_blocks().into_iter().filter(|b| *b != Block::Figures).collect();
-        let layout = self.settings().overview_layout.clone();
+        let layout = self.shown_layout().clone();
         let units = |b: Block| layout.size_of(b).units();
+        let arranging = self.customizing;
         let rows = layout.rows(&allowed);
         let glide = self.motion.gliding();
         let mut out = Vec::new();
@@ -166,6 +179,20 @@ impl VzApp {
                     Block::Mine => self.mine_card(p, cx),
                     Block::Status => self.status_card(p, cx),
                     Block::Figures => continue,
+                };
+                // Arranging comes before the card's own links and buttons.
+                let el = if arranging {
+                    let inert = div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .w_full()
+                        .child(el)
+                        .child(div().absolute().inset_0().block_mouse_except_scroll());
+                    self.block_frame(p, *b, inert.into_any_element(), cx)
+                } else {
+                    el
                 };
                 cells.push((*b, Glide::new(SharedString::from(format!("ov-glide-{}", b.key())), el).armed(glide).into_any_element()));
             }
@@ -358,8 +385,20 @@ impl VzApp {
             .hover(move |s| s.bg(surface).text_color(ink))
             .child(web_icon("sliders", muted, 15.))
             .child(t("Arrange", "Organizar"))
-            .on_click(cx.listener(|this, _, w, cx| this.set_customizing(true, w, cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.start_arranging(cx)))
             .into_any_element()
+    }
+
+    /// While this person's arranged cards haven't reached their account.
+    fn saved_here_note(&self, p: &Palette) -> Option<AnyElement> {
+        if !self.overview_waiting() {
+            return None;
+        }
+        let words = t(
+            "Your Overview is saved on this PC. It goes to your account when you're online.",
+            "Tu Resumen está guardado en esta PC. Pasará a tu cuenta cuando tengas conexión.",
+        );
+        Some(h_flex().justify_center().typeset(text::CAPTION).text_color(p.muted).child(words).into_any_element())
     }
 
     // ----- the header card ---------------------------------------------

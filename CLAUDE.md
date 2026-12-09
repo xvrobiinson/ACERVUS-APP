@@ -31,8 +31,8 @@ the only look in every build. The rail and page tools (`app/frame.rs`), the
 `*_next` screens, the web palettes (`ui/theme/web.rs`, `Palette::light()`/
 `dark()`, `web_cards` true) and the sheet forms (`ui/forms/sheet.rs`); the
 `ACERVUS_LOOK=preview` switch is gone. The signed-out screens keep their V1
-look on the clean colors (`Palette::signed_out`, `web_cards` false). The
-Overview's Arrange editor still uses `render_overview`. The hero look, clean
+look on the clean colors (`Palette::signed_out`, `web_cards` false). Since
+P2-5b the Overview is arranged on its own page (below). The hero look, clean
 look header and Team column described below are history: the Team opens in
 the drawer at every size. Master Design Artifact:
 https://claude.ai/artifact/LMyTLBZKSCHwJeJgj68wcN.
@@ -153,6 +153,16 @@ shared PC never sends one person's as another's; otherwise the account's
 copy wins. The first time a person opens a business with nothing there,
 this PC's layout goes up if it was arranged, else the default (pick 7A,
 `OverviewLayout::carried`). Books kept only on this PC send nothing.
+Arranging (P2-5b, pick 5A; `ui/screens/customize.rs`) works on a draft
+(`overview_draft`, `shown_layout`) shown on the Overview itself: each card
+framed with its bar (drag, arrows, its sizes, Hide) and its own links and
+buttons off (an occluding layer), the hidden ones in a tray below. Done keeps
+it ("Overview saved", or "Saved on this PC…" when the account hasn't taken
+it); Cancel, Escape, Back or leaving the page ask "Discard your changes?"
+when something changed; Restore default changes the draft only; switching
+business or signing out drops it. While a change waits, a note under
+Arrange says it is saved on this PC. The four figure pickers still save at
+once. Debug start: `customize`.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
@@ -524,7 +534,8 @@ session with "Keep my account" (`app/profile.rs`, `tell_deletion`).
 Motion and Customize (2026-11-03, approved and rolled out): the Overview can
 be arranged (blocks shown, hidden, reordered, half or full width; figures
 shown, hidden, reordered), saved as this PC's `overview_layout` setting
-(sizes and the account since P2-5a, above).
+(sizes and the account since P2-5a, a draft kept only on Done since P2-5b,
+above).
 Lists rise in (`kit::motion::row_in`, a just-recorded payment glows),
 confirmed or rejected collector payments fold away, Settings pages slide,
 loan paid-back bars fill (`components::filling_bar`), both growth charts are

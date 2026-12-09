@@ -18,6 +18,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::VzApp;
+use crate::i18n::t;
 use crate::services::overview_web;
 use crate::sync::outbox::Outcome;
 
@@ -103,7 +104,7 @@ impl VzApp {
         let s = self.settings();
         let here = Here { owner: &s.overview_owner, pending: s.overview_pending };
         match cards_step(v, here, &me) {
-            CardsStep::Send => self.send_overview(window, cx),
+            CardsStep::Send => self.send_overview(false, window, cx),
             CardsStep::Take(text) => {
                 if s.overview_pending && s.overview_owner != me {
                     // Arranged offline by someone who signed out before it went up.
@@ -129,7 +130,9 @@ impl VzApp {
     /// and waiting until the account takes them. No answer, too many saves or
     /// a failing cloud leave them waiting for the next time; another refusal
     /// stops it (they'd be refused again) and they stay on this PC.
-    pub(crate) fn send_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `tell`: say how it went (Done): "Overview saved" once the account has
+    /// it, else that it is saved on this PC.
+    pub(crate) fn send_overview(&mut self, tell: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(business), Some(me)) = (self.overview_business(), self.overview_author()) else { return };
         if !self.overview_waiting() {
             self.update_settings(
@@ -145,24 +148,40 @@ impl VzApp {
         let Some(answer) = self.cloud_call("overview:save", json!({ "businessId": business, "layout": sent })) else { return };
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
-            let done = match &outcome {
-                Outcome::Accepted(_) => true,
-                Outcome::Refused(v) if refused_for_good(v) => {
-                    log::warn!("the Overview's cards were refused; they stay on this PC: {}", v.get("code").unwrap_or(&Value::Null));
-                    true
-                }
-                _ => {
-                    log::info!("the Overview's cards wait on this PC");
-                    false
-                }
-            };
-            if !done {
-                return;
-            }
             let _ = this.update_in(cx, |app, window, cx| {
+                let done = match &outcome {
+                    Outcome::Accepted(_) => {
+                        if tell {
+                            app.notify_success(t("Overview saved", "Resumen guardado"), window, cx);
+                        }
+                        true
+                    }
+                    Outcome::Refused(v) if refused_for_good(v) => {
+                        log::warn!("the Overview's cards were refused; they stay on this PC: {}", v.get("code").unwrap_or(&Value::Null));
+                        if tell {
+                            let words = t(
+                                "Your account didn't take this Overview. It stays on this PC.",
+                                "Tu cuenta no aceptó este Resumen. Se queda en esta PC.",
+                            );
+                            app.notify_error(words, window, cx);
+                        }
+                        true
+                    }
+                    _ => {
+                        log::info!("the Overview's cards wait on this PC");
+                        if tell {
+                            let words = t(
+                                "Saved on this PC. It goes to your account when you're online.",
+                                "Guardado en esta PC. Pasará a tu cuenta cuando tengas conexión.",
+                            );
+                            app.notify_success(words, window, cx);
+                        }
+                        false
+                    }
+                };
                 // Changed again meanwhile: that change goes up on its own.
                 let same = overview_web::sent_text(&app.settings().overview_layout) == sent;
-                if same && app.overview_business().as_deref() == Some(business.as_str()) && app.overview_waiting() {
+                if done && same && app.overview_business().as_deref() == Some(business.as_str()) && app.overview_waiting() {
                     app.update_settings(|s| s.overview_pending = false, window, cx);
                 }
             });

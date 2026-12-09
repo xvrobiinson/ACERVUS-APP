@@ -11,177 +11,20 @@ use gpui_kit::*;
 use crate::app::links::CardLink;
 use crate::app::{LoanFilter, Route, VzApp};
 use crate::domain::ledger::DisplayStatus;
-use crate::domain::money::Cents;
 use crate::i18n::t;
-use crate::sync::wire::Need;
 use crate::tr;
-use crate::ui::components::{icon, sel};
+use crate::ui::components::icon;
 use crate::ui::kit::Empty;
 use crate::ui::kit::{Button, Card};
 use crate::ui::theme::{Palette, Typeset as _, space, tabular, text};
 
-/// Where a numbered line goes.
-#[derive(Clone, Copy)]
-enum Go {
-    LateLoans,
-    Confirm,
-    Loans,
-}
-
 impl VzApp {
     /// The late loans on the Loans screen (Needs attention's "All late loans").
     pub(crate) fn go_late_loans(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.go_today(Go::LateLoans, window, cx);
-    }
-
-    fn go_today(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
-        match go {
-            Go::LateLoans => {
-                let late = crate::services::list_filters::LoansBy { statuses: vec!["late".into(), "later".into()], ..Default::default() };
-                self.loan_filter = LoanFilter::Attention;
-                self.update_settings(|s| s.loans_filter = late, window, cx);
-                self.navigate(Route::Loans, window, cx);
-            }
-            Go::Confirm => self.navigate(Route::Payments, window, cx),
-            Go::Loans => self.navigate(Route::Loans, window, cx),
-        }
-    }
-
-    /// Needs attention today: up to three numbered lines, each opening
-    /// where it is dealt with.
-    pub(crate) fn today_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        let money = self.settings().money();
-        let today = self.today;
-        let week_end = today + chrono::Days::new(7);
-        let mut late: Vec<_> = Vec::new();
-        let mut due_week: Vec<Cents> = Vec::new();
-        for l in &self.snap.book.loans {
-            let q = l.delinquency(today);
-            match l.display_status(today) {
-                DisplayStatus::Overdue => late.push((l.client_id, q.overdue_amount, q.days_overdue)),
-                // Only loans that still take payments.
-                DisplayStatus::Active | DisplayStatus::DueToday | DisplayStatus::DueSoon
-                    if q.next_due.is_some_and(|d| d >= today && d <= week_end) =>
-                {
-                    due_week.push(q.next_due_amount);
-                }
-                _ => {}
-            }
-        }
-        let waiting = if self.can(Need::PaymentsConfirm) { self.waiting_to_confirm() } else { 0 };
-        let mut items: Vec<(Go, String, String)> = Vec::new();
-        if !late.is_empty() {
-            let n = late.len();
-            let behind = money.format(late.iter().map(|x| x.1).sum());
-            let (cid, _, d) = late.iter().copied().max_by_key(|x| x.2).unwrap_or((0, 0, 0));
-            let who = self.snap.client_name(cid).to_string();
-            let days = if d == 1 { t("1 day", "1 día").to_string() } else { tr!("{d} days", "{d} días") };
-            let strong = if n == 1 {
-                t("1 loan is late", "1 préstamo está atrasado").to_string()
-            } else {
-                tr!("{n} loans are late", "{n} préstamos están atrasados")
-            };
-            let rest = tr!(", {behind} behind. The oldest is {who}, {days}.", ", {behind} sin pagar. El más atrasado es {who}, {days}.");
-            items.push((Go::LateLoans, strong, rest));
-        }
-        if waiting > 0 {
-            let n = waiting;
-            let (strong, rest) = if n == 1 {
-                (
-                    t("1 collector payment", "1 cobro de un cobrador").to_string(),
-                    t(" is waiting for you to confirm.", " espera tu confirmación.").to_string(),
-                )
-            } else {
-                (
-                    tr!("{n} collector payments", "{n} cobros de cobradores"),
-                    t(" are waiting for you to confirm.", " esperan tu confirmación.").to_string(),
-                )
-            };
-            items.push((Go::Confirm, strong, rest));
-        }
-        if !due_week.is_empty() {
-            let n = due_week.len();
-            let sum = money.format(due_week.iter().sum());
-            let (strong, rest) = if n == 1 {
-                (t("1 installment", "1 cuota").to_string(), tr!(" falls due this week, {sum}.", " vence esta semana, {sum}."))
-            } else {
-                (tr!("{n} installments", "{n} cuotas"), tr!(" fall due this week, {sum} in all.", " vencen esta semana, {sum} en total."))
-            };
-            items.push((Go::Loans, strong, rest));
-        }
-
-        let head = h_flex()
-            .gap(px(10.))
-            .px(px(space::XL))
-            .pt(px(space::L + 4.))
-            .pb(px(space::M))
-            .child(div().flex_none().size(px(26.)).rounded_full().bg(p.text).flex().items_center().justify_center().child(icon(
-                IconName::CircleAlert,
-                p.surface,
-                14.,
-            )))
-            .child(div().typeset(text::HEADING).text_color(p.text).child(t("Needs attention today", "Requiere atención hoy")));
-        let body = if items.is_empty() {
-            Empty::new(
-                "check",
-                t(
-                    "Nothing needs you today: no late loans and nothing due this week.",
-                    "Nada requiere tu atención hoy: ningún préstamo atrasado y nada vence esta semana.",
-                ),
-            )
-            .title(t("All clear", "Todo en orden"))
-            .into_any_element()
-        } else {
-            let rows = items.into_iter().enumerate().map(|(i, (go, strong, rest))| {
-                h_flex()
-                    .id(("today-line", i))
-                    .items_start()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .py(px(10.))
-                    .rounded(px(12.))
-                    .border_1()
-                    .border_color(p.hero().glass_edge)
-                    .bg(p.surface)
-                    .cursor_pointer()
-                    .hover(|d| d.bg(p.hover))
-                    .typeset(text::BODY)
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .font_features(tabular())
-                            .text_color(p.faint)
-                            .child(format!("{:02}", i + 1)),
-                    )
-                    .child(div().flex_1().min_w_0().text_color(p.text).child(sel(format!("{strong}{rest}"))).when(false, |d| d))
-                    .on_click(cx.listener(move |this, _, w, cx| this.go_today(go, w, cx)))
-            });
-            v_flex()
-                .px(px(space::XL))
-                .pb(px(space::XL))
-                .gap(px(8.))
-                .children(crate::ui::kit::motion::rise_rows("today-in", rows))
-                .when(!late.is_empty(), |d| {
-                    d.child(
-                        h_flex().pt(px(4.)).child(
-                            Button::new("today-late")
-                                .primary()
-                                .small()
-                                .label(t("Open late loans", "Ver préstamos atrasados"))
-                                .on_click(cx.listener(|this, _, w, cx| this.go_today(Go::LateLoans, w, cx))),
-                        ),
-                    )
-                })
-                .into_any_element()
-        };
-        Card::new()
-            .flex_1()
-            .relative()
-            .child(head)
-            .child(body)
-            .child(crate::ui::kit::tour_mark("today", &self.tour_targets))
-            .into_any_element()
+        let late = crate::services::list_filters::LoansBy { statuses: vec!["late".into(), "later".into()], ..Default::default() };
+        self.loan_filter = LoanFilter::Attention;
+        self.update_settings(|s| s.loans_filter = late, window, cx);
+        self.navigate(Route::Loans, window, cx);
     }
 
     /// Loans by status: a bar and the count in each state, then how many
