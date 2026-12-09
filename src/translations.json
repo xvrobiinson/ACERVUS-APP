@@ -2282,5 +2282,21 @@
 "This way of applying payments is turned off for now, so nothing changed.":["E manera aki di aplicá pagonan ta paga pa awor, p'esei nada no a kambia.","Deze manier om betalingen toe te passen staat voorlopig uit, dus er is niets veranderd."],
 "Collectors record interest-only payments as Automatic":["Kobradónan ta registrá pagonan di interes so komo Outomátiko","Incasseerders leggen betalingen met alleen rente vast als Automatisch"],
 "A payment's chosen split can't be read. Nothing was sent; contact Acervus support.":["No por lesa e divishon skohé di un pago. Nada no a wòrdu mandá; kontaktá sosten di Acervus.","De gekozen verdeling van een betaling kan niet worden gelezen. Er is niets verstuurd; neem contact op met Acervus-ondersteuning."],
-"Extra to capital can take at most {most} on this date. To pay the loan off, use Automatic.":["Extra na kapital por tuma maksimo {most} riba e fecha aki. Pa paga e fiansa kompletamente, usa Outomátiko.","Extra op kapitaal kan op deze datum hoogstens {most} zijn. Gebruik Automatisch om de lening af te lossen."]
+"Extra to capital can take at most {most} on this date. To pay the loan off, use Automatic.":["Extra na kapital por tuma maksimo {most} riba e fecha aki. Pa paga e fiansa kompletamente, usa Outomátiko.","Extra op kapitaal kan op deze datum hoogstens {most} zijn. Gebruik Automatisch om de lening af te lossen."],
+" · most on {day}":[" · mayoria {day}", " · het meeste op {day}"],
+"1 more payment due":["1 otro pago pa kobra", "1 betaling meer te innen"],
+"1 payment":["1 pago", "1 betaling"],
+"Next 7 days":["Siguiente 7 dianan", "Komende 7 dagen"],
+"No loan is owed right now.":["Ningun fiansa no tin saldo awor.", "Er staat nu geen lening open."],
+"Nothing falls due in the next 7 days.":["Nada no ta vense den e siguiente 7 dianan.", "Er vervalt niets in de komende 7 dagen."],
+"Nothing falls due today.":["Nada no ta vense awe.", "Vandaag vervalt er niets."],
+"Overdue loans":["Fiansanan atrasá", "Achterstallige leningen"],
+"Top balances":["Saldo mas haltu", "Hoogste saldi"],
+"What it takes to pay each one off":["Loke ta falta pa paga kada un kompletamente", "Wat er nodig is om elke lening af te lossen"],
+"behind in all":["atrasá en total", "achterstallig in totaal"],
+"still to collect today":["ainda pa kobra awe", "nog te innen vandaag"],
+"{capital} capital · {interest} interest":["{capital} kapital · {interest} interes", "{capital} kapitaal · {interest} rente"],
+"{more} more payments due":["{more} otro pago pa kobra", "{more} betalingen meer te innen"],
+"{n} payments":["{n} pagonan", "{n} betalingen"],
+"{total} due in the next 7 days":["{total} pa kobra den e siguiente 7 dianan", "{total} te innen in de komende 7 dagen"]
 }

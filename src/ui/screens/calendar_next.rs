@@ -509,16 +509,7 @@ fn day_short(d: NaiveDate) -> String {
 
 /// "Monday, Oct 26" ("lunes, 26 oct"), the day card's title.
 fn day_long(d: NaiveDate) -> String {
-    let day = [
-        t("Monday", "lunes"),
-        t("Tuesday", "martes"),
-        t("Wednesday", "miércoles"),
-        t("Thursday", "jueves"),
-        t("Friday", "viernes"),
-        t("Saturday", "sábado"),
-        t("Sunday", "domingo"),
-    ][d.weekday().num_days_from_monday() as usize];
-    format!("{day}, {}", day_short(d))
+    format!("{}, {}", crate::services::calendar::weekday_name(d.weekday()), day_short(d))
 }
 
 #[cfg(test)]

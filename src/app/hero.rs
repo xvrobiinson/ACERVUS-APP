@@ -8,15 +8,7 @@ use crate::i18n::t;
 fn today_line() -> String {
     use chrono::Datelike as _;
     let d = chrono::Local::now().date_naive();
-    let day = [
-        t("Monday", "lunes"),
-        t("Tuesday", "martes"),
-        t("Wednesday", "miércoles"),
-        t("Thursday", "jueves"),
-        t("Friday", "viernes"),
-        t("Saturday", "sábado"),
-        t("Sunday", "domingo"),
-    ][d.weekday().num_days_from_monday() as usize];
+    let day = crate::services::calendar::weekday_name(d.weekday());
     let month = [
         t("January", "enero"),
         t("February", "febrero"),

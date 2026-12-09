@@ -11,7 +11,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::overview_layout::{Block, DEFAULT_ORDER, OverviewLayout, Size, complete};
+use super::overview_layout::{Block, DEFAULT_ORDER, OverviewLayout, Size, complete, unseen_hidden};
 
 const MAX_NAMES: usize = 40;
 
@@ -35,6 +35,12 @@ pub fn web_name(b: Block) -> Option<&'static str> {
         Block::Capital => Some("capital"),
         Block::Clients => Some("clients"),
         Block::Reminders => Some("reminders"),
+        Block::DueToday => Some("due"),
+        Block::Overdue => Some("late"),
+        Block::NextDays => Some("week"),
+        Block::Collected => Some("coll"),
+        Block::Cash => Some("cash"),
+        Block::TopBalances => Some("top"),
         Block::Figures | Block::Attention | Block::Status => None,
     }
 }
@@ -87,6 +93,7 @@ pub fn from_text(text: &str, keep: &OverviewLayout) -> OverviewLayout {
     // always fit, then as many of a newer app's as there is room for.
     let room = MAX_NAMES - Block::ALL.into_iter().filter(|b| web_name(*b).is_some()).count();
     let list = |k: &str| raw.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+    let mut named: Vec<Block> = Vec::new();
     if let Some(names) = list("blocks") {
         let mut known = vec![Block::Figures];
         let mut before: Option<String> = None;
@@ -99,7 +106,13 @@ pub fn from_text(text: &str, keep: &OverviewLayout) -> OverviewLayout {
             }
             before = Some(name.to_string());
         }
+        named.clone_from(&known);
         l.blocks = complete(known, &DEFAULT_ORDER);
+    }
+    // A saved list of hidden cards replaces the default's (the web's
+    // `parseLayout`); the newer cards it never named stay hidden.
+    if list("hidden").is_some() {
+        l.hidden.clear();
     }
     for name in list("hidden").unwrap_or_default() {
         match block_named(name) {
@@ -108,6 +121,7 @@ pub fn from_text(text: &str, keep: &OverviewLayout) -> OverviewLayout {
             _ => {}
         }
     }
+    l.hidden = unseen_hidden(std::mem::take(&mut l.hidden), &named);
     if let Some(Value::Object(sizes)) = raw.get("size") {
         for (name, s) in sizes {
             let Some(s) = s.as_str().and_then(Size::from_key) else { continue };
@@ -132,7 +146,7 @@ mod tests {
         // This app's "today" block is the web's "attention" card.
         let l = from_text(r#"{"blocks":["attention","recent"],"hidden":["growth"],"size":{"recent":"l"}}"#, &OverviewLayout::default());
         assert_eq!(l.blocks[..3], [Figures, Today, Recent]);
-        assert_eq!(l.hidden, vec![Growth]);
+        assert_eq!(l.hidden, [vec![Growth], Block::NEW.to_vec()].concat());
         assert_eq!(l.size_of(Recent), Size::L);
         let back: Value = serde_json::from_str(&to_text(&l)).unwrap();
         assert_eq!(back["blocks"][0], "attention");
@@ -144,18 +158,18 @@ mod tests {
 
     #[test]
     fn a_newer_apps_cards_keep_their_place() {
-        let saved =
-            r#"{"blocks":["due","attention","notes","recent","due"],"hidden":["late"],"size":{"notes":"l","due":"s","attention":"l"}}"#;
+        let saved = r#"{"blocks":["goals","attention","notes","recent","goals"],"hidden":["loose"],"size":{"notes":"l","goals":"s","attention":"l"}}"#;
         let l = from_text(saved, &OverviewLayout::default());
-        assert_eq!(l.other.cards, vec![("due".to_string(), None), ("notes".to_string(), Some("attention".to_string()))]);
+        assert_eq!(l.other.cards, vec![("goals".to_string(), None), ("notes".to_string(), Some("attention".to_string()))]);
         // Moved and saved here, they come back where they were, next to the same cards.
         let mut moved = l.clone();
         moved.drop_onto(Recent, Today);
         let back = from_text(&to_text(&moved), &OverviewLayout::default());
         assert_eq!(back, moved);
         let v: Value = serde_json::from_str(&to_text(&moved)).unwrap();
-        assert_eq!(v["blocks"].as_array().unwrap()[..4], [json!("due"), json!("recent"), json!("attention"), json!("notes")]);
-        assert_eq!((v["hidden"][0].clone(), v["size"]["notes"].clone()), (json!("late"), json!("l")));
+        assert_eq!(v["blocks"].as_array().unwrap()[..4], [json!("goals"), json!("recent"), json!("attention"), json!("notes")]);
+        assert!(v["hidden"].as_array().unwrap().contains(&json!("loose")));
+        assert_eq!(v["size"]["notes"], json!("l"));
     }
 
     #[test]
@@ -214,6 +228,20 @@ mod tests {
         assert!(v["size"].as_object().unwrap().len() <= 40);
         // The kept ones stay in their order.
         assert_eq!(v["blocks"][0], "card0");
-        assert_eq!(v["blocks"][31], "card31");
+        assert_eq!(v["blocks"][24], "card24");
+    }
+
+    /// The web's newer cards: shown where its layout shows them, and still
+    /// hidden when a layout saved before them never named them (`parseLayout`).
+    #[test]
+    fn the_newer_cards_follow_the_web() {
+        let l = from_text(r#"{"blocks":["due","attention","coll"],"hidden":["coll"],"size":{"due":"s"}}"#, &OverviewLayout::default());
+        assert!(l.shows(DueToday) && !l.shows(Collected) && !l.shows(TopBalances));
+        assert_eq!((l.blocks[1], l.size_of(DueToday)), (DueToday, Size::S));
+        let older = from_text(r#"{"blocks":["attention","recent"],"hidden":[]}"#, &OverviewLayout::default());
+        assert!(Block::NEW.iter().all(|b| !older.shows(*b)));
+        let back: Value = serde_json::from_str(&to_text(&l)).unwrap();
+        assert_eq!(back["blocks"][0], "due");
+        assert_eq!(back["size"]["top"], "m");
     }
 }
