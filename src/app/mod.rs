@@ -229,6 +229,9 @@ pub struct VzApp {
     pub(crate) customizing: bool,
     /// What arranging shows and changes: kept only on Done (P2 pick 5A).
     pub(crate) overview_draft: Option<crate::services::overview_layout::OverviewLayout>,
+    /// Counts the figures picked here, so an account answer asked for before
+    /// a pick never undoes it (`app::overview_cards`).
+    pub(crate) figure_picks: u64,
     /// The profile panel is open (the face at the rail's foot).
     pub(crate) account_open: bool,
     /// The profile panel's focus while it is open (Escape closes it).
@@ -453,6 +456,7 @@ impl VzApp {
             derived: Default::default(),
             customizing: false,
             overview_draft: None,
+            figure_picks: 0,
             account_open: false,
             account_focus: None,
             tour_at: None,

@@ -92,7 +92,8 @@ capital, lent out, available interest, interest earned, overdue; one row,
 3 + 3 below 1,100px; amounts shrink to fit, never cut). Collectors and
 viewers keep four cards they pick themselves, saved to their account like
 the web (`services::hero_layout`, `app/prefs.rs`, `prefs:mine`/`prefs:save`,
-also Interest earned's period); while arranging, those cards are pickers.
+also Interest earned's period; since P2-5c, below, the figures are per
+business and the account's copy is only read); while arranging, those cards are pickers.
 The top bar's counts are corner badges on the icons (`kit::Badge`): red for
 overdue loans, amber for collector payments to confirm (admins), blue for
 new messages on the bell.
@@ -163,6 +164,17 @@ when something changed; Restore default changes the draft only; switching
 business or signing out drops it. While a change waits, a note under
 Arrange says it is saved on this PC. The four figure pickers still save at
 once. Debug start: `customize`.
+Figures per business (P2-5c, pick 3A): the four figures collectors and
+accountants pick are kept per person and business, in the same account row
+as the cards (`overview:save`'s `hero`; `hero_owner`, `hero_pending`,
+`figures_step`), and wait as their author's like the cards. A business with
+none there starts from this PC's if they are known to be this person's
+(`hero_owner`; an older build's have none), else from the account's older
+copy (`prefs:mine`'s `hero`, now only read: `starting_figures`). They go up
+only once the person's cards there are settled with the account (a row made
+by the figures alone would read as the default cards), and an answer asked
+for before a pick never undoes it (`figure_picks`). The interest period and
+the tour stay per account.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
