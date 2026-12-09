@@ -2,6 +2,7 @@
 //! the accounting rules and committed atomically in one SQLite transaction.
 
 pub mod calendar;
+pub mod card_library;
 pub mod edge_pdf;
 pub mod export;
 pub mod hero_layout;

@@ -457,6 +457,11 @@ pub struct Settings {
     pub overview_owner: String,
     /// A change made here waits for that person's account: "Saved on this PC".
     pub overview_pending: bool,
+    /// The library cards whose New mark someone has seen here, the web's
+    /// names (`services::card_library`), and whose they are (their email;
+    /// empty: this PC's own books).
+    pub overview_seen: String,
+    pub seen_owner: String,
     /// Filter by on Payments, Loans and Clients (this PC's own, kept until
     /// cleared; 2026-11-11).
     pub payments_filter: super::list_filters::PaymentsBy,
@@ -521,6 +526,8 @@ impl Default for Settings {
             overview_layout: OverviewLayout::default(),
             overview_owner: String::new(),
             overview_pending: false,
+            overview_seen: String::new(),
+            seen_owner: String::new(),
             payments_filter: Default::default(),
             loans_filter: Default::default(),
             clients_filter: Default::default(),
@@ -609,6 +616,8 @@ impl Settings {
             },
             overview_owner: get("overview_owner").unwrap_or_default().to_string(),
             overview_pending: flag("overview_pending", false),
+            overview_seen: get("overview_seen").unwrap_or_default().to_string(),
+            seen_owner: get("seen_owner").unwrap_or_default().to_string(),
             payments_filter: super::list_filters::from_setting(get("filters_payments").unwrap_or_default()),
             loans_filter: super::list_filters::from_setting(get("filters_loans").unwrap_or_default()),
             clients_filter: super::list_filters::from_setting(get("filters_clients").unwrap_or_default()),
@@ -661,6 +670,8 @@ impl Settings {
             ("overview_cards", super::overview_web::stored_text(&self.overview_layout)),
             ("overview_owner", self.overview_owner.clone()),
             ("overview_pending", b(self.overview_pending)),
+            ("overview_seen", self.overview_seen.clone()),
+            ("seen_owner", self.seen_owner.clone()),
             ("filters_payments", super::list_filters::to_setting(&self.payments_filter)),
             ("filters_loans", super::list_filters::to_setting(&self.loans_filter)),
             ("filters_clients", super::list_filters::to_setting(&self.clients_filter)),
@@ -825,12 +836,15 @@ mod tests {
         s.hero_figures = "[]".into();
         s.hero_owner = "someone@example.com".into();
         s.hero_pending = true;
+        s.overview_seen = "due,late".into();
+        s.seen_owner = "someone@example.com".into();
         let back = Settings::from_map(&map(s.to_pairs()));
         assert_eq!(
             (back.overview_layout, back.overview_owner, back.overview_pending),
             (s.overview_layout.clone(), s.overview_owner.clone(), true)
         );
         assert_eq!((back.hero_figures, back.hero_owner, back.hero_pending), ("[]".into(), s.hero_owner.clone(), true));
+        assert_eq!((back.overview_seen, back.seen_owner), ("due,late".into(), s.seen_owner.clone()));
         // Only the older line: arranged, it is kept; as shipped, the new default.
         let old = "blocks=figures,recent,growth;hidden=money";
         let carried = Settings::from_map(&map(vec![("overview_layout2", old.into())])).overview_layout;

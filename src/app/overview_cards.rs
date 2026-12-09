@@ -18,6 +18,9 @@
 //! person's, else from the account's (`prefs:mine`, which no longer gets
 //! them from here). They go up only once the cards are settled, and an
 //! answer asked for before a pick never undoes it (`figure_picks`).
+//! The library cards the person has seen (`seen`, "New" in Add a card)
+//! go in the same row: with the cards on Done, or alone once the cards are
+//! settled; both copies count (`card_library::merged`).
 //! This isn't the money outbox: nothing here touches the books.
 
 use gpui_kit::*;
@@ -25,7 +28,7 @@ use serde_json::{Value, json};
 
 use super::VzApp;
 use crate::i18n::t;
-use crate::services::overview_web;
+use crate::services::{card_library, overview_web};
 use crate::sync::outbox::Outcome;
 
 /// What to do with the account's answer.
@@ -143,6 +146,8 @@ impl VzApp {
         if self.overview_business().as_deref() != Some(business) {
             return;
         }
+        // The account's seen names first, so cards sent now carry them.
+        let seen_news = self.take_seen(v, &me, window, cx);
         // Arranging: Done sends the cards or asks again.
         if !self.customizing {
             self.take_cards(v, &me, window, cx);
@@ -154,6 +159,84 @@ impl VzApp {
         if self.settings().overview_owner == me {
             self.take_figures(v, &me, picks == self.figure_picks, window, cx);
         }
+        if seen_news {
+            self.send_seen(window, cx);
+        }
+    }
+
+    /// The library cards this person has seen here (another person's
+    /// count for nothing).
+    pub(crate) fn seen_here(&self) -> Vec<String> {
+        let s = self.settings();
+        let me = self.overview_author().unwrap_or_default();
+        if s.seen_owner == me { card_library::parse(&s.overview_seen) } else { Vec::new() }
+    }
+
+    /// Opening the library (only while arranging): every new card is seen,
+    /// kept here; it goes up with the cards on Done, else at the next answer
+    /// (`take_seen`).
+    pub(crate) fn mark_library_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.seen_here();
+        let all = card_library::all_seen(&here);
+        if all != here || self.settings().seen_owner != self.overview_author().unwrap_or_default() {
+            self.keep_seen(&all, window, cx);
+        }
+    }
+
+    fn keep_seen(&mut self, seen: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let (text, owner) = (card_library::join(seen), self.overview_author().unwrap_or_default());
+        self.update_settings(
+            |s| {
+                s.overview_seen = text;
+                s.seen_owner = owner;
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The account's seen names and this PC's together, kept here; true
+    /// when the account lacks some (`send_seen` sends them once the cards
+    /// are settled).
+    fn take_seen(&mut self, v: &Value, me: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let account: Vec<String> = v
+            .get("seen")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let here = self.seen_here();
+        let both = card_library::merged(&account, &here);
+        if both != here || self.settings().seen_owner != me {
+            self.keep_seen(&both, window, cx);
+        }
+        both != account
+    }
+
+    /// The seen names to send: this person's on a cloud business, those the
+    /// account takes, at most its cap.
+    pub(crate) fn seen_to_send(&self) -> Option<Vec<String>> {
+        self.overview_author()?;
+        let seen: Vec<String> = self.seen_here().into_iter().filter(|k| card_library::sendable(k)).take(card_library::MOST).collect();
+        (!seen.is_empty()).then_some(seen)
+    }
+
+    /// Sends the seen names alone; only once this person's cards are
+    /// settled with the account (else they go with the cards).
+    fn send_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(business), Some(me), Some(seen)) = (self.overview_business(), self.overview_author(), self.seen_to_send()) else {
+            return;
+        };
+        let s = self.settings();
+        if !card_library::may_go_alone(&s.overview_owner, s.overview_pending, &me) {
+            return;
+        }
+        let Some(answer) = self.cloud_call("overview:save", json!({ "businessId": business, "seen": seen })) else { return };
+        cx.spawn_in(window, async move |_, _| {
+            if let Outcome::Refused(v) = answer.await.unwrap_or(Outcome::NoAnswer) {
+                log::warn!("the library's seen cards weren't taken: {}", v.get("code").unwrap_or(&Value::Null));
+            }
+        })
+        .detach();
     }
 
     fn take_cards(&mut self, v: &Value, me: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -272,7 +355,11 @@ impl VzApp {
             );
         }
         let sent = overview_web::sent_text(&self.settings().overview_layout);
-        let Some(answer) = self.cloud_call("overview:save", json!({ "businessId": business, "layout": sent })) else { return };
+        let mut args = json!({ "businessId": business, "layout": sent });
+        if let Some(seen) = self.seen_to_send() {
+            args["seen"] = json!(seen);
+        }
+        let Some(answer) = self.cloud_call("overview:save", args) else { return };
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer.await.unwrap_or(Outcome::NoAnswer);
             let _ = this.update_in(cx, |app, window, cx| {

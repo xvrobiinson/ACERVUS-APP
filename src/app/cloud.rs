@@ -1000,7 +1000,8 @@ impl VzApp {
     fn swap_store(&mut self, store: Store, window: &mut Window, cx: &mut Context<Self>) {
         let look = self.settings().clone();
         self.store = store;
-        // Arranging belonged to the books that were open.
+        // Arranging belonged to the books that were open, Add a card too.
+        self.close_library(window, cx);
         self.overview_draft = None;
         self.customizing = false;
         self.history.clear();
@@ -1926,6 +1927,48 @@ mod tests {
 
     /// The made-up person `signed_in` signs in as.
     const ME: &str = "demo@example.com";
+
+    /// New in Add a card is per person and business: what the account has
+    /// seen counts here, another person's seen cards here don't, and
+    /// opening the library marks them seen as this person's.
+    #[gpui::test]
+    fn the_library_news_follow_the_person(cx: &mut gpui::TestAppContext) {
+        use crate::services::overview_layout::Block;
+        let dir = tempfile::tempdir().unwrap();
+        let (app, cx) = signed_in(cx, dir.path(), &["b1"], "b1");
+        cx.update(|window, cx| {
+            app.update(cx, |a, cx| {
+                a.update_settings(
+                    |s| {
+                        s.overview_seen = "due,late,week,coll,cash,top".into();
+                        s.seen_owner = "other@example.com".into();
+                    },
+                    window,
+                    cx,
+                );
+                // This person's role decides which new cards they may have.
+                let theirs = Block::NEW.iter().filter(|b| a.overview_blocks().contains(b)).count();
+                assert!(theirs >= 3);
+                assert_eq!(a.library_news(), theirs, "another person's seen cards don't count");
+                let row = serde_json::json!({ "layout": null, "seen": ["due", "notes"], "updatedAt": 1 });
+                a.take_overview("b1", &row, a.figure_picks, window, cx);
+                assert_eq!(a.seen_here(), ["due", "notes"]);
+                assert_eq!(a.settings().seen_owner, ME);
+                assert_eq!(a.library_news(), theirs - 1);
+                a.start_arranging(cx);
+                a.open_library(window, cx);
+                assert_eq!(a.library_news(), 0);
+                assert_eq!(a.seen_here()[..2], ["due", "notes"], "a newer app's name stays");
+                // An answer that hasn't got them yet doesn't take them back.
+                a.take_overview("b1", &row, a.figure_picks, window, cx);
+                assert_eq!(a.library_news(), 0);
+                assert!(a.library.is_some());
+            })
+        });
+        // Leaving the business ends arranging and closes Add a card.
+        removed(&app, cx, "b1");
+        app.update(cx, |a, _| assert!(a.library.is_none() && !a.customizing));
+    }
 
     /// The four figures are kept per business: a pick waits as this
     /// person's until the account takes it; otherwise the business's row

@@ -510,7 +510,6 @@
 "Hi {name}, a friendly reminder that your installment of {amount} on loan #{n} is due tomorrow, {date}.":["Bon dia {name}, nos ta kòrda bo ku bo kuota di {amount} di fiansa #{n} ta vense mañan, {date}.","Hoi {name}, een vriendelijke herinnering dat je termijn van {amount} voor lening #{n} morgen, {date}, vervalt."],
 "Hi {name}, loan #{n} has {amount} past due since {date}. Please get in touch with us to bring it up to date.":["Bon dia {name}, fiansa #{n} tin {amount} atrasá for di {date}. Por fabor tuma kontakto ku nos pa pone bo pago na dia.","Hoi {name}, lening #{n} heeft {amount} achterstallig sinds {date}. Neem alsjeblieft contact met ons op om dit bij te werken."],
 "Hi {name}, your installment of {amount} on loan #{n} is due today, {date}.":["Bon dia {name}, bo kuota di {amount} di fiansa #{n} ta vense awe, {date}.","Hoi {name}, je termijn van {amount} voor lening #{n} vervalt vandaag, {date}."],
-"Hidden from your Overview:":["Skondí for di bo Resumen:","Verborgen in je overzicht:"],
 "Hide":["Skonde","Verbergen"],
 "Hide archived ({archived_count})":["Skonde archivá ({archived_count})","Gearchiveerde verbergen ({archived_count})"],
 "Hide {label}":["Skonde {label}","{label} verbergen"],
@@ -2298,5 +2297,16 @@
 "{capital} capital · {interest} interest":["{capital} kapital · {interest} interes", "{capital} kapitaal · {interest} rente"],
 "{more} more payments due":["{more} otro pago pa kobra", "{more} betalingen meer te innen"],
 "{n} payments":["{n} pagonan", "{n} betalingen"],
-"{total} due in the next 7 days":["{total} pa kobra den e siguiente 7 dianan", "{total} te innen in de komende 7 dagen"]
+"{total} due in the next 7 days":["{total} pa kobra den e siguiente 7 dianan", "{total} te innen in de komende 7 dagen"],
+"Add a card":["Agregá un karchi", "Een kaart toevoegen"],
+"Back on your Overview, at the end":["Bek riba bo Resumen, na final", "Terug op je overzicht, aan het eind"],
+"Capital and interest you can lend":["Kapital i interes ku bo por fia", "Kapitaal en rente die je kunt uitlenen"],
+"Every card is on your Overview.":["Tur karchi ta riba bo Resumen.", "Alle kaarten staan op je overzicht."],
+"Hidden from your Overview":["Skondí for di bo Resumen", "Verborgen in je overzicht"],
+"How late: 1–30, 31–90 and over 90 days":["Kuantu atrasá: 1–30, 31–90 i mas di 90 dia", "Hoe laat: 1–30, 31–90 en meer dan 90 dagen"],
+"Payments in, against last month":["Pagonan drenta, kompará ku luna pasá", "Ontvangen betalingen, t.o.v. vorige maand"],
+"The five largest loans still owed":["E sinku fiansa mas grandi ku ainda ta debe", "De vijf grootste leningen die nog openstaan"],
+"What falls due each day this week":["Loke ta vense kada dia di e siman aki", "Wat er elke dag deze week vervalt"],
+"Who still pays today, and how much":["Ken ainda ta paga awe, i kuantu", "Wie vandaag nog betaalt, en hoeveel"],
+"Add {label} to your Overview":["Agregá {label} riba bo Resumen", "{label} aan je overzicht toevoegen"]
 }

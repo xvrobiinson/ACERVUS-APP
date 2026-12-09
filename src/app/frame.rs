@@ -153,6 +153,8 @@ impl VzApp {
             .children(self.render_profile_panel(window, cx))
             // The Team drawer over everything (V-2).
             .children(self.render_team_drawer(window, cx))
+            // "Add a card" while arranging (P2-6c).
+            .children(self.render_card_library(window, cx))
             .into_any_element()
     }
 
