@@ -135,7 +135,11 @@ impl RenderOnce for Segmented {
                 .text_color(if selected { p.text } else { p.muted })
                 .when(!selected, |d| d.hover(move |s| s.text_color(p.text)))
                 .child(label)
-                .on_click(move |e, w, cx| f(e, w, cx))
+                .on_click(move |e, w, cx| {
+                    // The pick only, not a card around it (`Opens`).
+                    cx.stop_propagation();
+                    f(e, w, cx)
+                })
         });
         h_flex()
             .relative()

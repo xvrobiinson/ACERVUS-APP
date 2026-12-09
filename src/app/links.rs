@@ -38,6 +38,10 @@ pub(crate) enum CardLink {
     Schedule(Option<usize>),
     /// Payments opened on To confirm.
     ToConfirm,
+    /// Loans on Needs attention, the late ones (the Overview's card).
+    LateLoans,
+    /// The Calendar's week with today picked.
+    CalendarToday,
 }
 
 /// Where each anchor was last drawn (window coordinates).
@@ -86,6 +90,13 @@ impl VzApp {
                     cx,
                 );
                 self.navigate(Route::Payments, window, cx);
+            }
+            CardLink::LateLoans => self.go_late_loans(window, cx),
+            CardLink::CalendarToday => {
+                self.calendar_view = CalendarView::Week;
+                self.calendar_anchor = None;
+                self.calendar_picked = Some(self.today);
+                self.navigate(Route::Calendar, window, cx);
             }
             CardLink::Calendar(view) => {
                 self.calendar_view = view;

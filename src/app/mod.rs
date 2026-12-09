@@ -1046,6 +1046,8 @@ impl VzApp {
     /// Opens the record behind a clicked table row. A click that ends a drag
     /// selecting text in the row is left alone so the text can be copied.
     pub fn open_row(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        // The row opens, not a card around it (`kit::Opens`).
+        cx.stop_propagation();
         if !gpui_kit::base::TextSelection::selected_text(window, cx).trim().is_empty() {
             return;
         }

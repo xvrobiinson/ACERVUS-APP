@@ -429,6 +429,21 @@ mod tests {
     use super::*;
     use Block::*;
 
+    /// A card a person may no longer see (their role changed) leaves the
+    /// page but keeps its place, size and hidden state; given back, it
+    /// returns where it was (P2-6).
+    #[test]
+    fn a_revoked_card_keeps_its_place() {
+        let mut l = OverviewLayout::default();
+        l.set_size(Block::Money, Size::L);
+        let all: Vec<Block> = Block::ALL.into_iter().filter(|b| *b != Block::Figures).collect();
+        let before = l.rows(&all);
+        let without: Vec<Block> = all.iter().copied().filter(|b| *b != Block::Money).collect();
+        assert!(l.rows(&without).iter().flatten().all(|b| *b != Block::Money));
+        assert_eq!(l.size_of(Block::Money), Size::L, "the layout itself is untouched");
+        assert_eq!(l.rows(&all), before);
+    }
+
     /// What an admin's Overview may show (`overview_blocks`), the figures aside.
     const ADMIN: [Block; 8] = [Growth, Today, Recent, Money, Reminders, Capital, Clients, Figures];
     /// A collector's.
