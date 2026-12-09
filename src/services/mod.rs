@@ -19,6 +19,7 @@ pub mod receipt_text;
 mod records;
 pub mod reports;
 pub mod settings;
+pub mod sticky_note;
 pub mod team;
 pub mod whatsapp;
 pub mod xlsx;

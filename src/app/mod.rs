@@ -30,6 +30,7 @@ mod profile;
 mod receipt_window;
 pub(crate) use profile::initials_of;
 mod search;
+mod sticky_note;
 pub(crate) mod support;
 mod team;
 mod tour;
@@ -231,6 +232,11 @@ pub struct VzApp {
     pub(crate) overview_draft: Option<crate::services::overview_layout::OverviewLayout>,
     /// "Add a card" is open over the arranging page (P2-6c).
     pub(crate) library: Option<crate::ui::screens::card_library::Library>,
+    /// The Sticky Notes card's typing box, once it has drawn (P2-7).
+    pub(crate) note: Option<sticky_note::NoteBox>,
+    /// Counts the notes kept here, so an account answer asked for before
+    /// one never replaces it (`app::sticky_note`).
+    pub(crate) note_keeps: u64,
     /// Counts the figures picked here, so an account answer asked for before
     /// a pick never undoes it (`app::overview_cards`).
     pub(crate) figure_picks: u64,
@@ -459,6 +465,8 @@ impl VzApp {
             customizing: false,
             overview_draft: None,
             library: None,
+            note: None,
+            note_keeps: 0,
             figure_picks: 0,
             account_open: false,
             account_focus: None,
@@ -489,6 +497,12 @@ impl VzApp {
             _subscriptions: subs,
         };
         app.apply_language(window, cx);
+        // A note still being typed is kept before the window goes.
+        let me = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = me.update(cx, |app, cx| app.keep_typed_note(false, window, cx));
+            true
+        });
         // Debug demo start (ACERVUS_START=demo): decided here, before any stored
         // sign-in is read; it never reaches resume_cloud.
         // Tests never use the sign-in saved on this PC: it is a real account.
@@ -640,6 +654,8 @@ impl VzApp {
                             app.start_arranging(cx);
                             app.open_library(window, cx);
                         }
+                        // The Sticky Notes card first, with a made-up note (P2-7).
+                        "notes" => app.show_note_demo(window, cx),
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
                         "account" => app.open_account(window, cx),
@@ -1075,6 +1091,7 @@ impl VzApp {
         self.settings_page = None;
         self.crew.drawer = None;
         if route != self.route {
+            self.note_route_change(self.route, route, window, cx);
             self.history.push(self.route);
             if self.history.len() > 50 {
                 self.history.remove(0);
@@ -1097,6 +1114,7 @@ impl VzApp {
             return;
         }
         if let Some(prev) = self.history.pop() {
+            self.note_route_change(self.route, prev, window, cx);
             self.route = prev;
             self.crew.drawer = None;
             self.focus.focus(window, cx);

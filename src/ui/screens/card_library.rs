@@ -35,6 +35,7 @@ fn about(b: Block) -> &'static str {
         Block::Collected => t("Payments in, against last month", "Pagos recibidos, frente al mes pasado"),
         Block::Cash => t("Capital and interest you can lend", "Capital e interés que puedes prestar"),
         Block::TopBalances => t("The five largest loans still owed", "Los cinco préstamos con más saldo"),
+        Block::Notes => t("A note only you can see, saved as you type", "Una nota que solo tú ves, guardada mientras escribes"),
         _ => t("Back on your Overview, at the end", "De vuelta en tu Resumen, al final"),
     }
 }
@@ -49,6 +50,7 @@ enum Sketch {
     Figure,
     Bands,
     Tiles,
+    Note,
 }
 
 fn sketch(b: Block) -> Sketch {
@@ -59,6 +61,7 @@ fn sketch(b: Block) -> Sketch {
         Block::Collected | Block::Cash | Block::Clients => Sketch::Figure,
         Block::Overdue => Sketch::Bands,
         Block::Figures | Block::Status => Sketch::Tiles,
+        Block::Notes => Sketch::Note,
         _ => Sketch::Rows,
     }
 }
@@ -101,6 +104,12 @@ fn preview(b: Block, p: &Palette) -> Div {
                 .child(bar(48., 4., line))
                 .child(bar(32., 4., p.faint)),
             Sketch::Figure => v_flex().gap(px(6.)).child(bar(24., 4., p.faint)).child(bar(52., 10., p.accent)).child(bar(36., 4., line)),
+            // Lines of writing, the caret at the end of the last.
+            Sketch::Note => v_flex()
+                .gap(px(6.))
+                .child(bar(56., 4., line))
+                .child(bar(50., 4., line))
+                .child(h_flex().gap(px(2.)).items_center().child(bar(30., 4., line)).child(bar(2., 10., p.accent))),
             Sketch::Bands => v_flex().gap(px(5.)).child(bar(58., 6., p.negative)).child(bar(38., 6., p.warning)).child(bar(20., 6., line)),
             Sketch::Tiles => h_flex().gap(px(4.)).children((0..3).map(|i| {
                 v_flex().gap(px(4.)).p(px(4.)).rounded(px(3.)).border_1().border_color(line).child(bar(12., 3., p.faint)).child(bar(

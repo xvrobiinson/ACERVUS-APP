@@ -1,11 +1,14 @@
 //! The Overview's six newer cards (Project 02 P2-6b; the web's item 10,
 //! `due-today-card.tsx`, `overdue-card.tsx`, `next-days-card.tsx`,
-//! `collected-card.tsx`, `cash-card.tsx`, `top-balances-card.tsx`). They
-//! start hidden and come from the library. Each opens its section
+//! `collected-card.tsx`, `cash-card.tsx`, `top-balances-card.tsx`) and
+//! Sticky Notes (P2-7, its note kept by `app::sticky_note`). They start
+//! hidden and come from the library. Each of the six opens its section
 //! (`overview_next::card_opens`); the loans listed open themselves. The sums
 //! are `services::more_cards`; nothing here works money out.
 
 use chrono::Datelike as _;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
@@ -210,5 +213,16 @@ impl VzApp {
             },
         ));
         frame(head, list, Some(foot(p, t("What it takes to pay each one off", "Lo que falta para saldar cada uno").to_string())))
+    }
+
+    /// Sticky Notes (P2-7): the person's own note, typed in the card (no
+    /// frame of its own), with the line under it once there is something to
+    /// say.
+    pub(super) fn notes_card(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let input = self.note_input(window, cx);
+        let label = t("Sticky Notes", "Notas adhesivas");
+        let head = card_head(p, title(p, label, None), None);
+        let body = div().px(px(12.)).child(Textarea::new(&input).large().appearance(false).aria_label(label));
+        frame(head, body, self.note_foot(cx).map(|w| foot(p, w)))
     }
 }

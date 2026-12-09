@@ -2308,5 +2308,11 @@
 "The five largest loans still owed":["E sinku fiansa mas grandi ku ainda ta debe", "De vijf grootste leningen die nog openstaan"],
 "What falls due each day this week":["Loke ta vense kada dia di e siman aki", "Wat er elke dag deze week vervalt"],
 "Who still pays today, and how much":["Ken ainda ta paga awe, i kuantu", "Wie vandaag nog betaalt, en hoeveel"],
-"Add {label} to your Overview":["Agregá {label} riba bo Resumen", "{label} aan je overzicht toevoegen"]
+"Add {label} to your Overview":["Agregá {label} riba bo Resumen", "{label} aan je overzicht toevoegen"],
+"Sticky Notes":["Nota pegá", "Plaknotities"],
+"Write a note for yourself. Only you can see it.":["Skirbi un nota pa bo mes. Ta bo so por mir'é.", "Schrijf een notitie voor jezelf. Alleen jij kunt hem zien."],
+"This note couldn't be saved on this PC.":["No por a warda e nota akí riba e PC akí.", "Deze notitie kon niet op deze pc worden opgeslagen."],
+"{left} characters left":["Ta resta {left} karakter", "Nog {left} tekens"],
+"Saved on this PC":["Wardá riba e PC akí", "Opgeslagen op deze pc"],
+"A note only you can see, saved as you type":["Un nota ku ta bo so ta mira, wardá miéntras bo ta skirbi", "Een notitie die alleen jij ziet, bewaard terwijl je typt"]
 }
