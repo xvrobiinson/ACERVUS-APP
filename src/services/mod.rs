@@ -8,6 +8,7 @@ pub mod hero_layout;
 mod lending;
 pub mod list_filters;
 pub mod loan_refs;
+pub mod more_cards;
 pub(crate) mod numbering;
 pub mod overview_layout;
 pub mod overview_web;

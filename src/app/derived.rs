@@ -6,10 +6,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use std::collections::BTreeMap;
+
 use chrono::NaiveDate;
 
 use super::{SyncStatus, VzApp};
 use crate::domain::portfolio::{HistoryPoint, Summary};
+use crate::services::calendar::CalendarDay;
 use crate::services::settings::ChartRange;
 
 #[derive(Default)]
@@ -25,10 +28,17 @@ pub(crate) struct Derived {
     late: RefCell<Option<Rc<Vec<LateLoan>>>>,
     week: RefCell<Option<Rc<Vec<DueSoon>>>>,
     next_due: RefCell<Option<Option<(NaiveDate, i64, crate::domain::money::Cents)>>>,
+    /// The Calendar's next seven days, today first (Due today, Next 7 days).
+    seven: RefCell<Option<Rc<BTreeMap<NaiveDate, CalendarDay>>>>,
+    /// The largest balances to pay off (Top balances), up to ten.
+    top: RefCell<Option<Rc<Vec<Owed>>>>,
 }
 
 /// What falls due soon: (day, amount, client).
 pub(crate) type DueSoon = (NaiveDate, crate::domain::money::Cents, i64);
+
+/// A loan still owed: (loan, client, what pays it off).
+pub(crate) type Owed = (i64, i64, crate::domain::money::Cents);
 
 /// A late loan: (loan, client, overdue amount, days overdue).
 pub(crate) type LateLoan = (i64, i64, crate::domain::money::Cents, i64);
@@ -45,6 +55,8 @@ impl VzApp {
             d.late.borrow_mut().take();
             d.week.borrow_mut().take();
             d.next_due.borrow_mut().take();
+            d.seven.borrow_mut().take();
+            d.top.borrow_mut().take();
         }
         d
     }
@@ -96,6 +108,28 @@ impl VzApp {
                 week.sort();
                 Rc::new(week)
             })
+            .clone()
+    }
+
+    /// The Calendar's days from today to six days on.
+    pub(crate) fn next_seven_days(&self) -> Rc<BTreeMap<NaiveDate, CalendarDay>> {
+        let d = self.derived_fresh();
+        d.seven
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let today = self.today;
+                Rc::new(crate::services::calendar::days(&self.snap, today, today + chrono::Days::new(6), today))
+            })
+            .clone()
+    }
+
+    /// The active loans with the most still to pay them off, up to ten:
+    /// (loan, client, payoff).
+    pub(crate) fn top_balances(&self) -> Rc<Vec<Owed>> {
+        let d = self.derived_fresh();
+        d.top
+            .borrow_mut()
+            .get_or_insert_with(|| Rc::new(crate::services::more_cards::top_balances(&self.snap.book, self.today, 10)))
             .clone()
     }
 

@@ -12,6 +12,7 @@ use super::Snapshot;
 use crate::domain::installments::InstallmentStatus;
 use crate::domain::ledger::{ContractStatus, PeriodState, period_states};
 use crate::domain::money::Cents;
+use crate::i18n::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DueState {
@@ -58,6 +59,19 @@ impl CalendarDay {
             self.paid.iter().map(|p| p.amount).sum(),
         )
     }
+}
+
+/// A weekday's full name ("Monday", "lunes").
+pub fn weekday_name(d: chrono::Weekday) -> &'static str {
+    [
+        t("Monday", "lunes"),
+        t("Tuesday", "martes"),
+        t("Wednesday", "miércoles"),
+        t("Thursday", "jueves"),
+        t("Friday", "viernes"),
+        t("Saturday", "sábado"),
+        t("Sunday", "domingo"),
+    ][d.num_days_from_monday() as usize]
 }
 
 /// Each day from \`from\` to \`to\` (inclusive) with something on it.

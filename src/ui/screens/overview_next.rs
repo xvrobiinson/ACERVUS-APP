@@ -180,6 +180,12 @@ impl VzApp {
                     Block::Reminders => self.reminders_list(p, cx),
                     Block::Mine => self.mine_card(p, cx),
                     Block::Status => self.status_card(p, cx),
+                    Block::DueToday => self.due_today_card(p, layout.size_of(*b), cx),
+                    Block::Overdue => self.overdue_card(p),
+                    Block::NextDays => self.next_days_card(p),
+                    Block::Collected => self.collected_card(p),
+                    Block::Cash => self.cash_card(p),
+                    Block::TopBalances => self.top_balances_card(p, layout.size_of(*b), cx),
                     Block::Figures => continue,
                 };
                 // Arranging comes before the card's own links and buttons.
@@ -813,6 +819,61 @@ impl VzApp {
 
     // ----- Needs attention today ---------------------------------------
 
+    /// A loan on an Overview card (Needs attention today, Due today, Top
+    /// balances): the client, a line under the name, the amount and a
+    /// chevron; it opens the loan.
+    pub(super) fn loan_row(
+        &self,
+        p: &Palette,
+        id: impl Into<ElementId>,
+        loan: i64,
+        sub: impl IntoElement,
+        amount: crate::domain::money::Cents,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let client = self.snap.loan(loan).map_or(0, |l| l.client_id);
+        let name = self.snap.client_name(client).to_string();
+        h_flex()
+            .id(id.into())
+            .gap(px(12.))
+            .pl(px(12.))
+            .pr(px(10.))
+            .py(px(8.))
+            .rounded(px(16.))
+            .cursor_pointer()
+            .bg(p.raised)
+            .hover(|s| s.bg(p.hover))
+            .child(avatar(p, &name, client, 34.))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().typeset(text::BODY_STRONG).text_color(p.text).child(name))
+                    .child(div().typeset(text::CAPTION).text_color(p.muted).child(sub)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .typeset(text::BODY_STRONG)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_features(tabular())
+                    .text_color(p.text)
+                    .child(sel(self.settings().money().format(amount))),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .size(px(30.))
+                    .justify_center()
+                    .rounded_full()
+                    .bg(p.surface)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(web_icon("chevron", p.text, 14.)),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(loan), w, cx)))
+    }
+
     fn attention_card(&self, p: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let money = self.settings().money();
         // Oldest first.
@@ -843,56 +904,11 @@ impl VzApp {
                 .child(tour_mark("today", &self.tour_targets))
                 .into_any_element();
         }
-        let rows = late.iter().take(LATE_SHOWN).map(|&(loan, client, amount, days)| {
-            let name = self.snap.client_name(client).to_string();
+        let rows = late.iter().take(LATE_SHOWN).map(|&(loan, _, amount, days)| {
             let when =
                 if days == 1 { t("1 day late", "1 día de atraso").to_string() } else { tr!("{days} days late", "{days} días de atraso") };
-            h_flex()
-                .id(("ov-attn", loan as u64))
-                .gap(px(12.))
-                .pl(px(12.))
-                .pr(px(10.))
-                .py(px(8.))
-                .rounded(px(16.))
-                .cursor_pointer()
-                .bg(p.raised)
-                .hover(|s| s.bg(p.hover))
-                .child(avatar(p, &name, client, 34.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(name))
-                        .child(
-                            h_flex()
-                                .gap(px(6.))
-                                .text_size(px(12.))
-                                .text_color(p.muted)
-                                .child(div().size(px(6.)).rounded_full().bg(p.negative))
-                                .child(when),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .font_features(tabular())
-                        .text_color(p.text)
-                        .child(sel(money.format(amount))),
-                )
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .size(px(30.))
-                        .justify_center()
-                        .rounded_full()
-                        .bg(p.surface)
-                        .border_1()
-                        .border_color(p.border)
-                        .child(web_icon("chevron", p.text, 14.)),
-                )
-                .on_click(cx.listener(move |this, _, w, cx| this.open_row(Route::Loan(loan), w, cx)))
+            let sub = h_flex().gap(px(6.)).child(div().size(px(6.)).rounded_full().bg(p.negative)).child(when);
+            self.loan_row(p, ("ov-attn", loan as u64), loan, sub, amount, cx)
         });
         let more = n.saturating_sub(LATE_SHOWN);
         let total = money.format(behind);
@@ -1194,12 +1210,12 @@ impl VzApp {
 
 /// A card's head row: the title on the left, an action on the right
 /// (clean.css `.card-head`: 16 20 6).
-fn card_head(_p: &Palette, title: impl IntoElement, action: Option<AnyElement>) -> Div {
+pub(super) fn card_head(_p: &Palette, title: impl IntoElement, action: Option<AnyElement>) -> Div {
     h_flex().items_center().gap(px(10.)).pt(px(16.)).px(px(20.)).pb(px(10.)).child(title).child(div().flex_1()).children(action)
 }
 
 /// A count as a chip; red when it is about late loans.
-fn chip(p: &Palette, n: usize, late: bool) -> Div {
+pub(super) fn chip(p: &Palette, n: usize, late: bool) -> Div {
     h_flex()
         .flex_none()
         .h(px(22.))
@@ -1224,7 +1240,12 @@ pub(crate) fn card_opens(b: Block) -> Option<CardLink> {
         Block::Growth => CardLink::Route(Route::Analytics),
         Block::Money | Block::Capital => CardLink::Route(Route::Money),
         Block::Clients => CardLink::Route(Route::Clients),
-        Block::Reminders => CardLink::CalendarToday,
+        Block::Reminders | Block::DueToday => CardLink::CalendarToday,
+        Block::Overdue => CardLink::LateLoans,
+        Block::NextDays => CardLink::Calendar(crate::ui::screens::calendar::CalendarView::Week),
+        Block::Collected => CardLink::Payments(Period::Month),
+        Block::Cash => CardLink::Route(Route::Money),
+        Block::TopBalances => CardLink::Loans(crate::app::LoanFilter::Open),
         Block::Figures | Block::Attention | Block::Status => return None,
     })
 }
@@ -1272,7 +1293,7 @@ fn month_name(m0: u32) -> &'static str {
     ][m0 as usize % 12]
 }
 
-fn weekday_short(d: chrono::Weekday) -> &'static str {
+pub(super) fn weekday_short(d: chrono::Weekday) -> &'static str {
     [t("Mon", "lun"), t("Tue", "mar"), t("Wed", "mié"), t("Thu", "jue"), t("Fri", "vie"), t("Sat", "sáb"), t("Sun", "dom")]
         [d.num_days_from_monday() as usize]
 }
@@ -1296,5 +1317,9 @@ mod tests {
         assert_eq!(card_opens(Block::Today), Some(CardLink::LateLoans));
         assert_eq!(card_opens(Block::Growth), Some(CardLink::Route(Route::Analytics)));
         assert_eq!(card_opens(Block::Reminders), Some(CardLink::CalendarToday));
+        assert_eq!(card_opens(Block::DueToday), Some(CardLink::CalendarToday));
+        assert_eq!(card_opens(Block::Overdue), Some(CardLink::LateLoans));
+        assert_eq!(card_opens(Block::Collected), Some(CardLink::Payments(Period::Month)));
+        assert_eq!(card_opens(Block::TopBalances), Some(CardLink::Loans(crate::app::LoanFilter::Open)));
     }
 }

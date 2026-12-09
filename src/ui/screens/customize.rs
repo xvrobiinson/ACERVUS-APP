@@ -48,29 +48,37 @@ impl Render for DragGhost {
     }
 }
 
+/// The blocks a role's Overview can show (none: books kept only on this PC,
+/// everything but a collector's own payments).
+fn blocks_for(role: Option<crate::sync::wire::Role>) -> Vec<Block> {
+    let can = |need: Need| role.is_none_or(|r| r.allows(need));
+    let (manage, record) = (can(Need::Books), can(Need::PaymentsRecord));
+    Block::ALL
+        .into_iter()
+        .filter(|b| match b {
+            // The native redesign follows the web's blocks (WD-2):
+            // Loans and capital and Clients instead of Loans by status
+            // and Late and due soon.
+            Block::Capital => manage,
+            Block::Clients => true,
+            Block::Status | Block::Attention => false,
+            Block::Growth | Block::Money => manage,
+            // Sending needs the client's details: admins and collectors.
+            Block::Reminders => record,
+            // A collector's own collected payments (the web shows it to them only).
+            Block::Mine => role == Some(crate::sync::wire::Role::Collector),
+            // The office's totals are not a collector's (the web's `allowedBlocks`).
+            Block::Collected | Block::Cash | Block::TopBalances => manage,
+            _ => true,
+        })
+        .collect()
+}
+
 impl VzApp {
     /// The blocks this person's Overview can show (the business's totals
     /// are for admins).
     pub(crate) fn overview_blocks(&self) -> Vec<Block> {
-        let manage = self.can(Need::Books);
-        let record = self.can(Need::PaymentsRecord);
-        Block::ALL
-            .into_iter()
-            .filter(|b| match b {
-                // The native redesign follows the web's blocks (WD-2):
-                // Loans and capital and Clients instead of Loans by status
-                // and Late and due soon.
-                Block::Capital => manage,
-                Block::Clients => true,
-                Block::Status | Block::Attention => false,
-                Block::Growth | Block::Money => manage,
-                // Sending needs the client's details: admins and collectors.
-                Block::Reminders => record,
-                // A collector's own collected payments (the web shows it to them only).
-                Block::Mine => self.role() == Some(crate::sync::wire::Role::Collector),
-                _ => true,
-            })
-            .collect()
+        blocks_for(self.role())
     }
 
     /// The layout the Overview shows: the draft while arranging.
@@ -355,6 +363,21 @@ mod tests {
 
     use crate::services::Store;
     use crate::services::overview_layout::{Block, OverviewLayout};
+
+    /// Who may have which card (the web's `allowedBlocks`): the six newer
+    /// cards' first three are everyone's, the office's three need the books.
+    #[test]
+    fn the_office_cards_need_the_books() {
+        use crate::sync::wire::Role;
+        let office = [Block::Collected, Block::Cash, Block::TopBalances];
+        let everyone = [Block::DueToday, Block::Overdue, Block::NextDays];
+        for role in [None, Some(Role::Owner), Some(Role::Admin), Some(Role::Manager), Some(Role::Accountant), Some(Role::Collector)] {
+            let shown = super::blocks_for(role);
+            assert!(everyone.iter().all(|b| shown.contains(b)), "{role:?}");
+            assert_eq!(office.iter().all(|b| shown.contains(b)), role != Some(Role::Collector), "{role:?}");
+            assert_eq!(shown.contains(&Block::Mine), role == Some(Role::Collector), "{role:?}");
+        }
+    }
 
     fn saved(a: &crate::app::VzApp) -> OverviewLayout {
         a.store.snapshot().unwrap().settings.overview_layout

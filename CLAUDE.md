@@ -187,6 +187,22 @@ None starts a money action. A card a role may no longer see leaves the page
 and keeps its place. Anything new that takes a click inside an Overview card
 stops it (`cx.stop_propagation()`, or use a kit control), else the card
 opens too.
+The six newer cards (P2-6b, the web's item 10; `Block::NEW`, drawn in
+`ui/screens/more_cards.rs`, the sums in `services::more_cards`, which only
+add up what the Calendar, the late loans, each loan's payoff and the
+payments hold): Due today (S keeps the total, M lists four, L ten; opens the
+Calendar on today), Overdue loans (behind in all, then 1–30, 31–90 and over
+90 days; the late loans), Next 7 days (a bar a day, today's in the accent,
+the total and the busiest day; the Calendar's week) for everyone; Collected
+this month (against the same days of last month; Payments, this month), Cash
+on hand (the two accounts; Money) and Top balances (the active loans with
+the most to pay off, five at M, ten at L; open loans) for those who see the
+books. They are hidden until added (the default, and a saved layout that
+never named them: `unseen_hidden`, the web's `parseLayout`). Their web
+names are due, late, week, coll, cash, top; the older line (`key`) leaves
+them out (an older build has none). Who may have which card is
+`blocks_for(role)` in `customize.rs`. Loan rows on the Overview's cards are
+`loan_row`.
 
 Drawers (Visual Evolution P1-6, 2026-12-07, the owner's picks 1A–5A): the
 profile panel (the web's item 9, `render_profile_panel` in `app/account.rs`;
