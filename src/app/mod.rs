@@ -276,8 +276,6 @@ pub struct VzApp {
     pub(crate) palette_sync: prefs::PaletteSync,
     /// The Midnight note, decided on the Overview's first view (None until then).
     pub(crate) midnight_note_due: Option<bool>,
-    /// The business switcher under the sidebar's business name is open.
-    pub(crate) brand_open: bool,
     /// Debug start screens only: the "+" button starts open.
     pub(crate) add_open_at_start: bool,
     /// Debug start screens only: Payments opens on To confirm.
@@ -487,7 +485,6 @@ impl VzApp {
             prefs_known: false,
             palette_sync: Default::default(),
             midnight_note_due: None,
-            brand_open: false,
             add_open_at_start: false,
             show_confirm_tab: false,
             toasts: Default::default(),
@@ -659,7 +656,6 @@ impl VzApp {
                         "reports" => app.open_reports(window, cx),
                         // The account menu, and the "+" button's stack, open.
                         "account" => app.open_account(window, cx),
-                        "brand" => app.brand_open = true,
                         "add" => app.add_open_at_start = true,
                         // The business welcome: no business yet with one invitation,
                         // or several businesses to choose from.
@@ -1262,8 +1258,11 @@ impl VzApp {
             self.notify_error(msg, window, cx);
             return;
         }
+        // Painted from the new settings: `apply_theme` reads the snapshot,
+        // which holds the old ones until `reload` (it painted the choice
+        // before, so a pick showed the previous theme).
         if s.theme != old.theme || s.color_theme != old.color_theme {
-            self.apply_theme(cx);
+            theme::apply(s.theme, s.color_theme, cx);
         }
         self.reload(cx);
         if s.language != old.language {

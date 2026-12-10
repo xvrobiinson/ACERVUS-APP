@@ -103,7 +103,13 @@ impl VzApp {
         let overview = self.route == Route::Overview;
         let tools = (!overview).then(|| {
             let h = palette(cx).hero();
-            h_flex().absolute().top(px(PAGE_TOP)).right(px(pad)).gap(px(8.)).children(self.head_tools(h, window, cx)).into_any_element()
+            h_flex()
+                .absolute()
+                .top(px(PAGE_TOP))
+                .right(px(pad))
+                .gap(px(8.))
+                .children(self.head_tools(h, None, window, cx))
+                .into_any_element()
         });
         let sync = self.sync_banner(cx);
         let covering = self.motion.covering;
@@ -226,11 +232,18 @@ impl VzApp {
     }
 
     /// Search, Team and the bell: round buttons (on the Overview's header
-    /// card, and above every other screen), in `h`'s colours.
-    pub(crate) fn head_tools(&mut self, h: crate::ui::theme::HeroColors, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut tools = vec![self.hero_search(h, window, cx)];
-        tools.extend(self.team_button(h, window, cx));
-        tools.extend(self.bell_button(h, cx));
+    /// card, and above every other screen), in `h`'s colours; `size` sets
+    /// all three (the welcome card's 32), else each keeps its own.
+    pub(crate) fn head_tools(
+        &mut self,
+        h: crate::ui::theme::HeroColors,
+        size: Option<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut tools = vec![self.hero_search(h, size, window, cx)];
+        tools.extend(self.team_button(h, size, window, cx));
+        tools.extend(self.bell_button(h, size, cx));
         tools
     }
 

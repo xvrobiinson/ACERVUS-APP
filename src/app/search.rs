@@ -254,12 +254,19 @@ impl VzApp {
     }
 
     /// The button, or the open box with its results under it.
-    pub(crate) fn hero_search(&mut self, h: crate::ui::theme::HeroColors, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn hero_search(
+        &mut self,
+        h: crate::ui::theme::HeroColors,
+        size: Option<f32>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if !self.search_open {
+            let face = size.unwrap_or(40.);
             return div()
                 .id("hero-search")
                 .flex_none()
-                .size(px(40.))
+                .size(px(face))
                 .rounded_full()
                 .bg(h.glass)
                 .border_1()
@@ -270,10 +277,10 @@ impl VzApp {
                 .cursor_pointer()
                 .hover(|d| d.bg(h.glass_hover))
                 .relative()
-                .child(icon(IconName::Search, h.ink, 17.))
-                // A 44px area to click around the 40px circle (P1-7, 6A).
+                .child(icon(IconName::Search, h.ink, if size.is_some() { 15. } else { 17. }))
+                // A 44px area to click around the circle (P1-7, 6A).
                 .child(
-                    crate::ui::kit::interact::reach("hero-search-reach", 40., 40.)
+                    crate::ui::kit::interact::reach("hero-search-reach", face, face)
                         .cursor_pointer()
                         .tooltip(|w, cx| {
                             Tooltip::new(t("Search clients & loans  Ctrl+F", "Buscar clientes y préstamos  Ctrl+F")).build(w, cx)

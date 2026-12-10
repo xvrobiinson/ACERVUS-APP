@@ -33,6 +33,8 @@ use crate::ui::web_icon::web_icon;
 const DWELL_MS: f32 = 4500.;
 /// Each fade, out then in (overview.css `.ov-status-item`).
 const FADE_MS: f32 = 300.;
+/// Search, Team and the bell on the welcome card (the web's slim card).
+const CARD_TOOL: f32 = 32.;
 /// Late loans and payments the cards list.
 const LATE_SHOWN: usize = 4;
 const FEED_SHOWN: usize = 6;
@@ -44,7 +46,6 @@ struct Status {
     /// `Some(true)` good (green icon), `Some(false)` critical (red).
     tone: Option<bool>,
     title: String,
-    sub: Option<String>,
 }
 
 impl VzApp {
@@ -420,21 +421,21 @@ impl VzApp {
         // Light, or colored in the theme's deep colour (Settings › Appearance).
         let wc = p.welcome_card(self.settings().welcome_colored);
         let s = self.summary_now();
-        let (title, switchable, menu) = self.brand_switcher(cx);
+        let title = SharedString::from(self.business_name());
         let letters: String = title.split_whitespace().take(2).filter_map(|w| w.chars().next()).flat_map(char::to_uppercase).collect();
         let seal = match &self.logo {
             Some(logo) => div()
-                .size(px(68.))
-                .rounded(px(20.))
+                .size(px(52.))
+                .rounded(px(15.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(linear_gradient(160., linear_color_stop(hc.logo_from, 0.), linear_color_stop(hc.logo_to, 1.)))
                 .shadow(elevation(&p, Elevation::Raised))
-                .child(img(logo.clone()).size(px(44.)).object_fit(ObjectFit::Contain)),
+                .child(img(logo.clone()).size(px(34.)).object_fit(ObjectFit::Contain)),
             None => div()
-                .size(px(68.))
-                .rounded(px(20.))
+                .size(px(52.))
+                .rounded(px(15.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -445,56 +446,32 @@ impl VzApp {
                     }
                     None => d.bg(linear_gradient(160., linear_color_stop(hc.seal_from, 0.), linear_color_stop(hc.seal_to, 1.))),
                 })
-                .text_size(px(22.))
+                .text_size(px(17.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hc.seal_ink)
                 .child(letters),
         };
-        // The switch: a small round button centered under the seal.
-        let tint = wc.text;
-        let switch = switchable.then(|| {
-            div()
-                .relative()
-                .child(
-                    h_flex()
-                        .id("ov-biz-switch")
-                        .size(px(28.))
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(tint.opacity(if self.brand_open { 0.18 } else { 0.10 }))
-                        .hover(move |s| s.bg(tint.opacity(0.18)))
-                        .child(web_icon("swap", wc.text.opacity(0.7), 14.))
-                        .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(t("Switch business", "Cambiar de negocio")).build(w, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.brand_open = !this.brand_open;
-                            cx.notify();
-                        })),
-                )
-                .children(menu)
-        });
-        let seal_col = v_flex().flex_none().items_center().gap(px(6.)).child(seal).children(switch);
+        // The logo alone: the business switcher is in the profile panel, as
+        // on the web (owner R5).
+        let seal_col = div().flex_none().child(seal);
 
         let (name, _) = self.who();
         let first = name.split_whitespace().next().unwrap_or_default().to_string();
-        let hello = h_flex()
-            .items_end()
-            .mb(px(4.))
-            .text_size(px(15.))
-            .line_height(px(20.))
-            .text_color(wc.muted)
-            .child(crate::app::greeting())
-            .when(!first.is_empty(), |d| {
-                d.child(", ").child(div().font_family(font::SERIF).italic().text_size(px(17.)).text_color(wc.name).child(first.clone()))
-            });
+        // The web's slim card on computers (overview.css, `min-width: 900px`).
+        let hello =
+            h_flex().items_end().text_size(px(13.)).line_height(px(18.)).text_color(wc.muted).child(crate::app::greeting()).when(
+                !first.is_empty(),
+                |d| {
+                    d.child(", ")
+                        .child(div().font_family(font::SERIF).italic().text_size(px(14.5)).text_color(wc.name).child(first.clone()))
+                },
+            );
         let late = s.overdue_loans;
         let sub = h_flex()
             .flex_wrap()
             .gap(px(4.))
-            .text_size(px(13.5))
-            .line_height(px(19.))
+            .text_size(px(12.5))
+            .line_height(px(17.))
             .text_color(wc.muted)
             .map(|d| {
                 if late > 0 {
@@ -517,10 +494,10 @@ impl VzApp {
             .child(hello)
             .child(
                 div()
-                    .mb(px(8.))
+                    .mb(px(2.))
                     .font_family(font::DISPLAY)
-                    .text_size(px(34.))
-                    .line_height(px(37.))
+                    .text_size(px(24.))
+                    .line_height(px(27.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(wc.text)
                     .child(sel(title)),
@@ -528,16 +505,20 @@ impl VzApp {
             .child(sub);
         let on_card =
             crate::ui::theme::HeroColors { ink: wc.text, glass: wc.tool, glass_edge: wc.tool_ring, glass_hover: wc.tool_hover, ..p.hero() };
-        let tools =
-            h_flex().relative().gap(px(8.)).children(self.head_tools(on_card, window, cx)).child(tour_mark("right", &self.tour_targets));
+        // 12 apart: each 32 circle's 44 area to click meets the next one's.
+        let tools = h_flex()
+            .relative()
+            .gap(px(12.))
+            .children(self.head_tools(on_card, Some(CARD_TOOL), window, cx))
+            .child(tour_mark("right", &self.tour_targets));
         let status = self.status_rotator(&wc, window, cx);
-        let right = v_flex().flex_none().items_end().justify_between().gap(px(12.)).child(tools).child(status);
+        let right = v_flex().flex_none().h_full().items_end().justify_between().gap(px(2.)).child(tools).child(status);
 
         // Flat, the page's surface, like the web's `.ov-head.light`.
         div()
             .relative()
             .h_full()
-            .rounded(px(24.))
+            .rounded(px(20.))
             .overflow_hidden()
             .bg(linear_gradient(120., linear_color_stop(wc.ground.0, 0.), linear_color_stop(wc.ground.1, 1.)))
             .shadow(elevation(&p, Elevation::Raised))
@@ -546,10 +527,10 @@ impl VzApp {
                     .relative()
                     .h_full()
                     .items_center()
-                    .gap(px(22.))
-                    .pl(px(26.))
-                    .pr(px(20.))
-                    .py(px(20.))
+                    .gap(px(16.))
+                    .pl(px(18.))
+                    .pr(px(16.))
+                    .py(px(14.))
                     .child(seal_col)
                     .child(text_col)
                     .child(right),
@@ -557,12 +538,13 @@ impl VzApp {
             .into_any_element()
     }
 
-    /// Open loans, what falls due this week and the sync, one at a time
-    /// (all three, still, under less motion).
+    /// Open loans, what falls due this week and the sync, one line at a
+    /// time (the first, still, under less motion), as the web's slim card:
+    /// no line under it, no page dots.
     fn status_rotator(&self, wc: &WelcomeCard, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let items = self.status_items();
-        let (muted, text_c, neg, neg_tint, neg_ring, tool, ring, ok) =
-            (wc.muted, wc.text, wc.crit_ink, wc.crit_fill, wc.crit_ring, wc.tool, wc.tool_ring, wc.ok);
+        let (text_c, neg, neg_tint, neg_ring, tool, ring, ok) =
+            (wc.text, wc.crit_ink, wc.crit_fill, wc.crit_ring, wc.tool, wc.tool_ring, wc.ok);
         let item = move |it: &Status| {
             let (fill, ink, edge) = match it.tone {
                 Some(false) => (neg_tint, neg, neg_ring),
@@ -574,30 +556,26 @@ impl VzApp {
                 .child(
                     h_flex()
                         .flex_none()
-                        .size(px(40.))
+                        .size(px(28.))
                         .justify_center()
                         .rounded_full()
                         .bg(fill)
                         .when_some(edge, |d, e| d.border_1().border_color(e))
-                        .child(web_icon(it.icon, ink, 18.)),
+                        .child(web_icon(it.icon, ink, 14.)),
                 )
                 .child(
-                    v_flex()
-                        .gap(px(2.))
+                    div()
                         .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .font_features(tabular())
-                                .text_color(if it.tone == Some(false) { neg } else { text_c })
-                                .child(it.title.clone()),
-                        )
-                        .children(it.sub.clone().map(|s| div().text_size(px(12.)).font_features(tabular()).text_color(muted).child(s))),
+                        .whitespace_nowrap()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_features(tabular())
+                        .text_color(if it.tone == Some(false) { neg } else { text_c })
+                        .child(it.title.clone()),
                 )
         };
         if cx.reduce_motion() || items.len() < 2 {
-            return v_flex().gap(px(10.)).children(items.iter().map(item)).into_any_element();
+            return div().children(items.first().map(item)).into_any_element();
         }
         let n = items.len();
         let total = Duration::from_millis((DWELL_MS * n as f32) as u64);
@@ -607,26 +585,13 @@ impl VzApp {
                 let i = at as usize;
                 let ms = (at - i as f32) * DWELL_MS;
                 let alpha = (ms / FADE_MS).min((DWELL_MS - ms) / FADE_MS).clamp(0., 1.);
-                // The page dots: short bars, the current one longer and filling.
-                let dots = h_flex().gap(px(6.)).pl(px(52.)).children((0..n).map(|k| {
-                    let on = k == i;
-                    div()
-                        .w(px(if on { 26. } else { 14. }))
-                        .h(px(4.))
-                        .rounded(px(2.))
-                        .bg(text_c.opacity(0.18))
-                        .when(on, |d| d.child(div().h_full().w(relative(ms / DWELL_MS)).rounded(px(2.)).bg(text_c.opacity(0.75))))
-                }));
-                d.flex().flex_col().gap(px(10.)).child(item(&items[i]).opacity(alpha)).child(dots)
+                d.child(item(&items[i]).opacity(alpha))
             })
             .into_any_element()
     }
 
     fn status_items(&self) -> Vec<Status> {
-        let s = self.summary_now();
-        let money = self.settings().money();
-        let admin = self.can(Need::Books);
-        let n = s.active_loans;
+        let n = self.summary_now().active_loans;
         let mut out = vec![Status {
             icon: "loans",
             tone: None,
@@ -635,17 +600,10 @@ impl VzApp {
             } else {
                 tr!("{n} open loans", "{n} préstamos abiertos")
             },
-            sub: admin.then(|| {
-                let lent = money.format(s.outstanding_principal);
-                tr!("{lent} lent out", "{lent} prestado")
-            }),
         }];
-        // What falls due this week, soonest first.
-        let week = self.due_this_week();
-        if let Some((_, _, who)) = week.first() {
-            let k = week.len();
-            let sum = money.format(week.iter().map(|w| w.1).sum());
-            let name = self.snap.client_name(*who).to_string();
+        // What falls due this week.
+        let k = self.due_this_week().len();
+        if k > 0 {
             out.push(Status {
                 icon: "calendar",
                 tone: None,
@@ -654,10 +612,9 @@ impl VzApp {
                 } else {
                     tr!("{k} installments due this week", "{k} cuotas vencen esta semana")
                 },
-                sub: Some(format!("{sum} · {name}")),
             });
         }
-        let (sev, reasons) = self.app_status();
+        let (sev, _) = self.app_status();
         out.push(Status {
             icon: match sev {
                 3 => "alert",
@@ -670,7 +627,6 @@ impl VzApp {
                 _ => None,
             },
             title: self.headline(sev).to_string(),
-            sub: reasons.first().map(|r| r.text.clone()),
         });
         out
     }
@@ -692,16 +648,16 @@ impl VzApp {
             let offset = offset.clone();
             h_flex()
                 .id(id)
-                .size(px(32.))
+                .size(px(26.))
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
                 .bg(p.raised)
                 .hover(|s| s.bg(p.hover))
                 .relative()
-                .child(web_icon(glyph, p.text, 15.))
-                // A 44px area to click around the 32px circle (P1-7, 6A).
-                .child(reach(SharedString::from(format!("{id}-reach")), 32., 32.).cursor_pointer().on_click(cx.listener(
+                .child(web_icon(glyph, p.text, 13.))
+                // A 44px area to click around the 26px circle (P1-7, 6A).
+                .child(reach(SharedString::from(format!("{id}-reach")), 26., 26.).cursor_pointer().on_click(cx.listener(
                     move |_, _, _, cx| {
                         offset.update(cx, |o, cx| {
                             *o += step;
@@ -716,15 +672,15 @@ impl VzApp {
                 div()
                     .whitespace_nowrap()
                     .font_family(font::DISPLAY)
-                    .text_size(px(24.))
-                    .line_height(px(30.))
+                    .text_size(px(15.))
+                    .line_height(px(20.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text)
                     .child(title),
             )
             .child(div().flex_1())
-            // 12 apart, so their areas to click meet without overlapping.
-            .child(h_flex().gap(px(12.)).child(nav("ov-week-prev", "left", -1, cx)).child(nav("ov-week-next", "right", 1, cx)));
+            // 18 apart, so their areas to click meet without overlapping.
+            .child(h_flex().gap(px(18.)).child(nav("ov-week-prev", "left", -1, cx)).child(nav("ov-week-next", "right", 1, cx)));
         let (on_fill, on_num, on_day, on_dot) = p.week_today();
         let cells = days.iter().map(|d| {
             let on = *d == today;
@@ -732,10 +688,10 @@ impl VzApp {
                 .relative()
                 .flex_1()
                 .items_center()
-                .gap(px(6.))
-                .pt(px(8.))
-                .pb(px(12.))
-                .rounded(px(14.))
+                .gap(px(2.))
+                .pt(px(4.))
+                .pb(px(7.))
+                .rounded(px(10.))
                 .when(on, |c| {
                     c.bg(on_fill).when(!p.dark, |c| {
                         c.shadow(vec![BoxShadow {
@@ -747,73 +703,29 @@ impl VzApp {
                         }])
                     })
                 })
-                .child(div().text_size(px(11.5)).text_color(if on { on_day } else { p.muted }).child(weekday_short(d.weekday())))
+                .child(div().text_size(px(10.5)).text_color(if on { on_day } else { p.muted }).child(weekday_short(d.weekday())))
                 .child(
                     div()
-                        .text_size(px(15.))
+                        .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .font_features(tabular())
                         .text_color(if on { on_num } else { p.text })
                         .child(d.day().to_string()),
                 )
-                .when(on, |c| c.child(div().absolute().bottom(px(5.)).size(px(4.)).rounded_full().bg(on_dot)))
+                .when(on, |c| c.child(div().absolute().bottom(px(2.)).size(px(4.)).rounded_full().bg(on_dot)))
         });
-        let next = self.next_due().map(|(day, client, left)| (day, self.snap.client_name(client).to_string(), left));
-        let money = self.settings().money();
-        let ds = self.settings().date_style;
-        let link = h_flex()
-            .id("ov-week-next-due")
-            .min_h(px(36.))
-            .mt(px(10.))
-            .px(px(12.))
-            .py(px(8.))
-            .gap(px(8.))
-            .rounded_full()
-            .cursor_pointer()
-            .bg(p.raised)
-            .hover(|s| s.bg(p.hover))
-            .text_size(px(12.5))
-            .text_color(p.muted)
-            .child(web_icon("calendar", p.muted, 14.))
-            .map(|d| match &next {
-                Some((day, who, left)) => d
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(4.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(t("Next due", "Próximo vencimiento"))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(ds.format_short(*day, today)))
-                            .child(div().truncate().child(format!("· {who}"))),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .font_features(tabular())
-                            .text_color(p.text)
-                            .child(money.format(*left)),
-                    ),
-                None => d.child(t("Nothing due soon", "Nada vence pronto")),
-            })
-            .on_click(cx.listener(|this, _, w, cx| this.navigate(Route::Calendar, w, cx)));
         v_flex()
             .h_full()
             .justify_center()
-            .pt(px(16.))
-            .pr(px(16.))
-            .pb(px(14.))
-            .pl(px(18.))
-            .rounded(px(24.))
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(20.))
             .bg(p.surface)
             .border_1()
             .border_color(p.card_edge())
             .shadow(elevation(&p, Elevation::Raised))
             .child(head)
-            .child(h_flex().mt(px(14.)).gap(px(4.)).children(cells))
-            .child(link)
+            .child(h_flex().mt(px(6.)).gap(px(2.)).children(cells))
             .into_any_element()
     }
 
