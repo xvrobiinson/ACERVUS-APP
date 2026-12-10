@@ -145,6 +145,11 @@ Calendar has it). Light, dark and the colour theme paint from the new
 settings at once (`update_settings` paints the settings it saved, not the
 snapshot `reload` refreshes after; from P1-2a to
 here a pick showed the previous one).
+Motion that loops for as long as it shows (the rail's glow, the welcome
+card's status line, the growth chart's pulse) runs at most
+`motion::AMBIENT_FPS` (15) frames a second, `Animation::with_max_fps`:
+each frame redraws the whole window, so uncapped they kept about a core
+busy (owner's pick A, 2026-12-09). A new endless animation takes the cap.
 
 Overview cards per business (Project 02 P2-5a, the owner's picks "P2: all
 A", 2026-12-08): the layout is kept in the format both apps share

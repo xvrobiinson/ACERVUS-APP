@@ -304,7 +304,7 @@ impl LineChart {
                 let color = s.color;
                 div().absolute().inset_0().with_animation(
                     scoped_id(&id, "pulse"),
-                    Animation::new(std::time::Duration::from_millis(2200)).repeat(),
+                    Animation::new(std::time::Duration::from_millis(2200)).repeat().with_max_fps(crate::ui::theme::motion::AMBIENT_FPS),
                     move |d, t| {
                         d.child(
                             canvas(

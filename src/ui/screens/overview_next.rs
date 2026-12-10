@@ -580,13 +580,17 @@ impl VzApp {
         let n = items.len();
         let total = Duration::from_millis((DWELL_MS * n as f32) as u64);
         div()
-            .with_animation(SharedString::from(format!("ov-status-{n}")), Animation::new(total).repeat(), move |d, t| {
-                let at = (t * n as f32).min(n as f32 - 0.0001);
-                let i = at as usize;
-                let ms = (at - i as f32) * DWELL_MS;
-                let alpha = (ms / FADE_MS).min((DWELL_MS - ms) / FADE_MS).clamp(0., 1.);
-                d.child(item(&items[i]).opacity(alpha))
-            })
+            .with_animation(
+                SharedString::from(format!("ov-status-{n}")),
+                Animation::new(total).repeat().with_max_fps(crate::ui::theme::motion::AMBIENT_FPS),
+                move |d, t| {
+                    let at = (t * n as f32).min(n as f32 - 0.0001);
+                    let i = at as usize;
+                    let ms = (at - i as f32) * DWELL_MS;
+                    let alpha = (ms / FADE_MS).min((DWELL_MS - ms) / FADE_MS).clamp(0., 1.);
+                    d.child(item(&items[i]).opacity(alpha))
+                },
+            )
             .into_any_element()
     }
 

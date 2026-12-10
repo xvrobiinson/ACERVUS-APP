@@ -423,9 +423,11 @@ fn rail_link(side: &SideColors, l: &Link, on: bool, calm: bool) -> Stateful<Div>
             glow_layer.opacity(0.85).into_any_element()
         } else {
             glow_layer
-                .with_animation(SharedString::from(format!("{}-breathe", l.id)), Animation::new(Duration::from_secs(5)).repeat(), |d, t| {
-                    d.opacity(0.75 - 0.25 * (std::f32::consts::TAU * t).cos())
-                })
+                .with_animation(
+                    SharedString::from(format!("{}-breathe", l.id)),
+                    Animation::new(Duration::from_secs(5)).repeat().with_max_fps(crate::ui::theme::motion::AMBIENT_FPS),
+                    |d, t| d.opacity(0.75 - 0.25 * (std::f32::consts::TAU * t).cos()),
+                )
                 .into_any_element()
         };
         d = d.child(glow_layer).child(circle);
