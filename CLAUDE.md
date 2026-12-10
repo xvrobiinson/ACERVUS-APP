@@ -53,7 +53,7 @@ Cloud only (2026-11-04, decided with the user): the app needs an account.
 Signed out, the sign-in screen (or create an account) takes the window;
 signed in, it shows a cloud business, never the PC's own books. With none
 open, the business welcome (`ui/screens/welcome.rs`) lets the person create
-one, accept an invitation or choose; the business name in the header switches businesses. Books
+one, accept an invitation or choose; the profile panel's Businesses switch businesses. Books
 kept only on a PC are offered once per sign-in to move into a new business
 (`sync::import`, the same mapping as the PWA's import script). Backups: Google
 Drive copies (the "cloud backup", `app::drive`) are the business's Owner's
@@ -132,6 +132,24 @@ card: Light / Colored", this PC's `welcome_colored` (off by default, not
 sent to the cloud): colored, the Overview's top card takes the theme's deep
 colour (`Palette::welcome_card`, `WelcomeCard`; its tools take those
 colours through `head_tools(h)`).
+Slim welcome card (the owner's list, 2026-12-09; the web's computer card,
+`src/overview.css` at 900px and wider, owner R1 · A and R5): the logo tile
+52 (its logo 34, letters 17), the greeting 13 (the first name 14.5), the
+business 24, the line under it 12.5; Search, Team and the bell 32
+(`head_tools(h, Some(CARD_TOOL))`; other pages keep their own sizes); one
+status line, a 28 icon and its title, no second line or page dots (the
+first only with reduced motion). No switcher under the logo: businesses
+switch in the profile panel. The week beside it is the web's compact one
+(15 title, 26 arrows, 10.5/13 days) without the Next due line (the
+Calendar has it). Light, dark and the colour theme paint from the new
+settings at once (`update_settings` paints the settings it saved, not the
+snapshot `reload` refreshes after; from P1-2a to
+here a pick showed the previous one).
+Motion that loops for as long as it shows (the rail's glow, the welcome
+card's status line, the growth chart's pulse) runs at most
+`motion::AMBIENT_FPS` (15) frames a second, `Animation::with_max_fps`:
+each frame redraws the whole window, so uncapped they kept about a core
+busy (owner's pick A, 2026-12-09). A new endless animation takes the cap.
 
 Overview cards per business (Project 02 P2-5a, the owner's picks "P2: all
 A", 2026-12-08): the layout is kept in the format both apps share
@@ -510,7 +528,6 @@ and Admins (`ui/forms/wa_text.rs`): the business's own wording, `ReceiptText.wa`
 saves `ReceiptText` must keep `wa`). Cloud sync is a status band and a
 Google Drive card (`ui/screens/sync.rs`); the businesses list shows only
 while none is chosen; "Delete this business" is in Settings › Business.
-Admins see a small ⇄ under the business name on the Overview.
 
 Money round (0.15, 2026-11-10, the owner approved the proposals at
 https://claude.ai/artifact/1Nx1BVFvq29LnuuXGJKpWn): each loan's way of
@@ -721,7 +738,7 @@ the same springs. Searching and sorting rules live in `ui::lists`.
   `ACERVUS_DB=<new.db>`; in debug builds `ACERVUS_START` opens a screen
   or dialog at launch (`clients`, `loans`, `analytics`, `settings`, `payments`, `messages`, `loan-<n>`, `client-<n>`,
   `new-record`, `new-income`, `new-payment`, `wording`, `settings-receipts`, `settings-team`,
-  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `library` (with Add a card open), `notes` (the Sticky Notes card first, with a made-up note), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `brand` (the business switcher under the header's business name open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
+  `settings-business`, `settings-formats`, `customize` (arranging the Overview), `library` (with Add a card open), `notes` (the Sticky Notes card first, with a made-up note), `reports` (the Reports window), `account` (the profile panel open), `add` (the "+" stack open), `pay-<loan>[-<amount>]` (the payment form on that loan, amount typed), `receipt-<payment>` and `loan-receipt-<loan>` (the receipt window), `privacy` (the privacy screen's cover), `saved` (the "Payment saved" message); several join with "+" (`switcher+account`), `toasts` (a form with two messages over it), `sign-in`, `sign-up` (both as the required screen, with no way back), `move-books` (the offer to move the PC's own books to the cloud), `update` (the "Update available" window with made-up notes), `welcome`, `choose`, `switcher`, `drive` and `restore` (the business welcome: none yet with an invitation, or two to pick from; then the header's business switcher with the demo database as the first; then Settings with the Google Drive card; then the restore warning, which needs a demo database with a `sync_state` row for business `b1`; signed in offline as a made-up person), `drive-key` and `drive-enter` (the Google Drive recovery key dialog: a new made-up key, or asking for the key of copies already in Drive), `restore-key` (asking for the recovery key of an encrypted Drive copy being restored), `drive-trash` (asking before old unencrypted Drive copies go to Drive's trash), `settings-data`, `settings-appearance`, `settings-language`, `settings-receipt-look`,
   `settings-receipt-parts`, `splash-<ms>` (the launch splash held still loading at
   that moment), `splash-open-<ms>` (held at that moment with the app ready from the start). Capture the window with `PrintWindow`, which works
   even when it is covered. Never send synthetic keystrokes or clicks: when the

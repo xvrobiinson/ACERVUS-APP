@@ -167,7 +167,8 @@ impl VzApp {
     }
 
     /// The bell: messages from the business, with a blue count of new ones.
-    pub(crate) fn bell_button(&self, h: crate::ui::theme::HeroColors, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn bell_button(&self, h: crate::ui::theme::HeroColors, size: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let face = size.unwrap_or(36.);
         let unread = self.unread_messages();
         // More unread than before: the bell swings for 0.8 s and its count
         // pops (the web's `.bell.ring`; P1-8b 5A). Not at launch, not with
@@ -203,9 +204,9 @@ impl VzApp {
             h_flex()
                 .id("bell-head")
                 .flex_none()
-                .h(px(36.))
-                .min_w(px(36.))
-                .px(px(10.))
+                .h(px(face))
+                .min_w(px(face))
+                .px(px(if size.is_some() { 8. } else { 10. }))
                 .gap(px(6.))
                 .justify_center()
                 .rounded_full()
@@ -218,9 +219,9 @@ impl VzApp {
                 .child(bell)
                 // New messages: a blue badge on the bell's corner.
                 .when(unread > 0, |d| d.child(badge(div().absolute().top(px(-3.)).right(px(-3.)))))
-                // A 44px area to click around the 36px bell (P1-7, 6A).
+                // A 44px area to click around the bell (P1-7, 6A).
                 .child(
-                    crate::ui::kit::interact::reach("bell-head-reach", 36., 36.)
+                    crate::ui::kit::interact::reach("bell-head-reach", face, face)
                         .cursor_pointer()
                         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                         .on_click(cx.listener(|this, _, w, cx| this.open_messages(w, cx))),
@@ -624,5 +625,24 @@ mod panel_tests {
         });
         cx.run_until_parked();
         assert_eq!(panel_state(&app, cx), (false, true), "a row that closes it");
+    }
+
+    /// A pick paints at once: the colour theme picked in Appearance and the
+    /// panel's light/dark, never the choice before (owner's list, 2026-12-09).
+    #[gpui::test]
+    fn a_new_look_paints_what_was_picked(cx: &mut gpui::TestAppContext) {
+        use crate::services::settings::ColorTheme;
+        let (app, cx) = crate::ui::forms::test_app(cx, crate::services::Store::in_memory());
+        let painted = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| (crate::ui::theme::palette(cx).color_theme, crate::ui::theme::palette(cx).dark))
+        };
+        for pick in [ColorTheme::Emerald, ColorTheme::Graphite, ColorTheme::Midnight] {
+            cx.update(|window, cx| app.update(cx, |a, cx| a.set_color_theme(pick, window, cx)));
+            assert_eq!(painted(cx).0, pick, "{pick:?}");
+        }
+        cx.update(|window, cx| app.update(cx, |a, cx| a.update_settings(|s| s.theme = ThemePref::Dark, window, cx)));
+        assert_eq!(painted(cx), (ColorTheme::Midnight, true), "dark");
+        cx.update(|window, cx| app.update(cx, |a, cx| a.update_settings(|s| s.theme = ThemePref::Light, window, cx)));
+        assert_eq!(painted(cx), (ColorTheme::Midnight, false), "light");
     }
 }

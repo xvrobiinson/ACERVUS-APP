@@ -716,6 +716,12 @@ pub mod motion {
     pub const RISE: SpringConfig = SpringConfig::new(560.0, 34.0, 0.6);
     /// Slow color and elevation changes on large surfaces.
     pub const FADE: SpringConfig = SpringConfig::new(260.0, 34.0, 0.8);
+    /// The most frames a second for motion that loops for as long as it
+    /// shows (the rail's glow, the welcome card's status line, the growth
+    /// chart's pulse): each frame redraws the whole window, so uncapped they
+    /// kept about a core busy (owner's pick A, 2026-12-09). GPUI waits this
+    /// long after each frame, so about 10 a second land.
+    pub const AMBIENT_FPS: f32 = 15.0;
     /// How far a floating layer travels as it arrives (px).
     pub const RISE_DISTANCE: f32 = 6.0;
     /// How far a screen or list row travels as it arrives (px).

@@ -175,10 +175,12 @@ impl VzApp {
     pub(crate) fn team_button(
         &mut self,
         h: crate::ui::theme::HeroColors,
+        size: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let list = self.team_list()?;
+        let face = size.unwrap_or(36.);
         self.team_photos(&list, window, cx);
         let p = palette(cx);
         let n = online_count(&list);
@@ -187,7 +189,7 @@ impl VzApp {
             h_flex()
                 .id("team-head")
                 .flex_none()
-                .size(px(36.))
+                .size(px(face))
                 .justify_center()
                 .rounded_full()
                 .bg(h.glass)
@@ -211,9 +213,9 @@ impl VzApp {
                             .border_color(p.ground),
                     )
                 })
-                // A 44px area to click around the 36px circle (P1-7, 6A).
+                // A 44px area to click around the circle (P1-7, 6A).
                 .child(
-                    crate::ui::kit::interact::reach("team-head-reach", 36., 36.)
+                    crate::ui::kit::interact::reach("team-head-reach", face, face)
                         .cursor_pointer()
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                         .on_click(cx.listener(|this, _, w, cx| this.open_team_drawer(w, cx))),

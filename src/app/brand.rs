@@ -1,13 +1,13 @@
-//! The business shown and its product mark: the hero's business name and
-//! the switcher it opens (the sidebar is gone since the hero rollout,
-//! 2026-11-06), and the mark the sign-in screen shows.
+//! The business shown and its product mark: the open business's name, the
+//! business list the profile panel shows (the Overview's switcher under the
+//! logo is gone since the slim welcome card, 2026-12-09, as on the web), and
+//! the mark the sign-in screen shows.
 
 use gpui_kit::*;
 
 use super::VzApp;
 use crate::i18n::t;
-use crate::sync::wire::Need;
-use crate::ui::kit::{MenuItem, MenuLead, menu_heading};
+use crate::ui::kit::{MenuItem, MenuLead};
 use crate::ui::theme::Palette;
 
 /// The product mark: the ring and dot on the palette's tile (`kit::Logo`):
@@ -26,9 +26,6 @@ pub(crate) fn mark_at(p: &Palette, size: f32) -> crate::ui::kit::Logo {
 }
 
 impl VzApp {
-    /// The business shown and its switcher: its name, whether there are
-    /// businesses to switch to, and (while open) the menu listing them with
-    /// New business. Used by the hero's business name.
     /// The open business's name (the app's name before one is open).
     pub(crate) fn business_name(&self) -> String {
         let c = self.cloud.as_ref();
@@ -36,20 +33,6 @@ impl VzApp {
         c.and_then(|c| c.businesses.as_ref())
             .and_then(|l| l.iter().find(|b| Some(&b.business_id) == open_id))
             .map_or_else(|| crate::APP_NAME.to_string(), |b| b.name.clone())
-    }
-
-    pub(crate) fn brand_switcher(&self, cx: &mut Context<Self>) -> (SharedString, bool, Option<crate::ui::kit::Overlay>) {
-        // The business shown; clicking its name or logo lists the others to
-        // switch to, and New business (approved 2026-11-05).
-        let list: Vec<(String, String)> = self
-            .cloud
-            .as_ref()
-            .and_then(|c| c.businesses.as_ref())
-            .map(|l| l.iter().map(|b| (b.business_id.clone(), b.name.clone())).collect())
-            .unwrap_or_default();
-        let title = SharedString::from(self.business_name());
-        let switchable = !list.is_empty();
-        (title, switchable, (self.brand_open && switchable).then(|| self.switcher_sheet(cx)))
     }
 }
 
@@ -93,34 +76,6 @@ impl VzApp {
             );
         }
         items
-    }
-
-    /// The switcher in the web's look (`.biz-panel`): 260 wide,
-    /// "Switch business", the list, and Business settings for those who may
-    /// change them while online.
-    fn switcher_sheet(&self, cx: &mut Context<Self>) -> crate::ui::kit::Overlay {
-        let online = self.cloud.as_ref().is_some_and(|c| c.online);
-        let settings = (self.can(Need::Settings) && online).then(|| {
-            MenuItem::new("biz-settings", MenuLead::Icon("settings"), t("Business settings", "Ajustes del negocio")).on_click(cx.listener(
-                |this, _, w, cx| {
-                    this.brand_open = false;
-                    this.navigate(super::Route::Settings, w, cx);
-                    this.settings_panel = Some(crate::ui::screens::settings::SettingsPanel::Business);
-                    cx.notify();
-                },
-            ))
-        });
-        let close = cx.entity().downgrade();
-        crate::ui::kit::Overlay::new("biz-menu", move |_, cx| {
-            let _ = close.update(cx, |this, cx| {
-                this.brand_open = false;
-                cx.notify();
-            });
-        })
-        .look(260., 14., 6.)
-        .child(menu_heading(t("Switch business", "Cambiar de negocio"), cx))
-        .children(self.business_items(|this| this.brand_open = false, true, cx))
-        .children(settings)
     }
 }
 

@@ -27,7 +27,6 @@ pub(crate) struct Derived {
     /// books and day, not on every animation frame.
     late: RefCell<Option<Rc<Vec<LateLoan>>>>,
     week: RefCell<Option<Rc<Vec<DueSoon>>>>,
-    next_due: RefCell<Option<Option<(NaiveDate, i64, crate::domain::money::Cents)>>>,
     /// The Calendar's next seven days, today first (Due today, Next 7 days).
     seven: RefCell<Option<Rc<BTreeMap<NaiveDate, CalendarDay>>>>,
     /// The largest balances to pay off (Top balances), up to ten.
@@ -54,7 +53,6 @@ impl VzApp {
             d.history.borrow_mut().clear();
             d.late.borrow_mut().take();
             d.week.borrow_mut().take();
-            d.next_due.borrow_mut().take();
             d.seven.borrow_mut().take();
             d.top.borrow_mut().take();
         }
@@ -131,19 +129,6 @@ impl VzApp {
             .borrow_mut()
             .get_or_insert_with(|| Rc::new(crate::services::more_cards::top_balances(&self.snap.book, self.today, 10)))
             .clone()
-    }
-
-    /// The first day in the next 120 with something still unpaid: (day,
-    /// client, what is left).
-    pub(crate) fn next_due(&self) -> Option<(NaiveDate, i64, crate::domain::money::Cents)> {
-        use crate::services::calendar::{DueState, days};
-        let d = self.derived_fresh();
-        *d.next_due.borrow_mut().get_or_insert_with(|| {
-            let today = self.today;
-            days(&self.snap, today, today + chrono::Days::new(120), today)
-                .iter()
-                .find_map(|(day, c)| c.due.iter().find(|e| e.state != DueState::Paid && e.left > 0).map(|e| (*day, e.client_id, e.left)))
-        })
     }
 
     /// Today's totals.
